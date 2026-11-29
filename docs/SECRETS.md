@@ -26,10 +26,11 @@ bun run scripts/op-sat.ts install sandbox   # or: prod
   prompts on the terminal; the child process inherits stdio so the prompt reaches
   the real tty. The `-w` flag is last and has no argument, so the SAT never
   appears in argv or process listings.
-- **Windows and Linux: pipe the SAT in.** Pipe the output of your one-time
-  `op service-account create <name> ... --raw` command straight into the
-  installer. Without `--raw` the output is a multi-line message, which would be
-  stored as the token. There is no interactive prompt on these platforms.
+- **Windows and Linux:** in an interactive terminal, paste the SAT at the
+  masked prompt and press Enter. No Ctrl+Z is needed. When stdin is piped or
+  redirected, the installer reads the SAT through EOF; use `--raw` if piping
+  the output of `op service-account create <name> ...`, or its multi-line
+  message will be stored as the token.
 - On Linux, `secret-tool store --label ... service mindbody-op-sat account <profile>`
   is used, so `secret-tool` (libsecret) and a D-Bus session are required.
 - Nothing checks the token at install time. A wrong or empty token is stored as
