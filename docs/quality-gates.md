@@ -832,10 +832,10 @@ and not needed" from "forgotten":
 - **Gate 12 — agent skill structure (RETIRED 2026-11-22: no longer anything to
   validate).** The 29 vendored skills this gate examined lived in
   `.agents/skills/`; that directory is gone from the repo. Skills are now a
-  machine-level install at `E:\.agents\skills` — all 39 current skills from
-  `mattpocock/skills` — registered for OpenCode through the `skills` array in
-  `~/.config/opencode/opencode.jsonc`, so every project on the machine inherits
-  them and no repo needs to vendor its own copy. Refresh them from `E:\` with
+  machine-level install at `E:\.agents\skills`, registered for OpenCode through
+  the `skills` array in `~/.config/opencode/opencode.jsonc`, so every project
+  on the machine inherits them and no repo needs to vendor its own copy.
+  Refresh them from `E:\` with
   `npx --yes skills@latest update -p`, or re-run
   `npx --yes skills@latest add mattpocock/skills -s '*' -a opencode -y` there to
   pick up new skills. With nothing vendored under the repo, `skills-ref
