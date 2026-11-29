@@ -2,7 +2,7 @@ import { DEFAULT_PAGE_SIZE, fetchAllPages, mindbodyClient, type IMindbodyClient 
 import { classCache, SimpleCache } from '../cache/index.js';
 import { Sale } from '../types/mindbody.js';
 import { getStaffNames, nameFor } from '../utils/referenceData.js';
-import { resolveReadTimeZone, siteDateString } from '../utils/siteTime.js';
+import { resolveReadTimeZone, saleStampConverter, siteDateString } from '../utils/siteTime.js';
 
 export interface GetSalesOptions {
   startDate?: string;
@@ -55,11 +55,10 @@ function productLines(sale: ReturnType<typeof mapSale>) {
 const isTip = (i: NonNullable<Sale['PurchasedItems']>[number]) =>
   i.IsService === false && i.Description?.trim().toLowerCase() === 'tip';
 
-function mapSale(s: Sale) {
+function mapSale(s: Sale, saleTime: (stamp: string | undefined) => string | undefined) {
   return {
     id: s.Id,
-    // SANDBOX-OBSERVED: SaleDateTime is site-local but carries a spurious `Z` (D-11); drop it so nobody converts it as UTC.
-    saleDateTime: s.SaleDateTime?.replace(/Z$/, ''),
+    saleDateTime: saleTime(s.SaleDateTime),
     salesRepId: s.SalesRepId,
     clientId: s.ClientId,
     locationId: s.LocationId,
@@ -131,8 +130,9 @@ export async function getSalesTool(
 
   const repFilter = options.salesRepIds?.length ? new Set(options.salesRepIds) : undefined;
   const clientFilter = options.clientIds?.length ? new Set(options.clientIds.map(String)) : undefined;
+  const saleTime = await saleStampConverter(rows.map((s) => s.SaleDateTime), client, cache);
   let sales = rows
-    .map(mapSale)
+    .map((s) => mapSale(s, saleTime))
     // A sale that was only a tip has nothing left to report.
     .filter((s, i) => s.items.length > 0 || (rows[i].PurchasedItems ?? []).length === 0)
     .filter((s) => !repFilter || (s.salesRepId !== undefined && repFilter.has(s.salesRepId)))

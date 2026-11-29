@@ -249,6 +249,41 @@ export async function resolveReadTimeZone(
 }
 
 /**
+ * A `Sale.SaleDateTime` as site-local "YYYY-MM-DDTHH:mm:ss". The date is kept and
+ * the time of day converted. A value without a trailing `Z` is returned as is.
+ */
+// PRODUCTION-OBSERVED (differs from spec): the stamp is the site-local date with a UTC time of day.
+// docs/mindbody-spec-discrepancies.md D-11 (the UTC time was also seen on the sandbox).
+function saleStampToSiteLocal(stamp: string, timeZone: string): string {
+  if (!stamp.endsWith('Z')) return stamp;
+  const ms = siteLocalToEpochMs(stamp, timeZone);
+  if (Number.isNaN(ms)) return stamp;
+  const date = stamp.slice(0, 10);
+  // The real moment's UTC date can be a day either side of the sale date, and the
+  // offset in force then is the one to apply.
+  const exact = [0, -1, 1]
+    .map((days) => epochMsToSiteLocal(ms + days * DAY_MS, timeZone))
+    .find((local) => local.startsWith(date));
+  // A 23-hour DST day has no such moment for one hour of UTC time.
+  return exact ?? `${date}${epochMsToSiteLocal(ms, timeZone).slice(10)}`;
+}
+
+/**
+ * Converter for the sale stamps of one response. The zone is looked up only when a
+ * stamp needs it, and an unresolvable zone throws: the UTC fallback that
+ * `resolveReadTimeZone` uses for default ranges would report wrong times here.
+ */
+export async function saleStampConverter(
+  stamps: ReadonlyArray<string | undefined>,
+  client: IMindbodyClient = mindbodyClient,
+  cache: SimpleCache = classCache
+): Promise<(stamp: string | undefined) => string | undefined> {
+  if (!stamps.some((s) => s?.endsWith('Z'))) return (stamp) => stamp;
+  const timeZone = await resolveSiteTimeZone(client, cache, false);
+  return (stamp) => (stamp === undefined ? stamp : saleStampToSiteLocal(stamp, timeZone));
+}
+
+/**
  * Default date window in site-local calendar dates. `days >= 0` gives
  * [today, today + days]; `days < 0` gives [today + days, today].
  */

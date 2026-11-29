@@ -62,8 +62,9 @@ const service = (id: number, total: number) => ({
 });
 
 const SALES = [
-  // Rep 7 (wire shape: site-local time with a spurious Z, D-11): shampoo x2 plus a haircut, and a returned conditioner that must not count.
-  { Id: 1, SaleDateTime: "2026-11-03T10:15:00Z", SalesRepId: 7, ClientId: "c1", LocationId: 1,
+  // Rep 7: shampoo x2 plus a haircut, and a returned conditioner that must not count.
+  // No `Z` on these stamps, so they pass through unconverted; "sale stamps (D-11)" below covers the wire shape.
+  { Id: 1, SaleDateTime: "2026-11-03T10:15:00", SalesRepId: 7, ClientId: "c1", LocationId: 1,
     PurchasedItems: [product(101, 40, { Quantity: 2 }), service(201, 90), product(102, 25, { Returned: true })],
     Payments: [{ Id: 9, Amount: 155, Method: 1, Type: "Cash" }] },
   // Rep 8: service only.
@@ -168,6 +169,58 @@ describe("getSalesTool", () => {
     expect(result.appointmentMatchNote).toBe(APPOINTMENT_MATCH_NOTE);
     expect(client.calls.find((c) => c.url === "/appointment/staffappointments")?.params).toMatchObject({
       StartDate: "2026-11-01", EndDate: "2026-11-11",
+    });
+  });
+
+  describe("sale stamps (D-11): the site-local sale date joined to a UTC time of day", () => {
+    const sites = (tz: string) => page("Sites", [{ Id: -99, Name: "Stub", TimeZone: tz }]);
+    const stamped = (stamp: string) => ({
+      Id: 1, SaleDateTime: stamp, SalesRepId: 7, ClientId: "c1", LocationId: 1,
+      PurchasedItems: [product(101, 40)], Payments: [],
+    });
+    const convert = async (tz: string, stamp: string) => {
+      const client = new RoutedClient({ "/sale/sales": page("Sales", [stamped(stamp)]), "/staff/staff": STAFF, "/site/sites": sites(tz) });
+      return (await run(client)).sales[0].saleDateTime;
+    };
+
+    it("reads the time of day as UTC: 07:25Z is 3:25 PM at UTC+8", async () => {
+      expect(await convert("Asia/Hong_Kong", "2026-11-10T07:25:00Z")).toBe("2026-11-10T15:25:00");
+    });
+
+    it("keeps the date of an overnight sale east of UTC", async () => {
+      expect(await convert("Asia/Hong_Kong", "2026-11-10T17:30:00Z")).toBe("2026-11-10T01:30:00");
+    });
+
+    it("keeps the date of an evening sale west of UTC", async () => {
+      expect(await convert("America/Los_Angeles", "2026-11-05T03:00:00Z")).toBe("2026-11-05T19:00:00");
+    });
+
+    it("uses the offset in force when the sale happened, across a DST change", async () => {
+      // 20:00 PDT on 8 March is 03:00Z on 9 March; at 03:00Z on 8 March Los Angeles was still on PST.
+      expect(await convert("America/Los_Angeles", "2026-03-08T03:00:00Z")).toBe("2026-03-08T20:00:00");
+    });
+
+    it("keeps the date when the stamped time of day does not occur on a 23-hour day", async () => {
+      // Havana springs forward at midnight, so 8 March there runs from 05:00Z to 04:00Z the next day.
+      expect((await convert("America/Havana", "2026-03-08T04:30:00Z"))?.slice(0, 10)).toBe("2026-03-08");
+    });
+
+    it("matchAppointments uses the sale date, not the date of the stamp read as an instant", async () => {
+      const client = new RoutedClient({
+        "/sale/sales": page("Sales", [stamped("2026-11-05T17:30:00Z")]),
+        "/staff/staff": STAFF,
+        "/site/sites": sites("Asia/Hong_Kong"),
+        "/appointment/staffappointments": page("Appointments", [
+          { Id: 60, ClientId: "c1", StaffId: 8, StartDateTime: "2026-11-05T14:00:00", Status: "Completed" },
+        ]),
+      });
+      const result = await run(client, { matchAppointments: true });
+      expect(result.byAppointmentStaff?.map((r) => r.staffId)).toEqual([8]);
+    });
+
+    it("refuses to report times when the site timezone cannot be resolved", async () => {
+      const client = new RoutedClient({ "/sale/sales": page("Sales", [stamped("2026-11-10T07:25:00Z")]), "/staff/staff": STAFF });
+      await expect(run(client)).rejects.toThrow("timezone");
     });
   });
 

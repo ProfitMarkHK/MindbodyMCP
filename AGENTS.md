@@ -345,12 +345,15 @@ watching for:
    collection as evidence of absence.** An empty 200 is proof of nothing until
    the token state is known.
 
-**Where the spec and the sandbox disagree, the sandbox wins** — and the
-divergence is recorded in three places: a `// SANDBOX-OBSERVED (differs from
-spec):` comment at the call site, a "Deliberate deviations from the spec"
-section in [`docs/API.md`](docs/API.md), and
+**Where the spec and the live API disagree, the observed API wins**, whether it
+was seen on the sandbox or on production — and the divergence is recorded in
+three places: a `// SANDBOX-OBSERVED (differs from spec):` or
+`// PRODUCTION-OBSERVED (differs from spec):` comment at the call site, a
+"Deliberate deviations from the spec" section in [`docs/API.md`](docs/API.md),
+and
 [`docs/adr/0001-write-to-observed-sandbox-behaviour.md`](docs/adr/0001-write-to-observed-sandbox-behaviour.md),
-which states the five conditions for adding a new one. A write that cannot be
+which states the five conditions for adding a new one, as amended by
+[`docs/adr/0002-production-observations-can-drive-a-deviation.md`](docs/adr/0002-production-observations-can-drive-a-deviation.md). A write that cannot be
 probed without committing a real record is aligned to the spec and marked
 `// SPEC-ALIGNED BUT UNVERIFIED:` instead — a weaker claim, and never added to
 the deviations table.

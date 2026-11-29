@@ -1,7 +1,7 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { ClientPurchaseRecord } from '../types/mindbody.js';
-import { defaultDateRange } from '../utils/siteTime.js';
+import { defaultDateRange, saleStampConverter } from '../utils/siteTime.js';
 
 /** Default look-back when no dates are given: 365 days through today, site-local. */
 export const CLIENT_PURCHASES_DEFAULT_DAYS = 365;
@@ -20,7 +20,7 @@ const dayStart = (d: string) => (d.includes('T') ? d : `${d}T00:00:00`);
 const dayEnd = (d: string) => (d.includes('T') ? d : `${d}T23:59:59`);
 
 /** One purchase record. Every key exists on ClientPurchaseRecord, Sale, PurchasedItem or SalePayment. */
-function toPurchase(r: ClientPurchaseRecord) {
+function toPurchase(r: ClientPurchaseRecord, saleTime: (stamp: string | undefined) => string | undefined) {
   const s = r.Sale;
   return {
     description: r.Description,
@@ -33,8 +33,7 @@ function toPurchase(r: ClientPurchaseRecord) {
     accountPayment: r.AccountPayment,
     sale: s && {
       id: s.Id,
-      // SANDBOX-OBSERVED: SaleDateTime is site-local but can carry a spurious `Z` (D-11); drop it.
-      saleDateTime: s.SaleDateTime?.replace(/Z$/, ''),
+      saleDateTime: saleTime(s.SaleDateTime),
       locationId: s.LocationId,
       purchasedItems: (s.PurchasedItems ?? []).map((i) => ({
         id: i.Id,
@@ -96,6 +95,7 @@ export async function getClientPurchasesTool(
   if (options.saleId !== undefined) params.SaleId = options.saleId;
 
   const { items } = await fetchAllPages<ClientPurchaseRecord>(client, '/client/clientpurchases', params, 'Purchases');
-  const purchases = items.map(toPurchase);
+  const saleTime = await saleStampConverter(items.map((r) => r.Sale?.SaleDateTime), client, cache);
+  const purchases = items.map((r) => toPurchase(r, saleTime));
   return { purchases, totalPurchases: purchases.length };
 }
