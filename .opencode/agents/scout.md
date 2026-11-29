@@ -2,7 +2,6 @@
 description: Fast read-only reconnaissance. Use for source lookups, file tracing, summarising prior context, secret scans, and independent verification of a claim. Never edits files.
 mode: subagent
 color: blue
-model: opencode/mimo-v2.6-flash-free
 tools:
   read: true
   grep: true

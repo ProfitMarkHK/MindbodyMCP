@@ -2,7 +2,6 @@
 description: Reviews changes for correctness and regressions. Use after code is written, before commit or merge. Reports findings in severity order.
 mode: subagent
 color: yellow
-model: github-copilot/gpt-6-astra
 permissions:
   edit: deny
   bash: allow

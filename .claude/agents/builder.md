@@ -2,7 +2,6 @@
 name: builder
 description: Implementation, configuration, scripts, and commits. Use for writing code, editing files, running test/build/typecheck gates, and making git commits. Not for reconnaissance or architecture.
 tools: Read, Grep, Glob, Edit, Write, Bash
-model: sonnet
 effort: high
 color: green
 ---

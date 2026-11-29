@@ -2,7 +2,6 @@
 name: review
 description: Reviews changes for correctness and regressions. Use after code is written, before commit or merge. Reports findings in severity order.
 tools: Read, Grep, Glob, Bash
-model: sonnet
 color: yellow
 ---
 

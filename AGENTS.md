@@ -491,14 +491,23 @@ Rules when a gate fails:
 
 ## Delegation and model routing
 
-Four named roles. Delegate to them by name; each harness binds the role to its own model.
+Four named roles. Delegate by role boundary, not by model name. A model ID in this table is a
+default hint, not a guarantee: call `orchestrator_capabilities` before the first `delegate_task`
+and use a provider with `canRunChildTask: true` that actually lists the model. The column for
+the harness this thread runs on is primary; the other column is only a reachable fallback.
 
-| Role | Does | Claude Code | OpenCode |
-|------|------|-------------|----------|
-| `scout` | Read-only recon, lookups, verification | haiku | `opencode/mimo-v2.6-flash-free` |
-| `builder` | Implementation, scripts, commits | sonnet | `opencode/space-bunny-free` |
-| `review` | Correctness and regression review | sonnet | `github-copilot/gpt-6-astra` |
-| `architect` | Design, boundaries, decisions | fable | `github-copilot/claude-fable-5.1` |
+| Role | Does | Claude Code (when reachable) | OpenCode / this machine |
+|------|------|------------------------------|-------------------------|
+| `scout` | Read-only recon, lookups, verification | haiku | `opencode/big-pickle` (verified here) |
+| `builder` | Implementation, scripts, commits | sonnet | `opencode/big-pickle` (verified here) |
+| `review` | Correctness and regression review | sonnet | `opencode/big-pickle`, independent thread |
+| `architect` | Design, boundaries, decisions | fable | `opencode/big-pickle`; `opencode/beam-free` only after a successful probe |
+
+`opencode/space-bunny-free` is listed by capabilities but has not been probed as a child task
+here. `opencode/mimo-v2.6-flash-free`, `github-copilot/gpt-6-astra` and
+`github-copilot/claude-fable-5.1` were absent from the short catalog: treat them as unverified,
+not working defaults. Anthropic-direct `claudeAgent` models return HTTP 403 from this network;
+do not assume any Anthropic-hosted ID is reachable without a probe.
 
 Definitions live in `.claude/agents/` and `.opencode/agents/`. Same role names in both, so
 this table is the only place the mapping differs.
@@ -507,7 +516,7 @@ this table is the only place the mapping differs.
 `architect` never implements. Those restrictions are enforced in each agent's permissions,
 not left to judgement.
 
-### Evidence behind each binding
+### Historical evidence for the named models
 
 - `gpt-6-astra` — DeepSWE 74%, reached in 29 steps / 30k output tokens. Same score as
   `gemini-3.8-flash` at roughly a fifth of the steps.
@@ -518,14 +527,23 @@ not left to judgement.
   context window, not measured capability. Anonymous stealth-preview provider, free for a
   limited time with no published end date. Treat its output as advisory and verify it.
 
-### Free-preview risk
+### Provider availability and fallback
 
-Zen's free models and Space Bunny's preview may be rate-limited, changed, or withdrawn
-without notice. If a Zen-routed role fails or is removed, fall back to the Claude Code
-column — the role definitions are portable, only the model binding differs.
+Do not treat either harness column as primary or as a permanent fallback. At the start of
+delegated work, call `orchestrator_capabilities` once per thread. Prefer the running provider
+(`inheritedProviderInstanceId`) and a model already observed to work in the session — here,
+`opencode` / `opencode/big-pickle`. `canRunChildTask: true` means eligible, not reachable.
+
+On a 403 / region / VPN / proxy / hosting-network failure: report the exact error, retry once
+on another `canRunChildTask` provider from the same capabilities result, and stop with a report
+if that also fails. Never retry the same blocked provider, never silently substitute a writer
+for finished text, and never bypass delegation with native tools, Workflow or CLI work without
+the user's say-so.
 
 ### Changing a binding
 
-Edit the frontmatter `model` field in the relevant file under `.claude/agents/` or
-`.opencode/agents/`, then update the table above. Out-of-sync routing docs are a bug
-(Gate 5).
+Model choice is resolved at runtime by `orchestrator_capabilities`, not by a hard-coded
+frontmatter pin; the role definitions inherit the parent model. To pin a specific model
+deliberately, add `model:` to the relevant agent under `.claude/agents/` or
+`.opencode/agents/`, then update the table above in the same change. Out-of-sync routing docs
+are a bug (Gate 5).
