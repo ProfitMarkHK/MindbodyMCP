@@ -57,7 +57,7 @@ function context(overrides: Partial<SatContext> = {}): SatContext {
     platform: "darwin",
     home: "/fake/home",
     localAppData: "/fake/appdata",
-    readStdin: () => SAT,
+    readStdin: async () => SAT,
     ...overrides,
   };
 }
@@ -151,7 +151,12 @@ describe("readSat and installSat", () => {
 
   it("pipes the SAT to install and never places it in argv", async () => {
     const runner = recordingRunner();
-    await installSat("prod", context({ runner, platform: "win32", localAppData: "/fake/appdata" }));
+    await installSat("prod", context({
+      runner,
+      platform: "win32",
+      localAppData: "/fake/appdata",
+      readStdin: async () => `${SAT}\r\n`,
+    }));
     expect(runner.calls[0].command).toBe("powershell.exe");
     expect(runner.calls[0].input).toBe(SAT);
     expect(runner.calls[0].args.join(" ")).not.toContain(SAT);

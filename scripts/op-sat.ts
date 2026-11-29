@@ -45,9 +45,14 @@ export interface ProfileConfig {
  * Pure profile mapping. `home` is injectable so tests never touch the real home dir.
  * The account and vault values are names, not credentials.
  */
-export function profileConfig(profile: Profile, home: string = homedir()): ProfileConfig {
+export function profileConfig(
+  profile: Profile,
+  home: string = homedir(),
+): ProfileConfig {
   if (profile !== "prod" && profile !== "sandbox") {
-    throw new Error(`Unknown 1Password profile: ${profile}; expected prod or sandbox`);
+    throw new Error(
+      `Unknown 1Password profile: ${profile}; expected prod or sandbox`,
+    );
   }
   const isProd = profile === "prod";
   return {
@@ -56,7 +61,9 @@ export function profileConfig(profile: Profile, home: string = homedir()): Profi
     vault: isProd ? "MindbodyMCP Prod" : "MindbodyMCP Sandbox",
     refFile: join(home, ".config", "mindbody", `${profile}.env`),
     entry: isProd ? "src/index.ts" : "scripts/dev-sandbox.ts",
-    label: isProd ? "MindbodyMCP prod 1Password SAT" : "MindbodyMCP sandbox 1Password SAT",
+    label: isProd
+      ? "MindbodyMCP prod 1Password SAT"
+      : "MindbodyMCP sandbox 1Password SAT",
   };
 }
 
@@ -106,7 +113,77 @@ export interface SatContext {
   platform: NodeJS.Platform;
   home: string;
   localAppData: string;
-  readStdin: () => string;
+  readStdin: () => Promise<string>;
+}
+
+function stripControlChars(value: string): string {
+  return Array.from(value)
+    .filter((char) => {
+      const code = char.charCodeAt(0);
+      return code >= 32 && code !== 127;
+    })
+    .join("");
+}
+
+function askMasked(query: string): Promise<string> {
+  return new Promise((resolve) => {
+    const stdin = process.stdin;
+    const stdout = process.stdout;
+    const isWindows = process.platform === "win32";
+    const eofChar = isWindows ? "\u001a" : "\u0004"; // Ctrl+Z on Windows, Ctrl+D on POSIX
+    let password = "";
+
+    stdout.write(query);
+
+    if (stdin.isTTY) stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding("utf8");
+
+    const cleanup = () => {
+      if (stdin.isTTY) stdin.setRawMode(false);
+      stdin.pause();
+      stdin.removeListener("data", onData);
+    };
+
+    const onData = (chunk: string) => {
+      const lineEnd = chunk.search(/[\r\n]/);
+      if (lineEnd !== -1 || chunk === eofChar) {
+        const remaining = lineEnd === -1 ? "" : chunk.slice(0, lineEnd);
+        const clean = stripControlChars(remaining);
+        password += clean;
+        stdout.write("*".repeat(clean.length));
+        cleanup();
+        stdout.write("\n");
+        resolve(password);
+        return;
+      }
+
+      if (chunk === "\u0003") {
+        cleanup();
+        stdout.write("\n");
+        process.exit(130);
+      }
+
+      if (chunk === "\b" || chunk === "\x7f") {
+        if (password.length > 0) {
+          password = password.slice(0, -1);
+          stdout.moveCursor(-1, 0);
+          stdout.clearLine(1);
+        }
+        return;
+      }
+
+      if (chunk.startsWith("\u001b")) return;
+
+      const clean = stripControlChars(chunk);
+      if (clean.length > 0) {
+        password += clean;
+        stdout.write("*".repeat(clean.length));
+      }
+    };
+
+    stdin.on("data", onData);
+  });
 }
 
 export function defaultSatContext(): SatContext {
@@ -115,7 +192,10 @@ export function defaultSatContext(): SatContext {
     platform: hostPlatform(),
     home: homedir(),
     localAppData: process.env.LOCALAPPDATA ?? "",
-    readStdin: () => readFileSync(0, "utf8"),
+    readStdin: () =>
+      process.stdin.isTTY
+        ? askMasked("Please enter the SAT: ")
+        : Promise.resolve(readFileSync(0, "utf8")),
   };
 }
 
@@ -127,14 +207,21 @@ export function storeCommandFor(
   operation: SatOperation,
   profile: Profile,
   ctx: Pick<SatContext, "platform" | "home" | "localAppData">,
-  options: { input?: string } = {}
+  options: { input?: string } = {},
 ): CommandSpec {
   const config = profileConfig(profile, ctx.home);
   if (ctx.platform === "darwin") {
     if (operation === "read") {
       return {
         command: "security",
-        args: ["find-generic-password", "-a", config.account, "-s", SERVICE_NAME, "-w"],
+        args: [
+          "find-generic-password",
+          "-a",
+          config.account,
+          "-s",
+          SERVICE_NAME,
+          "-w",
+        ],
       };
     }
     // `-w` is LAST and has no argument: security prompts on the terminal. The
@@ -142,13 +229,25 @@ export function storeCommandFor(
     // never appear in argv.
     return {
       command: "security",
-      args: ["add-generic-password", "-a", config.account, "-s", SERVICE_NAME, "-l", config.label, "-U", "-w"],
+      args: [
+        "add-generic-password",
+        "-a",
+        config.account,
+        "-s",
+        SERVICE_NAME,
+        "-l",
+        config.label,
+        "-U",
+        "-w",
+      ],
       stdio: "inherit",
     };
   }
   if (ctx.platform === "win32") {
     if (!ctx.localAppData) {
-      throw new Error("LOCALAPPDATA is not set; cannot locate the Windows SAT store");
+      throw new Error(
+        "LOCALAPPDATA is not set; cannot locate the Windows SAT store",
+      );
     }
     const path = join(ctx.localAppData, "mindbody-op-sat", `${profile}.bin`);
     const script =
@@ -182,7 +281,15 @@ export function storeCommandFor(
   }
   return {
     command: "secret-tool",
-    args: ["store", "--label", config.label, "service", LINUX_SERVICE_ATTR, "account", profile],
+    args: [
+      "store",
+      "--label",
+      config.label,
+      "service",
+      LINUX_SERVICE_ATTR,
+      "account",
+      profile,
+    ],
     ...(options.input === undefined ? {} : { input: options.input }),
   };
 }
@@ -198,21 +305,34 @@ export function vaultListHasOnly(stdout: string, vault: string): boolean {
   }
 }
 
-export async function readSat(profile: Profile, ctx: SatContext = defaultSatContext()): Promise<string> {
+export async function readSat(
+  profile: Profile,
+  ctx: SatContext = defaultSatContext(),
+): Promise<string> {
   const result = await ctx.runner.run(storeCommandFor("read", profile, ctx));
   // stdout/stderr are deliberately never included: either could carry a token.
   if (result.exitCode !== 0) {
-    throw new Error(`Unable to read 1Password service account token (SAT) for ${profile} from the OS store`);
+    throw new Error(
+      `Unable to read 1Password service account token (SAT) for ${profile} from the OS store`,
+    );
   }
   return result.stdout.trim();
 }
 
-export async function installSat(profile: Profile, ctx: SatContext = defaultSatContext()): Promise<void> {
+export async function installSat(
+  profile: Profile,
+  ctx: SatContext = defaultSatContext(),
+): Promise<void> {
   // macOS: `security -w` prompts on the inherited terminal. Windows and Linux: the SAT is piped in.
-  const input = ctx.platform === "darwin" ? undefined : ctx.readStdin().trim();
-  const result = await ctx.runner.run(storeCommandFor("install", profile, ctx, { input }));
+  const input =
+    ctx.platform === "darwin" ? undefined : (await ctx.readStdin()).trim();
+  const result = await ctx.runner.run(
+    storeCommandFor("install", profile, ctx, { input }),
+  );
   if (result.exitCode !== 0) {
-    throw new Error(`Unable to store the 1Password service account token (SAT) for ${profile} in the OS store`);
+    throw new Error(
+      `Unable to store the 1Password service account token (SAT) for ${profile} in the OS store`,
+    );
   }
 }
 
@@ -223,9 +343,16 @@ export interface DoctorStatus {
 }
 
 /** Statuses only: no token, no vault value, no `whoami` output is printed. */
-export async function doctor(profile: Profile, ctx: SatContext = defaultSatContext()): Promise<DoctorStatus> {
+export async function doctor(
+  profile: Profile,
+  ctx: SatContext = defaultSatContext(),
+): Promise<DoctorStatus> {
   const config = profileConfig(profile, ctx.home);
-  const status: DoctorStatus = { satReadable: false, serviceAccount: false, expectedVault: false };
+  const status: DoctorStatus = {
+    satReadable: false,
+    serviceAccount: false,
+    expectedVault: false,
+  };
   let sat: string | undefined;
   try {
     sat = await readSat(profile, ctx);
@@ -235,10 +362,20 @@ export async function doctor(profile: Profile, ctx: SatContext = defaultSatConte
   }
   if (sat !== undefined) {
     const childEnv = { [SAT_ENV_VAR]: sat };
-    const who = await ctx.runner.run({ command: "op", args: ["whoami"], env: childEnv });
-    status.serviceAccount = who.exitCode === 0 && /SERVICE_ACCOUNT/i.test(who.stdout);
-    const vaults = await ctx.runner.run({ command: "op", args: ["vault", "list", "--format=json"], env: childEnv });
-    status.expectedVault = vaults.exitCode === 0 && vaultListHasOnly(vaults.stdout, config.vault);
+    const who = await ctx.runner.run({
+      command: "op",
+      args: ["whoami"],
+      env: childEnv,
+    });
+    status.serviceAccount =
+      who.exitCode === 0 && /SERVICE_ACCOUNT/i.test(who.stdout);
+    const vaults = await ctx.runner.run({
+      command: "op",
+      args: ["vault", "list", "--format=json"],
+      env: childEnv,
+    });
+    status.expectedVault =
+      vaults.exitCode === 0 && vaultListHasOnly(vaults.stdout, config.vault);
   }
   console.log(`sat_readable=${status.satReadable}`);
   console.log(`op_whoami_service_account=${status.serviceAccount}`);
@@ -246,9 +383,13 @@ export async function doctor(profile: Profile, ctx: SatContext = defaultSatConte
   return status;
 }
 
-export async function main(argv: string[], ctx: SatContext = defaultSatContext()): Promise<number> {
+export async function main(
+  argv: string[],
+  ctx: SatContext = defaultSatContext(),
+): Promise<number> {
   const [command, profileArg] = argv;
-  const usage = "usage: bun run scripts/op-sat.ts <install|read|doctor> <prod|sandbox>";
+  const usage =
+    "usage: bun run scripts/op-sat.ts <install|read|doctor> <prod|sandbox>";
   if (command !== "install" && command !== "read" && command !== "doctor") {
     console.error(usage);
     return 2;
@@ -263,6 +404,7 @@ export async function main(argv: string[], ctx: SatContext = defaultSatContext()
   }
   if (command === "install") {
     await installSat(profileArg, ctx);
+    console.log();
     console.log(`SAT stored for ${profileArg}`);
     return 0;
   }
