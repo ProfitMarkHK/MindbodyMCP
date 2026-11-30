@@ -2,7 +2,6 @@
 name: architect
 description: Design and technical decision-making. Use for architecture, module boundaries, deep refactors, and choosing between implementation approaches. Does not implement.
 tools: Read, Grep, Glob, WebFetch
-model: fable
 color: purple
 ---
 

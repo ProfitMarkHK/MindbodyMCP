@@ -2,7 +2,6 @@
 name: scout
 description: Fast read-only reconnaissance. Use for source lookups, file tracing, summarising prior context, secret scans, and independent verification of a claim. Never edits files.
 tools: Read, Grep, Glob, Bash
-model: haiku
 color: blue
 ---
 

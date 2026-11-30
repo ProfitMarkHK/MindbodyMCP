@@ -2,7 +2,6 @@
 description: Implementation, configuration, scripts, and commits. Use for writing code, editing files, running test/build/typecheck gates, and making git commits. Not for reconnaissance or architecture.
 mode: subagent
 color: green
-model: opencode/space-bunny-free
 permissions:
   edit: allow
   bash: allow
@@ -33,6 +32,6 @@ gates are known gaps. If a gate fails, fix the code — never the gate — and r
 
 ## Standing caveat on this binding
 
-You are running on a free preview model with no public benchmark record. Be correspondingly
-conservative: verify aggressively, report uncertainty plainly, and do not overstate what you
-have confirmed. The orchestrator holds the final judgement on your output.
+You inherit the parent model binding; the orchestrator selects the concrete model at runtime.
+Be correspondingly conservative: verify aggressively, report uncertainty plainly, and do not
+overstate what you have confirmed. The orchestrator holds the final judgement on your output.
