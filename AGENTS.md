@@ -495,6 +495,8 @@ Rules when a gate fails:
 
 ## Delegation and model routing
 
+Bounded review loops follow [`../AGENTS.md`](../AGENTS.md#bounded-review-loops); its pinned `claudeAgent` / `claude-opus-5-5` reviewer is an explicit exception to the fallback guidance below — if unavailable, stop and report the exact error, do not substitute.
+
 Four named roles. Delegate by role boundary, not by model name. A model ID in this table is a
 default hint, not a guarantee: call `orchestrator_capabilities` before the first `delegate_task`
 and use a provider with `canRunChildTask: true` that actually lists the model. The column for
