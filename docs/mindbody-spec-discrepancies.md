@@ -386,7 +386,7 @@ Each entry: the wrong field(s), the correct field(s), evidence, and a one-line f
 
 Each entry: endpoint, what the spec says (JSON pointer), what the sandbox does, impact, and a paragraph ready to send.
 
-**Status:** every entry below was raised with Mindbody support by email on 2026-10-18. D-9 is recorded for completeness only and is not a report.
+**Status:** D-1 through D-10 were raised with Mindbody support by email on 2026-10-18; D-9 is recorded for completeness only and is not a report. Entries added after that date (D-11 onward, F-2 and F-3) were not raised by that email; see each entry for its write-up.
 
 ### D-1. `GET /appointment/activesessiontimes`: `SessionTypeActiveSessionTimes` missing from the published response schema
 
@@ -480,7 +480,7 @@ Each entry: endpoint, what the spec says (JSON pointer), what the sandbox does, 
 - **Sandbox (2026-10-29, `-99`, read-only counts, issue #36):** `TotalResults` equals the sum of `Payments.length` over the sales in the window, not the number of sales. 2026-10-01 to 10-29: 2,554 sales, 2,568 pairs, the total equals the pair count on every day. 2026-10-16: 130 sales, 138 pairs, `TotalResults: 138`; walking the day once per `PaymentMethodId` returned the same 130 sales, so nothing is missing. The empty page past the last sale reports `TotalResults: 0`, while every non-empty page in the same walk reports the full count. Whether a sale with no payments counts is not verified.
 - **Production (2026-11-29, read-only, staff token, one 30-day window):** the same behaviour. `TotalResults` equalled the sum of `Payments.length`, not the number of sales, on every non-empty page, and the empty page past the last sale reported `0`. Every sale in the window had at least one payment, so the payment-less case is still unverified. `PaymentMethodId` was not probed on production.
 - **Impact:** `getSales` reads the endpoint with `fetchAllPages` `ignoreTotalResults`, so the walk ends on the first short page (`Offset` advancing by sales received) and the reported total is never compared with the sales. Trusting it, a split-payment window throws: the walk reaches an empty page short of the pair total, and the pager keeps the total from the pages with rows whatever that page reports (before PR #99, the sandbox's `0` on the last page let the walk pass). If payment-less sales make the pair count smaller than the sale count, the walk stops at the pair count and truncates silently. `tests/salesHistory.test.ts` ("pair-counted TotalResults") covers the three page shapes: the empty last page repeating the pair total, the same page reporting `0`, and a pair count smaller than the sale count. `totalSales` is the number of sales returned.
-- **Outstanding is human outreach, not a code change.** Production behaviour was confirmed read-only on 2026-11-29 (one 30-day window, staff token). `getSales` ignores the total and `totalSales` counts sales returned, so there is no code defect left to fix here. The blocker is external: a person must send the write-up below to Mindbody and record their answer in this section and in issue #36. Still unverified: the unit with `PaymentMethodId` set on production, and whether a sale with no payments counts towards the total.
+- **Outstanding is human outreach, not a code change.** Production behaviour was confirmed read-only on 2026-11-29 (one 30-day window, staff token). `getSales` ignores the total and `totalSales` counts sales returned, so there is no code defect left to fix here. The blocker is external: a person must send the write-up below to Mindbody and record their answer in this section and in issue #36. Still unverified: the unit with `PaymentMethodId` set on production (`getSales` does not send it), and whether a sale with no payments counts towards the total.
 - **Write-up:** "GET /public/v6/sale/sales reports PaginationResponse.TotalResults as the number of sale-payment pairs (a sale paid by two methods counts twice), while Offset and Limit count sales, and the empty page past the end reports TotalResults 0. Which unit is intended? With PaymentMethodId set, does it count matching sales or matching payments? Does a sale with no payments count? Please make TotalResults count Sales rows, or document the unit."
 
 ### F-2. Missing staff usertoken degrades client reads to a silent empty 200
@@ -524,7 +524,7 @@ usertoken attached, ~50 calls, two clients with real wallets:
 `100015484` (2 services, 1 contract, 1 membership, 1 arrival) and `008221`
 (`UniqueId` 100009444; 88 services across 2024–2026 with a wide window, 4
 contracts). This is the evidence behind the parameter support added to
-`getClientCompleteInfoTool` and deviations D-12/D-13 below.
+`getClientCompleteInfoTool` and the two `clientcompleteinfo` deviations recorded as F-3a/F-3b in ADR 0001 and as F-3 in `docs/API.md` below.
 
 **Pagination is absent — now verified, not assumed.** `Limit=1&Offset=0`,
 `Offset=1` and lowercase `limit`/`offset` all return HTTP 200 with collections
