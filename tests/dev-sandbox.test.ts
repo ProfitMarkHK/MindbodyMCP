@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "bun:test";
 import { sandboxEnv } from "../scripts/dev-sandbox.js";
+import { SITE_RESTRICT_ENV } from "../src/utils/siteTime.js";
 import { STUB_FIXTURES } from "./support/mindbody-stub.js";
 
 const CREDENTIALS = {
@@ -24,7 +25,12 @@ describe("sandboxEnv", () => {
       MINDBODY_SOURCE_NAME: STUB_FIXTURES.sourceName,
       MINDBODY_SOURCE_PASSWORD: STUB_FIXTURES.sourcePassword,
       MINDBODY_API_URL: "https://api.mindbodyonline.com/public/v6",
+      MINDBODY_RESTRICT_TO_CONFIGURED_SITE: "true",
     });
+  });
+
+  it("the restriction flag name matches the server-side guard", () => {
+    expect(SITE_RESTRICT_ENV).toBe("MINDBODY_RESTRICT_TO_CONFIGURED_SITE");
   });
 
   it("refuses a live site ID instead of silently pinning the sandbox", () => {

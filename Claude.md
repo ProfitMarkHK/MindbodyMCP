@@ -445,11 +445,13 @@ Returns `clientContractId` (the id of the ClientContract that was created), `con
 Get business/site information for the site this server operates on.
 
 **Parameters:**
-- `siteId` (optional): Explicit site ID to query. Overrides the configured default `MINDBODY_SITE_ID`.
+- `siteId` (optional): Explicit site ID to query. Overrides the configured default `MINDBODY_SITE_ID`, except in a sandbox launch (see below).
 
 **Returns:** `{ site }` with details, payment settings, branding and IANA timezone, or `{ error, availableSites }` and no `site`.
 
 **Multi-site policy.** The lookup sends `SiteIds` for the chosen site, and the result must resolve to exactly one site. When the API key reaches more than one site and neither a default (`MINDBODY_SITE_ID`) nor an explicit `siteId` picks one, no site data is returned; `availableSites` lists the reachable IDs and names so the operator can choose. The server never falls back to the first site returned. The site timezone used for date handling follows the same selection.
+
+**Sandbox launches.** `dev:sandbox`, the sandbox sidecar profile and `launch:sandbox` set `MINDBODY_RESTRICT_TO_CONFIGURED_SITE=true`. An explicit `siteId` other than the pinned `-99` is then refused before any request, so a multi-site API key cannot read another site's record.
 
 #### `getLocations`
 Get all studio locations.

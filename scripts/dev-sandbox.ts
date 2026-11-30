@@ -6,6 +6,8 @@
 // that is the signature of the production item's references still being in the shell, and
 // pinning -99 over it would send production Source credentials to the sandbox while hiding
 // the mix-up behind an authentication failure.
+// No static imports from src/: auth.ts and client.ts capture MINDBODY_API_URL when
+// they load, so server modules must not load before the environment is pinned below.
 export const SANDBOX_SITE_ID = '-99';
 const DEFAULT_API_URL = 'https://api.mindbodyonline.com/public/v6';
 
@@ -31,6 +33,8 @@ export function sandboxEnv(source: Record<string, string | undefined>): Record<s
     MINDBODY_SOURCE_NAME: source.MINDBODY_SOURCE_NAME!,
     MINDBODY_SOURCE_PASSWORD: source.MINDBODY_SOURCE_PASSWORD!,
     MINDBODY_API_URL: source.MINDBODY_API_URL || DEFAULT_API_URL,
+    // Literal matches SITE_RESTRICT_ENV in src/utils/siteTime.ts; tests assert that.
+    MINDBODY_RESTRICT_TO_CONFIGURED_SITE: 'true',
   };
 }
 
