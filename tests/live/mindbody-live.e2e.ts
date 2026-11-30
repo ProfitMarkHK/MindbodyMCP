@@ -1067,7 +1067,7 @@ describe('live tier — clients', () => {
     for (const purchase of found.result.purchases) {
       expect(typeof purchase.accountPayment).toBe('boolean');
       if (purchase.sale) {
-        // Site-local, no offset: a spurious `Z` is stripped (D-11).
+        // Site-local, no offset: the UTC time of day is converted (D-11).
         expect(purchase.sale.saleDateTime).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
         expect(purchase.sale.saleDateTime.endsWith('Z')).toBe(false);
         expect(Array.isArray(purchase.sale.purchasedItems)).toBe(true);
@@ -1396,7 +1396,7 @@ describe('live tier — orders, read-only', () => {
     }
     for (const sale of result.sales) {
       expect(Number.isInteger(sale.id)).toBe(true);
-      // Site-local, no offset: the API's spurious `Z` is stripped (D-11).
+      // Site-local, no offset: the UTC time of day is converted (D-11).
       expect(sale.saleDateTime).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
       expect(sale.saleDateTime.slice(0, 10) >= result.startDate && sale.saleDateTime.slice(0, 10) <= result.endDate).toBe(true);
       expect(Array.isArray(sale.items)).toBe(true);

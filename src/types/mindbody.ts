@@ -449,7 +449,7 @@ export interface SalePayment {
   Type?: string;
 }
 
-/** `Sale` from GET /sale/sales. `SaleDateTime` is site-local; `SalesRepId` is the credited rep. */
+/** `Sale` from GET /sale/sales. `SaleDateTime` is the site-local date with a UTC time of day (D-11); `SalesRepId` is the credited rep. */
 export interface Sale {
   Id: number;
   SaleDateTime?: string;

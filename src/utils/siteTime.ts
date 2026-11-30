@@ -8,6 +8,9 @@
  * trusted. Everything here takes an explicit IANA zone name and does the
  * conversion with `Intl`, independent of the process's own `TZ`.
  *
+ * One exception is known: a sale's `SaleDateTime` carries a UTC time of day.
+ * `saleStampConverter` converts it (D-11).
+ *
  * DST disambiguation (matches Temporal's and java.time's "compatible" mode):
  *   - Ambiguous wall time (fall back; e.g. 2026-11-01T01:30 in Los Angeles occurs
  *     twice) resolves to the EARLIER instant, i.e. the pre-transition offset
@@ -246,6 +249,43 @@ export async function resolveReadTimeZone(
     }
     return 'UTC';
   }
+}
+
+/**
+ * A `Sale.SaleDateTime` as site-local "YYYY-MM-DDTHH:mm:ss". The date is kept and
+ * the time of day converted. A value without a trailing `Z` is returned as is.
+ */
+// SANDBOX-OBSERVED (differs from spec): the stamp is the site-local date with a UTC time of day.
+// docs/mindbody-spec-discrepancies.md D-11 (also seen on production).
+function saleStampToSiteLocal(stamp: string, timeZone: string): string {
+  if (!stamp.endsWith('Z')) return stamp;
+  const ms = siteLocalToEpochMs(stamp, timeZone);
+  if (Number.isNaN(ms)) return stamp;
+  const date = stamp.slice(0, 10);
+  // The real moment's UTC date can be a day either side of the sale date, and the
+  // offset in force then is the one to apply. Earliest first: on a 25-hour day one
+  // UTC hour fits the date twice, and the earlier instant wins, as elsewhere here.
+  const exact = [-1, 0, 1]
+    .map((days) => epochMsToSiteLocal(ms + days * DAY_MS, timeZone))
+    .find((local) => local.startsWith(date));
+  // A 23-hour DST day has no such moment for one hour of UTC time.
+  return exact ?? `${date}${epochMsToSiteLocal(ms, timeZone).slice(10)}`;
+}
+
+/**
+ * Converter for the sale stamps of one response. The zone is looked up only when a
+ * stamp needs it, and an unresolvable zone throws: the UTC fallback that
+ * `resolveReadTimeZone` uses for default ranges would report wrong times here.
+ */
+export async function saleStampConverter(
+  stamps: ReadonlyArray<string | undefined>,
+  client: IMindbodyClient = mindbodyClient,
+  cache: SimpleCache = classCache
+): Promise<(stamp: string | undefined) => string | undefined> {
+  // `== null` throughout: a JSON `null` must not reach the string handling.
+  if (!stamps.some((s) => s?.endsWith('Z'))) return (stamp) => stamp ?? undefined;
+  const timeZone = await resolveSiteTimeZone(client, cache, false);
+  return (stamp) => (stamp == null ? undefined : saleStampToSiteLocal(stamp, timeZone));
 }
 
 /**

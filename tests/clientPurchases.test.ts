@@ -66,7 +66,8 @@ const RECORD = {
   Quantity: 1,
   Sale: {
     Id: 100170630,
-    SaleDateTime: "2026-10-28T10:15:00Z",
+    // 10:15 in Los Angeles: the stamp's time of day is UTC (D-11).
+    SaleDateTime: "2026-10-28T17:15:00Z",
     ClientId: "100000123",
     LocationId: 1,
     PurchasedItems: [
@@ -91,10 +92,14 @@ const RECORD = {
   },
 };
 
-const purchasesClient = (rows: unknown[], extra: Record<string, unknown> = {}) =>
-  new RoutedClient({ "/client/clientpurchases": page("Purchases", rows), ...extra });
-
 const sites = (tz: string) => page("Sites", [{ Id: -99, Name: "Stub", TimeZone: tz }]);
+
+const purchasesClient = (rows: unknown[], extra: Record<string, unknown> = {}) =>
+  new RoutedClient({
+    "/client/clientpurchases": page("Purchases", rows),
+    "/site/sites": sites("America/Los_Angeles"),
+    ...extra,
+  });
 
 describe("getClientPurchasesTool", () => {
   it("sends ClientId with explicit StartDate/EndDate and reads every page", async () => {
@@ -116,8 +121,28 @@ describe("getClientPurchasesTool", () => {
       StartDate: "2026-10-01T00:00:00",
       EndDate: "2026-10-31T23:59:59",
     });
-    // Explicit dates need no site lookup.
-    expect(client.calls.map((c) => c.url)).not.toContain("/site/sites");
+    // One site lookup, for the zone that converts the sale stamps.
+    expect(client.calls.filter((c) => c.url === "/site/sites").length).toBe(1);
+  });
+
+  it("converts the UTC time of day and keeps the sale date, as getSales does (D-11)", async () => {
+    const overnight = { ...RECORD, Sale: { ...RECORD.Sale, SaleDateTime: "2026-11-10T17:30:00Z" } };
+    const client = purchasesClient([overnight], { "/site/sites": sites("Asia/Hong_Kong") });
+    const result = await getClientPurchasesTool("c-1", { startDate: "2026-11-10", endDate: "2026-11-10" }, client, client.cache);
+    expect(result.purchases[0].sale?.saleDateTime).toBe("2026-11-10T01:30:00");
+  });
+
+  it("leaves a null sale stamp empty among stamps it converts", async () => {
+    const empty = { ...RECORD, Sale: { ...RECORD.Sale, Id: 2, SaleDateTime: null } };
+    const client = purchasesClient([RECORD, empty]);
+    const result = await getClientPurchasesTool("c-1", {}, client, client.cache);
+    expect(result.purchases.map((p) => p.sale?.saleDateTime)).toEqual(["2026-10-28T10:15:00", undefined]);
+  });
+
+  it("refuses to report sale times when the site timezone cannot be resolved", async () => {
+    const client = new RoutedClient({ "/client/clientpurchases": page("Purchases", [RECORD]) });
+    const options = { startDate: "2026-10-01", endDate: "2026-10-31" };
+    await expect(getClientPurchasesTool("c-1", options, client, client.cache)).rejects.toThrow("timezone");
   });
 
   it("defaults to 365 days back through the end of today in the site timezone", async () => {
@@ -155,7 +180,7 @@ describe("getClientPurchasesTool", () => {
         accountPayment: false,
         sale: {
           id: 100170630,
-          // The spurious Z (D-11) is stripped: SaleDateTime is site-local.
+          // The UTC time of day is converted to the site zone (D-11).
           saleDateTime: "2026-10-28T10:15:00",
           locationId: 1,
           purchasedItems: [

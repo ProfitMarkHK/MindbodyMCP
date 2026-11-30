@@ -886,7 +886,7 @@ The endpoint's own defaults are `StartDate: now` and `EndDate: end of today`, so
 
 - Every key exists on `ClientPurchaseRecord`, `Sale`, `PurchasedItem` or `SalePayment` in `docs/openapi.json`. Nothing is computed, and no per-session value is derived.
 - A record with `AccountPayment: true` is a payment onto the client's account. It is kept and reported as `accountPayment: true`.
-- `sale.saleDateTime` is site-local. A trailing `Z`, which the API appends spuriously, is stripped (D-11).
+- `sale.saleDateTime` is site-local. Mindbody sends the site's date joined to a UTC time of day with a `Z`; the tool keeps the date and converts the time to the site zone, and fails if the zone cannot be resolved (D-11).
 - `UniqueClientId` is not exposed: `clientId` reads the same records.
 
 
@@ -997,10 +997,13 @@ interface UpdateEventParams {
 
 [`docs/openapi.json`](openapi.json) is the specification this server is written
 against, and [`docs/adr/0001-write-to-observed-sandbox-behaviour.md`](adr/0001-write-to-observed-sandbox-behaviour.md)
-records the rule this section exists to serve: **where the specification and
-the live API disagree, the API wins and the disagreement is written down here,
-at the call site, and in the ADR.** Every entry below is deliberate. Anything
-not listed here is expected to match the specification exactly.
+records the rule this section exists to serve, as amended by
+[`0002`](adr/0002-production-observations-can-drive-a-deviation.md): **where the
+specification and the live API disagree, whether on the sandbox or on
+production, the API wins and the disagreement is written down here, at the call
+site, and in the ADR.** Every entry below is deliberate. Anything not listed
+here is expected to match the specification exactly. A row that names no
+environment was observed on the sandbox.
 
 Evidence for each row — the request, the HTTP status and the response — is in
 [`docs/mindbody-spec-discrepancies.md`](mindbody-spec-discrepancies.md), which
@@ -1015,14 +1018,16 @@ names the section quoted in the last column.
 | `POST /client/updateclient` | `CrossRegionalUpdate` is documented as propagating to every site in the region, falling back to a single-site update for a region that is not enabled. No default is stated. | Defaults to true and answers HTTP 400 `The current site does not belong to a region. If you are attempting to update a client at a single site, set CrossRegionalUpdate to false.` | Always sends `CrossRegionalUpdate: false`. Marked at the call site. | D-6 |
 | `POST /sale/checkoutshoppingcart` | `CartItem.Appointments` is described as "the IDs of the appointments that were reconciled by this cart item" but typed as `Appointment[]`. The sibling `AppointmentIds` has the placeholder description "Gets or sets the item." | A committed sale that sent `AppointmentIds: [<id>]` did reconcile the appointment (it read back `Completed`), yet `CartItems[].Appointments`, `CartItems[].AppointmentIds` and the top-level `Appointments` all came back empty. | Accepts both shapes of `Appointments`, and states that an absent reconciliation list does not mean the sale failed. **To confirm which appointment a sale paid for, re-read the appointment.** | D-8 |
 | `POST /client/addclient` and `POST /sale/purchasecontract` | Both request definitions document `Test: boolean` — "input information is validated, but not committed". | `addclient` with `Test: true` answers HTTP 400 `Test mode is not allowed for this endpoint.` `purchasecontract` with `Test: true` and no card demands a payment instrument the sandbox cannot supply. | Sends no `Test` flag to either. **`addClient` and `purchaseContract` always commit.** The endpoint behind `purchaseContract` does accept `Test: true` when paired with `UseAccountCredit: true` (D-10), but the tool does not expose it. | D-10 |
+| `GET /sale/sales` and `GET /client/clientpurchases` | `SaleDateTime` is a `date-time`; Mindbody date-times are documented as site-local with no offset. | Returns the site-local sale date joined to a **UTC** time of day, with a `Z`. It is not an instant. Both parts were seen on the sandbox and on production. | Keeps the date and converts the time of day to the site zone. Fails if the zone cannot be resolved. Marked at the call site. | D-11 |
 | `GET /sale/services` | Only the array filter `request.sessionTypeIds` is documented; there is no singular form. | `SessionTypeId=23` returns the unfiltered 21 services; `SessionTypeIds=23` returns 1. Unknown query names are dropped without error, as they are across the API. | Sends the documented plural only. Worth knowing when a filter appears to do nothing: a mis-pluralised filter degrades to a full-table read with a 200, not an error. | D-7 |
 | `GET /client/clientcompleteinfo` | `GetClientCompleteInfoResponse` types all four collections as arrays. | With `RequiredClientData` set, the unrequested collections come back as **JSON `null`**, not `[]`. Unknown `RequiredClientData` values are silently ignored with HTTP 200 and every collection is returned. | Maps every collection with `?? []` (load-bearing) and exposes `requiredClientData` validated to the four verified values, so a typo fails loudly instead of silently widening the response. | F-3 |
 | `GET /client/clientcompleteinfo` | `StartDate` "Filters results to pricing options that are purchased on or after this date. Default: today's date." | Filters by **expiration** date; omitted, the window is expiry ≥ today and it silently drops expired purchase history. `EndDate` has no observable effect. | Sends no date by default — the observed default window is the snapshot the tool wants — and documents the observed semantics on `startDate` so a wide past value can recover history. | F-3 |
 
-Adding a new entry is not a judgement call. The ADR states the five conditions
-— the specification and the sandbox must genuinely disagree, there must be
-captured evidence, the sandbox must be the only authority, the accommodation
-must be load-bearing, and all three records must change together.
+Adding a new entry is not a judgement call. The ADRs state the five conditions
+— the specification and the observed API must genuinely disagree, there must be
+captured evidence naming its environment, an observation of the live API
+(sandbox or production) must be the only authority, the accommodation must be
+load-bearing, and all three records must change together.
 
 ## Type Definitions
 
