@@ -11,7 +11,7 @@ Bun is the runtime; if you only have Node.js, see [Using Node.js](../README.md#u
 
 ## 2. Configure Credentials
 
-Point the four `MINDBODY_*` variables at your 1Password item as `op://` references, in your shell or in a gitignored references file. No env file is required, and one may hold references only, never a value. See [1Password setup](../README.md#1password-setup); [`.env.example`](../.env.example) lists the optional non-secret settings.
+Point the four `MINDBODY_*` variables at your 1Password item as `op://` references, in your shell or in a gitignored references file named `.env.op-refs`. No env file is required: a references file holds references only, never a value, and is meaningful only in front of `op run --env-file` — `.env` is loaded by the server and would pass the literal `op://` strings through. See [1Password setup](../README.md#1password-setup); [`.env.example`](../.env.example) lists the optional non-secret settings.
 
 ## 3. Test the Connection
 
@@ -26,7 +26,7 @@ This will attempt to fetch Alexia Bauer's schedule. If successful, you'll see he
 
 ## 4. Configure Claude Desktop
 
-Edit `%APPDATA%\Claude\claude_desktop_config.json`:
+Edit your Claude Desktop config — **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`, **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`:
 
 ```json
 {
@@ -61,7 +61,7 @@ Try asking:
 ## Troubleshooting
 
 If the test script fails:
-1. Check your `.env` file has all the required variables
+1. Check that all four `MINDBODY_*` `op://` references resolve (in your shell or `.env.op-refs`) — do not put credential values in `.env`
 2. Verify your API credentials are correct
 3. Ensure the teacher name exists in your Mindbody site
 4. Check the console for specific error messages

@@ -160,20 +160,20 @@ The server provides the tools below, grouped by category:
 ### 📆 Appointments
 - `getStaffAppointments` - View appointments; filter by staff (optional), location, date range, appointment IDs or a single client. Session-type and location **names** are resolved from the cached site catalogue; the client name, email and phone are not returned by this endpoint, so only `clientId` is available
 - `addAppointment` - Book appointments. Returns `sessionTypeId`/`locationId` rather than names — the response carries ids, not objects. `test: true` is a dry run (result has `dryRun: true` and no `appointment`; refused with `sendEmail` or `applyPayment`). Observed on `-99` (E-6)
-- `updateAppointment` - Reschedule (new `startDateTime`), change staff, notes or session type (`sessionTypeId`, on Booked, Confirmed or Arrived appointments only), or apply an `execute` status: confirm, unconfirm, arrive, unarrive, complete. `test: true` is a dry run (sent as `Test`, same guards, result has `dryRun: true`). It cannot cancel. Requires `clientId`: ownership, status and timing are verified before anything is written (see [CLAUDE.md](CLAUDE.md#updateappointment)).
+- `updateAppointment` - Reschedule (new `startDateTime`), change staff, notes or session type (`sessionTypeId`, on Booked, Confirmed or Arrived appointments only), or apply an `execute` status: confirm, unconfirm, arrive, unarrive, complete. `test: true` is a dry run (sent as `Test`, same guards, result has `dryRun: true`). It cannot cancel. Requires `clientId`: ownership, status and timing are verified before anything is written (see [Claude.md](Claude.md#updateappointment)).
 - `cancelAppointments` - Cancel 1 to 3 future appointments for one client, with guards (below). `test: true` is a dry run (result has `dryRun: true` and an empty `cancelled` list; refused with `lateCancel` or `sendEmail`). Observed on `-99` (E-7)
 - `cancelClientBooking` - Cancel one booking (appointment, enrollment session or drop-in class) found by `classId`, `appointmentId`, `visitId` or `startDateTime`, choosing late or normal from `MINDBODY_LATE_CANCEL_WINDOW_HOURS`. The write goes through the guarded tool for the booking's kind, is never retried, and returns a receipt with the exact request body. `observeBalance: true` adds `impact`: the paying service's remaining count and the account balance, read before and after, reported as observed, never as a fee
 - `getBookableItems` - Find available slots
 - `getActiveSessionTimes` - List the active session start times per session type (the business-hours increments a session can start on). This is not bookable availability; use `getBookableItems` for that. The endpoint documents no day-of-week filter, so there is no `days` parameter
 - `getScheduleItems` - View schedules. Returns three lists — `appointments`, `availabilities` and `unavailabilities` — because the API keeps them separate
 
-**Cancelling appointments:** `cancelAppointments` takes a `clientId`, 1 to 3 `appointmentIds` (no duplicates), and optional `lateCancel` and `sendEmail` (both default to false). `lateCancel: true` is refused unless a late-cancel window applies (the Mindbody API does not expose the site's late-cancel windows), and then only for appointments starting within that many hours. The window is the first matching rule in `MINDBODY_LATE_CANCEL_WINDOW_RULES` (per service, program or session type), else `MINDBODY_LATE_CANCEL_WINDOW_HOURS`; see "Late-cancel windows" in [CLAUDE.md](CLAUDE.md). Before anything is cancelled, every appointment must belong to that client, start in the future, and not already be Cancelled, LateCancelled, Completed, NoShow or Arrived. If any appointment fails a check, none are cancelled and the response's `rejected` list gives the reasons. `test: true` sends the spec-defined `Test` flag with `Execute: cancel`: every guard still runs, Mindbody validates the cancellation, nothing is saved, and the result carries `dryRun: true` with an empty `cancelled` list. A dry run is refused with `lateCancel` or `sendEmail`, which would forfeit a service or email a client if `Test` were ignored. The full parameter reference is in [CLAUDE.md](CLAUDE.md).
+**Cancelling appointments:** `cancelAppointments` takes a `clientId`, 1 to 3 `appointmentIds` (no duplicates), and optional `lateCancel` and `sendEmail` (both default to false). `lateCancel: true` is refused unless a late-cancel window applies (the Mindbody API does not expose the site's late-cancel windows), and then only for appointments starting within that many hours. The window is the first matching rule in `MINDBODY_LATE_CANCEL_WINDOW_RULES` (per service, program or session type), else `MINDBODY_LATE_CANCEL_WINDOW_HOURS`; see "Late-cancel windows" in [Claude.md](Claude.md). Before anything is cancelled, every appointment must belong to that client, start in the future, and not already be Cancelled, LateCancelled, Completed, NoShow or Arrived. If any appointment fails a check, none are cancelled and the response's `rejected` list gives the reasons. `test: true` sends the spec-defined `Test` flag with `Execute: cancel`: every guard still runs, Mindbody validates the cancellation, nothing is saved, and the result carries `dryRun: true` with an empty `cancelled` list. A dry run is refused with `lateCancel` or `sendEmail`, which would forfeit a service or email a client if `Test` were ignored. The full parameter reference is in [Claude.md](Claude.md).
 
 ### 🎓 Enrollments
 - `getEnrollments` - List courses/workshops/series (class schedules whose program is an Enrollment program); the `id` is what `addClientToEnrollment` takes
 - `addClientToEnrollment` - Book one client into one enrollment: the whole thing, from a date on (`enrollDateForward`), or selected sessions (`enrollOpenDates`)
 - `getClientEnrollments` - A client's enrollments with their sessions, grouped by enrollment. Visits are resolved to classes and kept only when the class belongs to an Enrollment program, so drop-ins and appointments are excluded. Default window: today through 365 days ahead
-- `cancelEnrollmentVisits` - Cancel up to 3 future enrollment sessions for one client by visit ID, with ownership, future-only and status guards; all-or-nothing. There is no move operation: cancel, then add again. Details in [CLAUDE.md](CLAUDE.md)
+- `cancelEnrollmentVisits` - Cancel up to 3 future enrollment sessions for one client by visit ID, with ownership, future-only and status guards; all-or-nothing. There is no move operation: cancel, then add again. Details in [Claude.md](Claude.md)
 
 ## 💬 Example Usage in Claude
 
@@ -224,7 +224,7 @@ npm run node:build        # tsc -> dist/
 node dist/index.js        # add --transport sse|http for the hosted transports
 ```
 
-`npm run node:start`, `node:start:sse`, `node:start:http` and `node:dev*` (via `tsx`, no build) wrap these with the 1Password CLI like the Bun scripts. Node 18 to 22 is built and smoke-tested in CI.
+`npm run node:start`, `node:start:sse`, `node:start:http` and `node:dev*` (via `tsx`, no build) wrap these with the 1Password CLI like the Bun scripts. Node 20 and 22 are built and smoke-tested in CI.
 
 ### 1Password setup
 
@@ -259,7 +259,7 @@ MindbodyMCP/
 │   └── utils/             # Utility functions
 ├── tests/                 # Test files
 ├── .github/workflows/     # CI/CD pipelines
-└── CLAUDE.md             # Detailed documentation
+└── Claude.md             # Detailed documentation
 ```
 
 ## 🌐 Remote Deployment (SSE and Streamable HTTP)
@@ -367,7 +367,7 @@ bun run spec:coverage
 ### Quality gates
 
 ```bash
-bun run check   # every automated gate: tests, typecheck, builds, secret scan
+bun run check   # every automated gate: lint, secret scan, spec integrity, tests, typecheck, build
 ```
 
 The same script runs as a pre-commit hook. `bun install` installs it
@@ -383,7 +383,7 @@ The release workflow (`.github/workflows/release.yml`) publishes `@profitmarkhk/
 
 ## 🔒 Security
 
-- API credentials are stored securely via environment variables
+- API credentials live in 1Password and are resolved at launch; no credential value is stored in an env file, the repo or a client config
 - OAuth 2.0 authentication with automatic token refresh
 - No credentials are logged or exposed
 - Regular security audits via GitHub Actions
