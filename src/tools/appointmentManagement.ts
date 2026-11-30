@@ -835,7 +835,7 @@ export async function cancelAppointmentsTool(
   const cancelled: CancelAppointmentsResult['cancelled'] = [];
   for (const id of appointmentIds) {
     try {
-      const response = await client.post<any>('/appointment/updateappointment', {
+      await client.post<any>('/appointment/updateappointment', {
         AppointmentId: id,
         Execute: execute,
         SendEmail: sendEmail ?? false,
@@ -845,10 +845,12 @@ export async function cancelAppointmentsTool(
         ...(test === true ? { Test: true } : {}),
       });
       const row = verified.get(id);
+      // SANDBOX-OBSERVED (differs from spec): a successful cancel POST echoes Status "NoShow" and StartDateTime "0001-01-01T00:00:00"; report the outcome requested and the start the guards verified (issue #82).
+      // See docs/mindbody-spec-discrepancies.md, D-14.
       cancelled.push({
         id,
-        status: response?.Appointment?.Status ?? (lateCancel ? 'LateCancelled' : 'Cancelled'),
-        startDateTime: response?.Appointment?.StartDateTime ?? row.StartDateTime,
+        status: lateCancel ? 'LateCancelled' : 'Cancelled',
+        startDateTime: row.StartDateTime,
       });
     } catch (error: unknown) {
       const notAttempted = appointmentIds.slice(cancelled.length + 1);
