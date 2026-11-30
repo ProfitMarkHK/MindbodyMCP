@@ -109,7 +109,7 @@ its output so the side effect is never a surprise.
 | 9 | Change reviewed | applies | manual — peer review via `.github/PULL_REQUEST_TEMPLATE.md`. Never a gate that always passes. |
 | 10 | Tracker / ticket reconciled | **no-op** | This project uses GitHub Issues, not Jira (`.github/ISSUE_TEMPLATE/`, `docs/agents/issue-tracker.md`). There is no Jira integration to reconcile, so the Jira-specific part of this gate does not apply. Reconciling the GitHub Issue remains manual. |
 | 11 | Implementation aligns with functional & technical specs | applies | manual review against [`docs/ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/API.md`](API.md), and the OpenAPI spec [`docs/openapi.json`](openapi.json). Note `tests/classManagement.test.ts` already validates tool calls against `docs/openapi.json` at runtime. `bun run spec:coverage` lists which spec paths the tools reach and which they do not (informational, see below Gate 13). **Spec provenance:** `docs/openapi.json` is the Mindbody public API v6 Swagger 2.0 export, fetched **unauthenticated** from `https://api.mindbodyonline.com/public/v6/swagger/doc` — the same URL `scripts/update-spec.ts` already uses. It is not a rare hand-supplied artifact: it is served publicly and matches the stored file byte for byte, so it is always recoverable by running `bun run spec:update`. That command fetches, refreshes **both** `docs/openapi.json` and `docs/openapi.lock`, and verifies the result. The file's SHA-256 is pinned in `docs/openapi.lock` (`970ffa101a254868290056081b062ee128c74b04d880190aa1605bfbb0068941`) and is enforced offline by Gate 16. The spec is **pinned, not auto-followed** — see the drift policy under Gate 16. |
-| 12 | Agent skill structure validates | **retired** | **Retired 2026-11-22 — the skills it validated are no longer vendored in this repo.** `.agents/skills/` (29 stale skills) was removed; skills now come from a machine-level install at `E:\.agents\skills`, inherited by every project via the `skills` array in `~/.config/opencode/opencode.jsonc`. Retained analysis in case skills are ever re-vendored: see gate 12 below. |
+| 12 | Agent skill structure validates | **retired** | **Retired 2026-11-22 — the skills it validated are no longer vendored in this repo.** `.agents/skills/` (stale vendored skills) was removed; skills now come from a machine-level install at `E:\.agents\skills`, inherited by every project via the `skills` array in `~/.config/opencode/opencode.jsonc`. Retained analysis in case skills are ever re-vendored: see gate 12 below. |
 | 13 | Mandatory pagination | applies | `bun test tests/pagination-gate.test.ts` — static scan of `src/**/*.ts` against `docs/openapi.json`: every GET endpoint the spec paginates (`request.limit` + `request.offset`) must be called through `fetchAllPages` (`src/api/client.ts`). Every GET call site under `src/` and `scripts/` is scanned (shell and PowerShell scripts are held to "no network client", rule 6), 0 violations; the suite prints the live `GATE13_PAGINATION_RESULT sites=N violations=0` line, so read N from the run rather than from this table. **No allowlist.** Run by the runner as part of Gate 1's `bun test` and derived from its `GATE13_PAGINATION_RESULT` line, fail-closed; see Gate 13 below. Gate 13 reads the spec, so Gate 16 runs before it. |
 | 16 | OpenAPI spec integrity | applies | `sha256` of [`docs/openapi.json`](openapi.json) must equal the value pinned in [`docs/openapi.lock`](openapi.lock). **Offline, no network, no credentials**, ~1s. Runs **second, right after Gate 8's two parts and before Gate 1** — see the positioning rationale under Gate 16. Fail-closed on four conditions (missing spec, missing lock, unparseable digest, mismatch), never skip, and the failure message names both digests and points at `bun run spec:update`. |
 
@@ -830,12 +830,12 @@ and not needed" from "forgotten":
     is a maintenance command, not a gate, and only Gate 16 blocks a commit.
 
 - **Gate 12 — agent skill structure (RETIRED 2026-11-22: no longer anything to
-  validate).** The 29 vendored skills this gate examined lived in
+  validate).** The vendored skills this gate examined lived in
   `.agents/skills/`; that directory is gone from the repo. Skills are now a
-  machine-level install at `E:\.agents\skills` — all 39 current skills from
-  `mattpocock/skills` — registered for OpenCode through the `skills` array in
-  `~/.config/opencode/opencode.jsonc`, so every project on the machine inherits
-  them and no repo needs to vendor its own copy. Refresh them from `E:\` with
+  machine-level install at `E:\.agents\skills`, registered for OpenCode through
+  the `skills` array in `~/.config/opencode/opencode.jsonc`, so every project
+  on the machine inherits them and no repo needs to vendor its own copy.
+  Refresh them from `E:\` with
   `npx --yes skills@latest update -p`, or re-run
   `npx --yes skills@latest add mattpocock/skills -s '*' -a opencode -y` there to
   pick up new skills. With nothing vendored under the repo, `skills-ref
@@ -843,9 +843,9 @@ and not needed" from "forgotten":
   findings below still apply and are kept for that case.
 
   **Retained analysis (in case skills are ever re-vendored).** `npx --yes
-  skills-ref validate <dir>` passed for 24 of the 29 directories and failed for
+  skills-ref validate <dir>` passed for most directories and failed for
   `handoff`, `setup-matt-pocock-skills`, `teach`, `ubiquitous-language` and
-  `zoom-out` — all five on disallowed frontmatter keys `argument-hint` and
+  `zoom-out` — all on disallowed frontmatter keys `argument-hint` and
   `disable-model-invocation`. **This was a schema mismatch, not malformed
   skills:** `skills-ref` implements the open Agent Skills spec, which permits
   exactly six fields (`name`, `description`, `license`, `allowed-tools`,
