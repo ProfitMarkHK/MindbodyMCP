@@ -51,6 +51,7 @@ class StubClient implements IMindbodyClient {
   scheduleFailsAfter = Infinity;
   postFailure?: Error;
   onPost?: (body: any) => void;
+  postResult?: (url: string, body: any) => unknown;
   /** Served by GET /client/clientcompleteinfo. */
   wallet: { AccountBalance?: number; ClientServices: any[]; ClientMemberships: any[] } = { AccountBalance: 0, ClientServices: [], ClientMemberships: [] };
   walletFailsAfter = Infinity;
@@ -101,7 +102,7 @@ class StubClient implements IMindbodyClient {
     this.posts.push({ url, body: structuredClone(data) });
     this.onPost?.(data);
     if (this.postFailure) throw this.postFailure;
-    return { ok: true } as T;
+    return (this.postResult?.(url, data) ?? { ok: true }) as T;
   }
 }
 
@@ -172,6 +173,20 @@ describe("cancelClientBookingTool: decision and routing", () => {
     ]);
     expect(result).toMatchObject({ success: true, outcome: "cancelled", mode: "late" });
     expect(result.receipt).toMatchObject({ tool: "cancelAppointments", request: client.posts[0].body });
+  });
+
+  it("shows Cancelled and the real start in receipt.toolResult despite placeholder echoes (issue #82)", async () => {
+    const client = new StubClient();
+    const start = appointment(client, 72);
+    client.postResult = () => ({
+      Appointment: { Id: 8001, Status: "NoShow", StartDateTime: "0001-01-01T00:00:00" },
+    });
+    const result = await run(client, { appointmentId: 8001 });
+
+    expect(result).toMatchObject({ success: true, outcome: "cancelled", mode: "normal" });
+    expect(result.receipt!.toolResult).toMatchObject({
+      cancelled: [{ id: 8001, status: "Cancelled", startDateTime: start }],
+    });
   });
 
   it("sends the visit's VisitId with LateCancel true for an enrollment session 2 hours out", async () => {

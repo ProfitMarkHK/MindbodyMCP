@@ -508,18 +508,50 @@ describe("cancelAppointmentsTool — fails closed without a site timezone", () =
 
 describe("cancelAppointmentsTool — execution", () => {
   it("cancels each verified id with exactly one POST, Execute cancel, SendEmail false", async () => {
-    const client = new RecordingClient([row(1), row(2), { Id: 99, ClientId: CLIENT }]);
+    const start1 = siteLocal(2 * DAY_MS);
+    const start2 = siteLocal(2 * DAY_MS);
+    const client = new RecordingClient([
+      row(1, { StartDateTime: start1 }),
+      row(2, { StartDateTime: start2 }),
+      { Id: 99, ClientId: CLIENT },
+    ]);
     const result = await cancelAppointmentsTool(CLIENT, [1, 2], undefined, undefined, undefined, client, client.cache);
     expect(result.success).toBe(true);
     expect(result.rejected).toEqual([]);
     expect(result.cancelled).toEqual([
-      { id: 1, status: "Cancelled", startDateTime: "echoed" },
-      { id: 2, status: "Cancelled", startDateTime: "echoed" },
+      { id: 1, status: "Cancelled", startDateTime: start1 },
+      { id: 2, status: "Cancelled", startDateTime: start2 },
     ]);
     expect(client.posts).toEqual([
       { url: "/appointment/updateappointment", data: { AppointmentId: 1, Execute: "cancel", SendEmail: false } },
       { url: "/appointment/updateappointment", data: { AppointmentId: 2, Execute: "cancel", SendEmail: false } },
     ]);
+  });
+
+  it("reports the requested cancel and the verified start when Mindbody echoes NoShow placeholders (issue #82)", async () => {
+    const start = siteLocal(2 * DAY_MS);
+    const client = new RecordingClient([row(1, { StartDateTime: start })], () => ({
+      Appointment: { Id: 1, Status: "NoShow", StartDateTime: "0001-01-01T00:00:00" },
+    }));
+    const result = await cancelAppointmentsTool(CLIENT, [1], false, false, undefined, client, client.cache);
+    expect(result.success).toBe(true);
+    expect(result.cancelled).toEqual([{ id: 1, status: "Cancelled", startDateTime: start }]);
+    expect(client.posts).toHaveLength(1);
+  });
+
+  it("reports LateCancelled and the verified start despite placeholder echoes (issue #82)", async () => {
+    process.env[LATE_CANCEL_WINDOW_ENV] = "72"; // row() starts in 48h
+    try {
+      const start = siteLocal(2 * DAY_MS);
+      const client = new RecordingClient([row(1, { StartDateTime: start })], () => ({
+        Appointment: { Id: 1, Status: "NoShow", StartDateTime: "0001-01-01T00:00:00" },
+      }));
+      const result = await cancelAppointmentsTool(CLIENT, [1], true, false, undefined, client, client.cache);
+      expect(result.success).toBe(true);
+      expect(result.cancelled).toEqual([{ id: 1, status: "LateCancelled", startDateTime: start }]);
+    } finally {
+      delete process.env[LATE_CANCEL_WINDOW_ENV];
+    }
   });
 
   it("sends Test: true on a dry run and reports that nothing was cancelled", async () => {
@@ -570,16 +602,17 @@ describe("cancelAppointmentsTool — execution", () => {
   it("sends Execute latecancel and honours sendEmail", async () => {
     process.env[LATE_CANCEL_WINDOW_ENV] = "72"; // row() starts in 48h
     try {
-      const client = new RecordingClient([row(1)]);
+      const start = siteLocal(2 * DAY_MS);
+      const client = new RecordingClient([row(1, { StartDateTime: start })]);
       const result = await cancelAppointmentsTool(CLIENT, [1], true, true, undefined, client, client.cache);
-      expect(result.cancelled).toEqual([{ id: 1, status: "LateCancelled", startDateTime: "echoed" }]);
+      expect(result.cancelled).toEqual([{ id: 1, status: "LateCancelled", startDateTime: start }]);
       expect(client.posts.map((post) => post.data)).toEqual([{ AppointmentId: 1, Execute: "latecancel", SendEmail: true }]);
     } finally {
       delete process.env[LATE_CANCEL_WINDOW_ENV];
     }
   });
 
-  it("falls back to the looked-up start time when the response omits it", async () => {
+  it("reports the verified start time even when the response is empty", async () => {
     const start = siteLocal(3 * DAY_MS);
     const client = new RecordingClient([row(1, { StartDateTime: start })], () => ({}));
     const result = await cancelAppointmentsTool(CLIENT, [1], false, false, undefined, client, client.cache);
@@ -587,13 +620,14 @@ describe("cancelAppointmentsTool — execution", () => {
   });
 
   it("stops at the first failure and reports what was and was not done", async () => {
-    const client = new RecordingClient([row(1), row(2), row(3)], (_url, data, index) => {
+    const start1 = siteLocal(2 * DAY_MS);
+    const client = new RecordingClient([row(1, { StartDateTime: start1 }), row(2), row(3)], (_url, _data, index) => {
       if (index === 1) throw new Error("Mindbody API Error: nope (Code: 400)");
-      return { Appointment: { Id: data.AppointmentId, Status: "Cancelled", StartDateTime: "echoed" } };
+      return { Appointment: { Status: "NoShow", StartDateTime: "0001-01-01T00:00:00" } };
     });
     const result = await cancelAppointmentsTool(CLIENT, [1, 2, 3], false, false, undefined, client, client.cache);
     expect(result.success).toBe(false);
-    expect(result.cancelled).toEqual([{ id: 1, status: "Cancelled", startDateTime: "echoed" }]);
+    expect(result.cancelled).toEqual([{ id: 1, status: "Cancelled", startDateTime: start1 }]);
     expect(result.rejected).toEqual([{ id: 2, reason: "Mindbody API Error: nope (Code: 400)" }]);
     expect(result.message).toContain("Not attempted: 3");
     // Appointment 3 was never attempted.
@@ -601,13 +635,14 @@ describe("cancelAppointmentsTool — execution", () => {
   });
 
   it("with two ids, a failure on the second leaves one cancelled and one rejected", async () => {
-    const client = new RecordingClient([row(1), row(2)], (_url, data, index) => {
+    const start1 = siteLocal(2 * DAY_MS);
+    const client = new RecordingClient([row(1, { StartDateTime: start1 }), row(2)], (_url, _data, index) => {
       if (index === 1) throw new Error("boom");
-      return { Appointment: { Id: data.AppointmentId, Status: "Cancelled", StartDateTime: "echoed" } };
+      return { Appointment: { Status: "NoShow", StartDateTime: "0001-01-01T00:00:00" } };
     });
     const result = await cancelAppointmentsTool(CLIENT, [1, 2], false, false, undefined, client, client.cache);
     expect(result.success).toBe(false);
-    expect(result.cancelled).toHaveLength(1);
+    expect(result.cancelled).toEqual([{ id: 1, status: "Cancelled", startDateTime: start1 }]);
     expect(result.rejected).toEqual([{ id: 2, reason: "boom" }]);
   });
 });

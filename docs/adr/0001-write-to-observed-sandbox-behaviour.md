@@ -103,8 +103,9 @@ this decision too.
 
 The table below records each deviation, including the two added 2026-10-27 from
 the `clientcompleteinfo` parameter probe (F-3a/F-3b), the sale-stamp row (D-11)
-added 2026-11-29 and the sale-total row (D-12) added 2026-11-30. Sections D-1,
-D-2, D-4, D-5, D-6, D-8, D-10, D-11 and D-12 of the reconciliation carry
+added 2026-11-29, the sale-total row (D-12) added 2026-11-30 and the cancel
+response placeholders (D-14) added 2026-11-30 (issue #82). Sections D-1, D-2,
+D-4, D-5, D-6, D-8, D-10, D-11, D-12 and D-14 of the reconciliation carry
 call-site comments in code, as does F-3 (rows F-3a/F-3b).
 
 | # | Endpoint | The specification says | The sandbox does | The code does |
@@ -120,6 +121,7 @@ call-site comments in code, as does F-3 (rows F-3a/F-3b).
 | D-12 | `GET /sale/sales` | `PaginationResponse.TotalResults` is "Total number of results in dataset" and `Offset`/`Limit` index `Sales`. | Reports the sum of `Payments.length` (sale-payment pairs) while `Offset` counts sales; the empty page past the end reports `0`. Seen on the sandbox and on production. | Reads with `ignoreTotalResults`, so paging ends on a short page and `totalSales` counts sales returned. Marked at the call site. |
 | F-3a | `GET /client/clientcompleteinfo` | `GetClientCompleteInfoResponse` types all four collections as arrays. | With `RequiredClientData` set, the unrequested collections come back as **JSON `null`**, not `[]`. Unknown `RequiredClientData` values are silently ignored with HTTP 200 and every collection is returned. | Maps every collection with `?? []` (load-bearing), and exposes `requiredClientData` validated to the four values the sandbox verifiably accepts, so a typo fails loudly on the client side instead of silently widening the response. Marked at the call site. Evidence: F-3. |
 | F-3b | `GET /client/clientcompleteinfo` | `StartDate` "Filters results to pricing options that are purchased on or after this date. Default: today's date." | Filters by **expiration** date ("expiring on or after"); omitted, the window is expiry ≥ today and it silently drops expired purchase history (81 of 88 rows for the probe client). `EndDate` has no observable effect in any probe. | Sends no date by default — the observed default window is exactly the snapshot the tool wants — and documents the observed semantics on the `startDate` parameter, which exists so a wide past value can recover expired history. Marked at the call site. Evidence: F-3. |
+| D-14 | `POST /appointment/updateappointment` (`Execute: cancel`) | The response `Appointment` describes the cancelled appointment: `Status` documents `Cancelled`/`LateCancelled` and `StartDateTime` is its start. | On a successful cancel, `-99` echoes `Status: "NoShow"` and `StartDateTime: "0001-01-01T00:00:00"`; the appointment is genuinely absent from later reads. | `cancelAppointments` reports the outcome it requested and the start its guards verified, ignoring those two echoed fields. Marked at the call site. Evidence: D-14 in the reconciliation, issue #82. |
 
 ## Consequences
 

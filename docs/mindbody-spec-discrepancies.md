@@ -483,6 +483,14 @@ Each entry: endpoint, what the spec says (JSON pointer), what the sandbox does, 
 - **Outstanding is human outreach, not a code change.** Production behaviour was confirmed read-only on 2026-11-29 (one 30-day window, staff token). `getSales` ignores the total and `totalSales` counts sales returned, so there is no code defect left to fix here. The blocker is external: a person must send the write-up below to Mindbody and record their answer in this section and in issue #36. Still unverified: the unit with `PaymentMethodId` set on production (`getSales` does not send it), and whether a sale with no payments counts towards the total.
 - **Write-up:** "GET /public/v6/sale/sales reports PaginationResponse.TotalResults as the number of sale-payment pairs (a sale paid by two methods counts twice), while Offset and Limit count sales, and the empty page past the end reports TotalResults 0. Which unit is intended? With PaymentMethodId set, does it count matching sales or matching payments? Does a sale with no payments count? Please make TotalResults count Sales rows, or document the unit."
 
+### D-14. `POST /appointment/updateappointment` with `Execute: cancel` echoes placeholder status and start
+
+- **Spec:** `UpdateAppointmentResponse.Appointment` is an `Appointment`, whose `Status` documents `Cancelled`/`LateCancelled` and whose `StartDateTime` is the appointment's start.
+- **Sandbox (2026-11-17, `-99`, issue #82):** appointment `100046531`, booked for `2026-11-19T06:30`, was un-arrived and then cancelled with `POST /appointment/updateappointment` (`{AppointmentId: 100046531, Execute: "cancel", SendEmail: false}`, HTTP 200). The response carried `Appointment: {Status: "NoShow", StartDateTime: "0001-01-01T00:00:00"}`. A read-back via `GET /appointment/staffappointments` (`AppointmentIds: [100046531]`, `2026-11-18`..`2026-11-21`, 200) returned no rows, which is how a real cancellation appears here (D-4). The cancel landed; only the echoed values were placeholders.
+- **Impact:** `cancelAppointments` used to copy those two fields into `cancelled[]`, so callers — including `cancelClientBooking`'s `receipt.toolResult` — were told the client was a no-show at year 1. The fallback to `Cancelled`/`LateCancelled` and the verified start never fired because the fields were present.
+- **Code:** on a successful cancel POST, report the requested outcome (`Cancelled`, or `LateCancelled` for `lateCancel: true`) and the start time from the row the guards verified. The response's `Status`/`StartDateTime` are not used. Marked at the call site.
+- **Not verified:** whether `Execute: latecancel` echoes the same placeholders; the fix does not depend on it.
+
 ### F-2. Missing staff usertoken degrades client reads to a silent empty 200
 
 **Found:** 2026-10-26, while probing `GET /client/clientcompleteinfo` (the
