@@ -549,11 +549,11 @@ and not needed" from "forgotten":
     npm, a public registry and its mirrors within minutes. `ci.yml` now declares `permissions: { contents: read }`; it previously
     had no `permissions:` block at all, so `bun install` inherited the repository
     default token, often `contents: write`.
-  - **Known false negative (intentional).** `deploy/k8s-deployment.yaml` carries
-    Kubernetes Secret `stringData:` placeholders set to the literal `"REPLACE"`
-    (7 characters — deliberately under the pattern's 8-character minimum) rather
-    than an allowlist. Any allowlist entry is a maintenance burden and an obvious
-    next target for a real credential to hide behind.
+  - **Secrets stay out of the manifest by design.** `deploy/k8s-deployment.yaml`
+    has no `kind: Secret`; `docs/SSE_DEPLOYMENT.md` shows the only supported
+    path, an `op inject` heredoc of `op://` references piped to `kubectl apply`.
+    No allowlist is needed for Kubernetes values, and re-applying the manifest
+    cannot overwrite the live Secret.
   - `.env` is untracked and gitignored; never read or print it, and refer to
     variable names and lengths only.
 - **Gate 13 — mandatory pagination (applies; passes; no allowlist).**

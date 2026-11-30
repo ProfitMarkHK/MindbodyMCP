@@ -291,14 +291,7 @@ bun run src/index.ts --transport sse --port 8080
 
 #### Docker Deployment
 
-```bash
-# Using Docker Compose
-docker-compose up -d
-
-# Or manually (the image defaults to --transport http, so name the transport)
-docker build -t mindbody-mcp .
-docker run -d -p 3000:3000 -e MCP_AUTH_TOKEN mindbody-mcp --transport sse
-```
+Building the image is supported; running it with real credentials is not. `docker run -e` and Compose `environment:` store resolved values in the container configuration (`docker inspect`), even when `op run` supplies them. Use [Railway](docs/RAILWAY.md) or [Kubernetes](docs/SSE_DEPLOYMENT.md#3-kubernetes-deployment), which keep values in platform secret stores.
 
 #### Production Configuration
 
@@ -346,8 +339,9 @@ Deploying to Railway — including the cost model, the Access setup and the part
 # Run all tests
 bun test
 
-# Test SSE connection (pass the server's token if it has one)
-MCP_AUTH_TOKEN=... bun run test:sse
+# Test SSE connection (token resolved from 1Password refs, never typed)
+# Add MCP_AUTH_TOKEN=op://<vault>/<item>/<field> to .env.op-refs first
+op run --env-file .env.op-refs -- bun run test:sse
 
 # Test specific tool (add --env-file .env.op-refs if the references are in a file)
 op run -- bun run test:tool

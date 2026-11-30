@@ -3,7 +3,7 @@
  * is captured by an injected runner; no platform CLI and no network is used.
  */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultSatContext, type CommandResult, type CommandSpec } from "../scripts/op-sat.js";
@@ -12,7 +12,6 @@ import {
   azureSecretName,
   buildAzureSetCommand,
   buildRailwaySetCommand,
-  defaultSeedContext,
   main,
   profileForEnvironment,
   seed,
@@ -62,7 +61,6 @@ function context(home: string, env: NodeJS.ProcessEnv = {}, overrides: Partial<S
     platform: "darwin" as const,
     home,
     env: { HOME: home, [REF_FILE_ENV]: join(home, "refs.env"), ...env },
-    tempRoot: home,
   };
   return { ...base, ...overrides };
 }
@@ -93,8 +91,8 @@ describe("pure command builders", () => {
     expect(spec.args.join(" ")).not.toContain(SAT);
   });
 
-  it("builds Azure set commands with a temp file, never a value in argv", () => {
-    const spec = buildAzureSetCommand("prod-mindbody-api-key", "vault", "/tmp/one.txt");
+  it("builds Azure set commands that read the value from stdin, never a value in argv", () => {
+    const spec = buildAzureSetCommand("prod-mindbody-api-key", "vault", SAT);
     expect(spec.command).toBe("az");
     expect(spec.args).toEqual([
       "keyvault",
@@ -105,9 +103,9 @@ describe("pure command builders", () => {
       "--name",
       "prod-mindbody-api-key",
       "--file",
-      "/tmp/one.txt",
+      "/dev/stdin",
     ]);
-    expect(spec.input).toBeUndefined();
+    expect(spec.input).toBe(SAT);
     expect(spec.args.join(" ")).not.toContain(SAT);
     expect(azureSecretName("MINDBODY_API_KEY", "prod")).toBe("prod-mindbody-api-key");
     expect(azureSecretName("MINDBODY_API_KEY", "prod", "custom")).toBe("custom-mindbody-api-key");
@@ -118,7 +116,6 @@ describe("pure command builders", () => {
     expect(profileForEnvironment("production")).toBe("prod");
     expect(profileForEnvironment("sandbox")).toBe("sandbox");
     expect(() => profileForEnvironment("staging")).toThrow(/Cannot map environment staging/);
-    expect(defaultSeedContext().tempRoot).toBe(tmpdir());
   });
 });
 
@@ -155,19 +152,15 @@ describe("seed", () => {
     }
   });
 
-  it("writes mode-600 temp files for Azure and removes them in finally", async () => {
+  it("streams Azure values on stdin and never puts a value in argv", async () => {
     const home = mkdtempSync(join(tmpdir(), "seed-azure-"));
     try {
       writeRefs(home);
-      const observed: string[] = [];
       const runner = recordingRunner((spec) => {
         if (spec.command === "az") {
-          const file = spec.args[spec.args.length - 1];
-          observed.push(file);
-          expect(existsSync(file)).toBe(true);
-          // NTFS has no POSIX mode bits; Linux CI enforces this.
-          if (process.platform !== "win32") expect((statSync(file).mode & 0o777).toString(8)).toBe("600");
-          expect(readFileSync(file, "utf8")).toBe(SAT);
+          expect(spec.args[spec.args.length - 1]).toBe("/dev/stdin");
+          expect(spec.input).toBe(SAT);
+          expect(spec.args.join(" ")).not.toContain(SAT);
         }
       });
       captureLogs();
@@ -175,9 +168,48 @@ describe("seed", () => {
       const writes = runner.calls.filter((spec) => spec.command === "az");
       expect(writes).toHaveLength(4);
       expect(writes[0].args[6]).toBe("prod-mindbody-api-key");
-      expect(writes.every((spec) => !spec.args.join(" ").includes(SAT))).toBe(true);
-      expect(observed.every((path) => !existsSync(path))).toBe(true);
+      expect(writes.every((spec) => spec.args.at(-1) === "/dev/stdin" && spec.input === SAT)).toBe(true);
       expect(logs).toEqual(PLATFORM_KEYS.map((key) => `seeded ${key}`));
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("uses stdin for the value even when an Azure upload fails", async () => {
+    const home = mkdtempSync(join(tmpdir(), "seed-azure-fail-"));
+    try {
+      writeRefs(home);
+      const calls: CommandSpec[] = [];
+      const runner = {
+        run(spec: CommandSpec): CommandResult {
+          calls.push(spec);
+          if (spec.command === "op") return { exitCode: 0, stdout: spec.input!.replace(/\{\{.*\}\}/g, SAT), stderr: "" };
+          if (spec.command === "security") return { exitCode: 0, stdout: SAT, stderr: "" };
+          return { exitCode: 1, stdout: "", stderr: "upload refused" };
+        },
+      };
+      await expect(seed("azure", "prod", context(home, { AZURE_KEYVAULT: "vault" }, { runner }))).rejects.toThrow(
+        /Failed to seed MINDBODY_API_KEY/
+      );
+      const azCalls = calls.filter((spec) => spec.command === "az");
+      expect(azCalls).toHaveLength(1);
+      expect(azCalls[0].args.at(-1)).toBe("/dev/stdin");
+      expect(azCalls[0].input).toBe(SAT);
+      expect(azCalls[0].args.join(" ")).not.toContain(SAT);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses Azure seeding on Windows before reading the SAT or resolving values", async () => {
+    const home = mkdtempSync(join(tmpdir(), "seed-azure-win-"));
+    try {
+      writeRefs(home);
+      const runner = recordingRunner();
+      await expect(
+        seed("azure", "prod", context(home, { AZURE_KEYVAULT: "vault" }, { runner, platform: "win32" }))
+      ).rejects.toThrow(/unsupported on Windows/);
+      expect(runner.calls).toHaveLength(0);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
