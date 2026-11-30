@@ -352,7 +352,7 @@ describe("read defaults", () => {
 
 // ── Multi-site selection ─────────────────────────────────────────────────────
 
-import { SITE_ID_ENV, SiteSelectionError, getSelectedSite, selectSite } from "../src/utils/siteTime.js";
+import { SITE_ID_ENV, SITE_RESTRICT_ENV, SiteSelectionError, getSelectedSite, selectSite } from "../src/utils/siteTime.js";
 import { getSitesTool } from "../src/tools/siteManagement.js";
 
 /** A client whose /site/sites returns several sites, honouring SiteIds[] like Mindbody. */
@@ -470,6 +470,38 @@ describe("fetchSiteInfo / getSelectedSite — pins the lookup with SiteIds", () 
     expect((await getSelectedSite(client, cache, 12345)).Id).toBe(12345);
     expect((await getSelectedSite(client, cache)).Id).toBe(-99);
     expect(client.calls.length).toBe(2);
+  });
+
+  it("sandbox restriction refuses an explicit site other than the configured one", async () => {
+    const saved = process.env[SITE_RESTRICT_ENV];
+    process.env[SITE_RESTRICT_ENV] = "true";
+    try {
+      const client = new MultiSiteClient(TWO_SITES);
+      const result = await getSitesTool("12345", client, new SimpleCache(5));
+      expect(result.site).toBeUndefined();
+      expect(result.error).toContain("pinned to site -99");
+      // Refused before any request: no live-site metadata is fetched.
+      expect(client.calls).toHaveLength(0);
+    } finally {
+      if (saved === undefined) delete process.env[SITE_RESTRICT_ENV];
+      else process.env[SITE_RESTRICT_ENV] = saved;
+    }
+  });
+
+  it("sandbox restriction still allows an explicit id equal to the pinned site", async () => {
+    const saved = process.env[SITE_RESTRICT_ENV];
+    process.env[SITE_RESTRICT_ENV] = "true";
+    try {
+      const client = new MultiSiteClient(TWO_SITES);
+      expect((await getSitesTool("-99", client, new SimpleCache(5))).site?.id).toBe(-99);
+      expect((await getSitesTool(-99, client, new SimpleCache(5))).site?.id).toBe(-99);
+      expect(
+        client.calls.filter((call) => call.url === "/site/sites").map((call) => call.params.SiteIds)
+      ).toEqual([["-99"], ["-99"]]);
+    } finally {
+      if (saved === undefined) delete process.env[SITE_RESTRICT_ENV];
+      else process.env[SITE_RESTRICT_ENV] = saved;
+    }
   });
 
   it("the site timezone follows the SELECTED site, not Sites[0]", async () => {

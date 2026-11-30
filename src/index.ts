@@ -737,11 +737,11 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
       {
         name: 'getSites',
         description:
-          'Get site/business information for the site this server operates on. If the API key reaches more than one site, no site data is returned unless MINDBODY_SITE_ID is configured or siteId is passed; the response then lists availableSites instead.',
+          'Get site/business information for the site this server operates on. If the API key reaches more than one site, no site data is returned unless MINDBODY_SITE_ID is configured or siteId is passed; the response then lists availableSites instead. In a sandbox launch, a siteId other than the configured site is refused.',
         inputSchema: {
           type: 'object',
           properties: {
-            siteId: { type: 'string', description: 'Explicit site ID to query (overrides the configured default)' },
+            siteId: { type: 'string', description: 'Explicit site ID to query (overrides the configured default, except in sandbox launches where it must match the pinned site)' },
           },
         },
       },

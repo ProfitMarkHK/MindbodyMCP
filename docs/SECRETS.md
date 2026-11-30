@@ -100,8 +100,11 @@ MINDBODY_SOURCE_PASSWORD=op://<vault>/<prod-item-name>/SOURCE_PASSWORD
 
 The sandbox template uses `op://<vault>/<sandbox-item>/<FIELD>` placeholders
 and omits `MINDBODY_SITE_ID`: `scripts/dev-sandbox.ts` pins the site to `-99`
-regardless of the environment. Set `MINDBODY_OP_REF_FILE=/path/to/refs.env` to
-override the default path if you keep ref files elsewhere.
+regardless of the environment. It also sets
+`MINDBODY_RESTRICT_TO_CONFIGURED_SITE=true`, so site lookups refuse an explicit
+`siteId` other than `-99`; a multi-site API key cannot read another site's record.
+Set `MINDBODY_OP_REF_FILE=/path/to/refs.env` to override the default path if you
+keep ref files elsewhere.
 
 ## MCP client configuration
 

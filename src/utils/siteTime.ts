@@ -50,6 +50,19 @@ export async function fetchSiteInfo(
   siteId?: string | number
 ): Promise<{ Sites: any[] }> {
   const wanted = siteId !== undefined ? String(siteId) : configuredSiteId();
+  const configured = configuredSiteId();
+  if (
+    siteId !== undefined &&
+    configured !== undefined &&
+    process.env[SITE_RESTRICT_ENV] === 'true' &&
+    wanted !== configured
+  ) {
+    throw new SiteSelectionError(
+      `this server is pinned to site ${configured}; refusing explicit siteId ${wanted} ` +
+        `(${SITE_RESTRICT_ENV} is set)`,
+      []
+    );
+  }
   const cacheKey = wanted === undefined ? SITE_INFO_CACHE_KEY : `${SITE_INFO_CACHE_KEY}:${wanted}`;
   let cached = cache.get<{ Sites: any[] }>(cacheKey);
   if (!cached) {
@@ -69,6 +82,14 @@ export async function fetchSiteInfo(
 
 /** Env var every request already carries as the `SiteId` header. */
 export const SITE_ID_ENV = 'MINDBODY_SITE_ID';
+
+/**
+ * Set only by the sandbox launcher. A sandbox beta must not query another site's
+ * record even when the API key reaches it, so an explicit `siteId` that differs
+ * from the configured site is refused while this is set. The header site pin
+ * alone cannot prevent that: `SiteIds` in the query is caller-controlled.
+ */
+export const SITE_RESTRICT_ENV = 'MINDBODY_RESTRICT_TO_CONFIGURED_SITE';
 
 /** `MINDBODY_SITE_ID` as configured, or undefined when unset/blank. */
 export function configuredSiteId(): string | undefined {
