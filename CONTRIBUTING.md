@@ -22,17 +22,17 @@ This project and everyone participating in it is governed by our Code of Conduct
 1. Fork the repository
 2. Clone your fork:
    ```bash
-   git clone https://github.com/your-username/mindbody-mcp.git
-   cd mindbody-mcp
+   git clone https://github.com/<your-username>/MindbodyMCP.git
+   cd MindbodyMCP
    ```
 3. Install dependencies:
    ```bash
    bun install
    ```
-4. Create a `.env` file with your Mindbody sandbox credentials
-5. Run tests to ensure everything works:
+4. Point the four `MINDBODY_*` variables at `op://` references in your shell (or a gitignored `.env.op-refs` file) using a sandbox 1Password item — never put credential values in `.env`; see [1Password setup](README.md#1password-setup) and [Secrets and local 1Password tooling](docs/SECRETS.md). If you keep the references in `.env.op-refs`, add `--env-file .env.op-refs` to each `op run` command below.
+5. Run the automated gates (no credentials needed):
    ```bash
-   bun run test:tool
+   bun run check
    ```
 
 ## 🤝 How Can I Contribute?
@@ -75,8 +75,9 @@ curl -fsSL https://bun.sh/install | bash
 # Install dependencies
 bun install
 
-# Run in development mode
-bun run dev
+# Run in development mode against the sandbox (pins site -99; point the
+# references at your sandbox 1Password item)
+bun run dev:sandbox
 ```
 
 ### 2. Make Your Changes
@@ -92,8 +93,11 @@ bun run dev
 ### 3. Test Your Changes
 
 ```bash
-# Run the test tool
-bun run test:tool
+# Run all automated gates
+bun run check
+
+# Run the test tool (add --env-file .env.op-refs if the references are in a file)
+op run -- bun run test:tool
 
 # Test with Claude Desktop
 # Update your claude_desktop_config.json to point to your local version
@@ -126,7 +130,7 @@ async function getSchedule(name, date) {
 
 ### File Organization
 
-- One tool per file in `src/tools/`
+- One import surface per domain in `src/tools/`; split by aspect past ~200 lines
 - Shared types in `src/types/`
 - Utility functions in `src/utils/`
 - Keep files focused and under 200 lines
@@ -155,12 +159,12 @@ try {
 
 ### 2. Create the Tool File
 
-Create `src/tools/yourTool.ts`:
+Create `src/tools/yourTool.ts`, naming the export `<domain>Tool` (for example `getYourResourceTool`):
 
 ```typescript
 import { YourToolResponse } from '../types/mindbody';
 
-export async function yourToolFunction(
+export async function getYourResourceTool(
   param1: string,
   param2?: number
 ): Promise<YourToolResponse> {
@@ -183,8 +187,9 @@ export interface YourToolResponse {
 Update `src/index.ts`:
 
 1. Import your tool
-2. Add to `ListToolsRequestSchema` handler
-3. Add case in `CallToolRequestSchema` handler
+2. Add to the `ListToolsRequest` handler (name, description, input schema)
+3. Add a case in the `CallToolRequest` handler (unpack parameters)
+4. Add the tool's name to `EXPECTED_TOOL_NAMES` in `tests/e2e-mcp-server.test.ts`
 
 ### 5. Document Your Tool
 
@@ -194,9 +199,9 @@ Update `src/index.ts`:
 
 ## 🧪 Testing
 
-### Manual Testing
+### Automated Testing
 
-1. Create a test script in `src/test-your-tool.ts`
+1. Add a test in `tests/your-tool.test.ts` using `bun:test`
 2. Test various scenarios:
    - Normal cases
    - Edge cases
@@ -206,7 +211,7 @@ Update `src/index.ts`:
 
 Test with Claude Desktop:
 
-1. Build and run your local version
+1. Run your local version against the sandbox (`bun run dev:sandbox`; Bun executes TypeScript directly, so there is no build step)
 2. Update Claude Desktop config
 3. Test natural language queries
 
@@ -253,7 +258,6 @@ Brief description of changes
 ## 🎉 Recognition
 
 Contributors will be recognized in:
-- The README.md contributors section
 - Release notes
 - Special thanks in documentation
 

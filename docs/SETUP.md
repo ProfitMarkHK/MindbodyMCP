@@ -8,7 +8,7 @@ Before you begin, ensure you have:
 
 - Windows 10/11, macOS, or Linux
 - Administrator access (for installing Bun)
-- Mindbody API credentials
+- Mindbody API credentials in a 1Password item, and the 1Password CLI (`op`)
 - Claude Desktop installed
 - Git (for cloning the repository)
 
@@ -53,8 +53,8 @@ node dist/index.js    # or: npm run node:start (1Password), npm run node:dev (ts
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/mindbody-mcp.git
-cd mindbody-mcp
+git clone https://github.com/ProfitMarkHK/MindbodyMCP.git
+cd MindbodyMCP
 
 # Install dependencies
 bun install
@@ -64,7 +64,7 @@ bun install
 
 ### References, not values
 
-Credentials come from 1Password at launch: `op run` resolves each `op://` reference and passes the value to the server as an environment variable. An env file is optional, and one may hold references only — never a credential value. Set the four references in your shell, or keep them in a gitignored file such as `.env.op-refs` and launch through `op run --env-file .env.op-refs -- bun run src/index.ts`.
+Credentials come from 1Password at launch: `op run` resolves each `op://` reference and passes the value to the server as an environment variable. Set the four references in your shell, or keep them in a gitignored references file named `.env.op-refs` (or `.env.op-refs.prod`) and launch through `op run --env-file .env.op-refs -- bun run src/index.ts`. Such a file holds references only — never a credential value — and is only meaningful in front of `op run --env-file`; do not use `.env`, which the server itself loads.
 
 ```env
 # Replace <vault>, <item> and the field names with your own
@@ -74,7 +74,7 @@ MINDBODY_SOURCE_NAME=op://<vault>/<item>/<source-name-field>
 MINDBODY_SOURCE_PASSWORD=op://<vault>/<item>/<source-password-field>
 ```
 
-Store the four values in a 1Password item once, then use references everywhere. `.env.example` lists the optional, non-secret settings instead: `MINDBODY_API_URL`, `CACHE_TTL_MINUTES`, `RATE_LIMIT_BUFFER`, transport and DNS-rebinding options.
+Store the four values in a 1Password item once, then use references everywhere. `.env.example` lists the optional, non-secret settings instead: site timezone and late-cancel windows, `MINDBODY_API_URL`, `CACHE_TTL_MINUTES`, `RATE_LIMIT_BUFFER`, transport, DNS-rebinding and Cloudflare Access variables. Do not copy that template into `.env` and fill it with credentials.
 
 ### Getting Mindbody Credentials
 
@@ -150,7 +150,7 @@ Add the Mindbody MCP server to your configuration:
   "mcpServers": {
     "mindbody": {
       "command": "op",
-      "args": ["run", "--", "bun", "run", "C:\\full\\path\\to\\mindbody-mcp\\src\\index.ts"],
+      "args": ["run", "--", "bun", "run", "C:\\full\\path\\to\\MindbodyMCP\\src\\index.ts"],
       "env": {
         "MINDBODY_API_KEY": "op://<vault>/<item>/<api-key-field>",
         "MINDBODY_SITE_ID": "op://<vault>/<item>/<site-id-field>",
@@ -194,7 +194,7 @@ Replace `E:/MindbodyMCP` with your clone's path. Point the references at your sa
 
 ### Production instance (`mindbody-prod`)
 
-The production instance pulls its four required values from 1Password at launch, the same way `bun run dev` does. No production secret is stored in the repo, in an env file, or in the Claude config. The Claude config holds only `op://` references, which name a 1Password item and field but not its value. An env file is optional, and one may hold `op://` references only — never a value. The Claude Desktop variant below uses one.
+The production instance pulls its four required values from 1Password at launch, the same way `bun run dev` does. No production secret is stored in the repo, in any env file (references files included), or in the Claude config. The Claude config holds only `op://` references, which name a 1Password item and field but not its value. A references file is optional, and one may hold `op://` references only — never a value. The macOS Claude Desktop variant below keeps one outside the repo at `~/.config/mindbody/prod.env`.
 
 1. Install the 1Password CLI (`op`) and turn on its desktop app integration (see [1Password setup](../README.md#1password-setup)).
 2. Register the instance, replacing `<vault>`, `<item>` and the field names with your item's references (`op item get <item> --format json` lists its field IDs and labels):
@@ -219,9 +219,9 @@ With desktop app integration, each launch needs a 1Password approval. An MCP ser
    export OP_SERVICE_ACCOUNT_TOKEN="$(security find-generic-password -s op-service-account -a mindbody-prod -w)"; exec op run -- bun run src/index.ts
    ```
 
-#### Claude Desktop on macOS, with an env file
+#### Claude Desktop on macOS, with a references file
 
-Claude Desktop can launch the same instance from `claude_desktop_config.json` instead of `claude mcp add`. Keep the four `op://` references in an env file outside the repo, readable only by you:
+Claude Desktop can launch the same instance from `claude_desktop_config.json` instead of `claude mcp add`. Keep the four `op://` references in a references file outside the repo (`~/.config/mindbody/prod.env`, not `.env`), readable only by you:
 
 ```bash
 mkdir -p ~/.config/mindbody
@@ -305,7 +305,7 @@ In Claude Desktop:
 
 ### Authentication Errors
 
-1. **Verify credentials in `.env`**
+1. **Verify your `op://` references resolve**
    ```bash
    # Test directly
    # add --env-file .env.op-refs if the references are in a file
@@ -331,7 +331,7 @@ In Claude Desktop:
 3. **Make sure you are running on Bun** (not the Node.js option)
    ```bash
    bun install
-   bun run dev
+   bun run dev:sandbox
    ```
 
 ## Next Steps
@@ -354,7 +354,6 @@ In Claude Desktop:
 ## Getting Help
 
 - **GitHub Issues**: Report bugs or request features
-- **Discord**: Join our community (link in README)
-- **Email**: support@example.com
+- **Security reports**: see [SECURITY.md](../SECURITY.md)
 
 Happy coding! 🎉
