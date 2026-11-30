@@ -392,10 +392,11 @@ and not needed" from "forgotten":
   | `MINDBODY_TEST_SOURCE_PASSWORD` | yes | Source password |
   | `MINDBODY_TEST_SITE_ID` | no | Defaults to `-99`. **Any other value is refused**, not skipped |
 
-  Values go in the shell environment or the wrapper's saved file under
-  `~/.config` — never in a repo `.env`, never in this document. In this
-  repository there is normally no `.env`: the dev and start scripts resolve
-  credentials from 1Password through `op run`.
+  Values come from the shell environment or from the sandbox 1Password item
+  through `scripts/live-e2e.sh`. There is no saved credentials file, and a `.env`
+  is not a credential path: never put them in a repo `.env` or in this document.
+  In this repository there is normally no `.env`: the dev and start scripts
+  resolve credentials from 1Password through `op run`.
 
   **Financial writes always commit, and the server forces that.** Both Mindbody
   endpoints accept `Test: true`, which validates without committing, and the MCP

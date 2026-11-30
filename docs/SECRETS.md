@@ -162,6 +162,17 @@ Equivalent shell commands: `bun run launch:sandbox` and `bun run launch:prod`.
 The older `dev`, `dev:sse`, `start:*` and `node:*` scripts remain available; they
 still expect `op://` references exported directly in the shell environment.
 
+The live E2E wrapper (`scripts/live-e2e.sh`, backed by `scripts/live-e2e.ts`) uses
+the same sandbox token and reference file, but passes the resolved values to the
+test process as `MINDBODY_TEST_*` instead of `MINDBODY_*`. It never reads the
+prod profile, ignores `MINDBODY_OP_REF_FILE`, and has no saved credential file:
+`--save` and `--no-load` are refused. Both the wrapper and its test child run with
+`--no-env-file`, so a plaintext `.env` is not a credential path either. An old
+saved file at the `~/.config` default, `$XDG_CONFIG_HOME`, or a
+`MINDBODY_LIVE_E2E_CREDENTIAL_FILE` override is reported for deletion but never
+read. Exit `2` means the wrapper refused or failed before the test tier ran,
+exit `0` is a pass or `SKIP_LIVE_E2E`, and any other code came from the tier.
+
 ## Production: no `op` in production
 
 Hosted deployments must contain **zero secret-fetch logic**. Railway service

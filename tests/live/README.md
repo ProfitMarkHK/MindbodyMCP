@@ -28,39 +28,52 @@ scripts/live-e2e.sh
 ## Supplying the credentials — `scripts/live-e2e.sh`
 
 The live tier must never be handed the operator's production `MINDBODY_*`
-credentials, so its values live in a separate `MINDBODY_TEST_*` namespace and
-have to be entered by hand. Use the sandbox 1Password item or Environment, not
-the production one; the tier's `-99` site check is the backstop if the wrong
-source is used. The project's secrets protocol is that the owner
-enters every secret, through a reviewed script that prompts with no echo, and
-that no agent ever passes a secret in a command-line argument.
-`scripts/live-e2e.sh` is that script.
+credentials, so its values live in a separate `MINDBODY_TEST_*` namespace. The
+wrapper supplies them the same way `launch:sandbox` does: it reads the sandbox
+1Password service account token from the OS credential store, resolves the
+sandbox `op://` reference file with one `op inject`, and passes the values to the
+test process under `MINDBODY_TEST_*`. Use the sandbox 1Password item, not the
+production one; the tier's `-99` site check is the backstop if the wrong source
+is used. The prod token and reference file are never read, and
+`MINDBODY_OP_REF_FILE` is ignored here — there is no flag or variable that
+selects the prod profile.
 
 ```bash
-scripts/live-e2e.sh                 # prompt for whatever is missing, then run
-scripts/live-e2e.sh --save          # same, and remember them OUTSIDE the repo
-scripts/live-e2e.sh --no-load       # ignore the saved file and prompt again
+scripts/live-e2e.sh                 # resolve sandbox credentials, then run
 scripts/live-e2e.sh --help
 ```
 
 What it guarantees:
 
-- Each value is read with `read -r -s` — terminal echo off, nothing typed is
-  shown or recorded on screen.
-- **No value is ever printed.** Not truncated, not length-prefixed, not
-  masked-with-a-prefix. Only variable *names* and the words `set` / `not set`
-  reach the terminal.
-- Values reach `bun` through the exported environment only. They are never
-  command-line arguments, so they cannot appear in `ps`, in a process listing
-  or in shell history.
-- An `EXIT` trap unsets them, so Ctrl-C or a failure leaves nothing behind.
-- **Nothing is written inside the repository.** `--save` is opt-in, writes one
-  file at mode `600` under `~/.config` (`mindbody-live-e2e.env`), and is refused
-  outright if that path resolves inside the repo. `.env` is never a target —
-  the script exits with an error if asked to use it.
-- It fails closed rather than hanging: with values missing and no terminal to
-  read from, it exits `2` immediately, with instructions for the non-interactive
-  form.
+- Values already exported as `MINDBODY_TEST_*` are used as-is; only missing
+  values are resolved from 1Password. A masked prompt fills anything still
+  missing when the token or references file is not set up and a terminal is
+  attached. With no terminal it exits `2`, naming what is missing.
+- **No value is ever printed.** It reaches `bun` through the environment only,
+  never as a command-line argument, so it cannot appear in `ps`, a process
+  listing or shell history. The SAT goes only into the short-lived `op inject`
+  child and is removed from the test process. `op`'s own diagnostic is not
+  echoed, because it can quote a literal value accidentally left in the refs
+  file; the wrapper names only the offending key.
+- Both this process and the `bun test` child run with `--no-env-file`. A
+  plaintext `.env` in the checkout cannot supply `MINDBODY_TEST_*` or put the
+  server's `MINDBODY_*` secrets back into the child. Set
+  `MINDBODY_TEST_API_URL` in the shell (not `.env`) if you need a non-default
+  endpoint.
+- No credential file is read or written. Every path the removed `--save` mode
+  could use — the `~/.config` default, `$XDG_CONFIG_HOME`, and a relative or
+  absolute `MINDBODY_LIVE_E2E_CREDENTIAL_FILE` override — is reported by path
+  and the owner is told to delete it; contents are never opened. `--save` and
+  `--no-load` exit `2`.
+- `MINDBODY_TEST_SITE_ID` naming anything but `-99` is refused before any test
+  runs, even when `SKIP_LIVE_E2E` is set. `SKIP_LIVE_E2E=1` otherwise returns
+  before any keychain or 1Password call, so an explicit opt-out cannot raise a
+  dialog or reach the network.
+- Exit `2` means the wrapper refused or failed before the test tier ran (bad
+  argument, wrong site, missing credentials). Exit `0` is a pass or a
+  `SKIP_LIVE_E2E`; any other code came from the test tier. A 1Password failure
+  with a terminal attached falls back to the prompt, so it does not by itself
+  refuse the run.
 
 Fully non-interactive — for CI, or for a caller that already holds the values:
 
@@ -69,8 +82,15 @@ MINDBODY_TEST_API_KEY=… MINDBODY_TEST_SOURCE_NAME=… \
 MINDBODY_TEST_SOURCE_PASSWORD=… scripts/live-e2e.sh
 ```
 
-Values already in the environment are used as-is and never re-prompted. The
-script exits with the live tier's own exit code.
+Values already in the environment are used as-is and never re-prompted. Once
+the tier starts, the script passes through its exit code. On Windows, run
+`bun --no-env-file run scripts/live-e2e.ts` directly; the documented entry point
+is the bash script.
+
+**Who may run it:** only the project owner or someone they have given the
+sandbox credentials to. Once a sandbox token is stored in the OS keychain,
+an agent can run this tier unattended, and it writes real records to the shared
+`-99` sandbox (see Cleanup). Do not install that token on a shared machine.
 
 ## Configuration
 
@@ -87,9 +107,9 @@ All credentials are read from a **separate namespace**, never from `MINDBODY_*`:
 
 ### Why a separate namespace
 
-The repo's own `.env` is sandbox-only, and `bunfig.toml` sets `dotenv = true`, so whatever it holds has already been loaded into `process.env` by the time any test runs. If this tier inherited a live credential from an env file or from the shell, it would create clients and appointments inside somebody's live account on the first run anyone made. A separate namespace makes that impossible rather than merely unlikely.
+`bunfig.toml` sets `dotenv = true`, so a bare `bun test` loads the repo's `.env` into `process.env`. If this tier inherited a live credential from an env file or from the shell, it would create clients and appointments inside somebody's live account on the first run anyone made. A separate namespace makes that impossible rather than merely unlikely; the wrapper additionally runs both itself and the test child with `--no-env-file`, so a plaintext `.env` is not a credential path here.
 
-Keep the live credentials in your shell environment or in the references file `op run --env-file` resolves for the run. `scripts/live-e2e.sh --save` may persist them to `~/.config/mindbody-live-e2e.env` instead — outside the repository, readable only by you, and it refuses a path inside the repo. `.env.example` lists the names as **commented-out, empty** entries for that reason, and never a value.
+Keep the live credentials in your shell environment, or in the sandbox 1Password item behind `~/.config/mindbody/sandbox.env` (see [`docs/SECRETS.md`](../../docs/SECRETS.md)). The wrapper resolves them into `MINDBODY_TEST_*` at run time; there is no saved credentials file. `.env.example` lists the names as **commented-out, empty** entries for reference, and never a value.
 
 ### Required Mindbody parameters are discovered, never hardcoded
 
