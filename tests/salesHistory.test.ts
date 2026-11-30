@@ -244,7 +244,10 @@ describe("getSalesTool", () => {
       });
     });
 
-    it("matchAppointments uses the sale date, not the date of the stamp read as an instant", async () => {
+    it("pins issue #100's hybrid contract: site date, UTC time of day and same-day appointment match", async () => {
+      // The stamp's date is the site's date; 17:30 is its UTC time of day.
+      // Stripping Z would report 17:30; reading the stamp as an instant would move
+      // the sale to 2026-11-06. Neither is what getSales promises (D-11).
       const client = new RoutedClient({
         "/sale/sales": page("Sales", [stamped("2026-11-05T17:30:00Z")]),
         "/staff/staff": STAFF,
@@ -253,7 +256,17 @@ describe("getSalesTool", () => {
           { Id: 60, ClientId: "c1", StaffId: 8, StartDateTime: "2026-11-05T14:00:00", Status: "Completed" },
         ]),
       });
-      const result = await run(client, { matchAppointments: true });
+      const result = await run(client, {
+        startDate: "2026-11-05",
+        endDate: "2026-11-05",
+        matchAppointments: true,
+      });
+
+      expect(result.sales[0].saleDateTime).toBe("2026-11-05T01:30:00");
+      expect(client.calls.find((c) => c.url === "/sale/sales")?.params).toMatchObject({
+        StartSaleDateTime: "2026-11-05T00:00:00",
+        EndSaleDateTime: "2026-11-05T23:59:59",
+      });
       expect(result.byAppointmentStaff?.map((r) => r.staffId)).toEqual([8]);
     });
 
