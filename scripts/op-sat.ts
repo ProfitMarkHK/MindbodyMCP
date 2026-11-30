@@ -125,15 +125,17 @@ function stripControlChars(value: string): string {
     .join("");
 }
 
-function askMasked(query: string): Promise<string> {
+/** Masked line prompt; exported for the live E2E wrapper's manual fallback. */
+export function askMasked(query: string): Promise<string> {
   return new Promise((resolve) => {
     const stdin = process.stdin;
-    const stdout = process.stdout;
+    // Prompts and echoed asterisks go to stderr so a redirected stdout is a clean log.
+    const stderr = process.stderr;
     const isWindows = process.platform === "win32";
     const eofChar = isWindows ? "\u001a" : "\u0004"; // Ctrl+Z on Windows, Ctrl+D on POSIX
     let password = "";
 
-    stdout.write(query);
+    stderr.write(query);
 
     if (stdin.isTTY) stdin.setRawMode(true);
     stdin.resume();
@@ -151,24 +153,27 @@ function askMasked(query: string): Promise<string> {
         const remaining = lineEnd === -1 ? "" : chunk.slice(0, lineEnd);
         const clean = stripControlChars(remaining);
         password += clean;
-        stdout.write("*".repeat(clean.length));
+        stderr.write("*".repeat(clean.length));
         cleanup();
-        stdout.write("\n");
+        stderr.write("\n");
         resolve(password);
         return;
       }
 
       if (chunk === "\u0003") {
         cleanup();
-        stdout.write("\n");
+        stderr.write("\n");
         process.exit(130);
       }
 
       if (chunk === "\b" || chunk === "\x7f") {
         if (password.length > 0) {
           password = password.slice(0, -1);
-          stdout.moveCursor(-1, 0);
-          stdout.clearLine(1);
+          // moveCursor/clearLine only exist on a TTY; stderr may be redirected.
+          if (stderr.isTTY) {
+            stderr.moveCursor(-1, 0);
+            stderr.clearLine(1);
+          }
         }
         return;
       }
@@ -178,7 +183,7 @@ function askMasked(query: string): Promise<string> {
       const clean = stripControlChars(chunk);
       if (clean.length > 0) {
         password += clean;
-        stdout.write("*".repeat(clean.length));
+        stderr.write("*".repeat(clean.length));
       }
     };
 
@@ -316,7 +321,15 @@ export async function readSat(
       `Unable to read 1Password service account token (SAT) for ${profile} from the OS store`,
     );
   }
-  return result.stdout.trim();
+  const token = result.stdout.trim();
+  // An empty token makes `op` fall back to the signed-in desktop session,
+  // which may see the prod vault. Fail closed instead.
+  if (!token) {
+    throw new Error(
+      `The 1Password service account token (SAT) for ${profile} is empty; refusing to fall back to the signed-in session`,
+    );
+  }
+  return token;
 }
 
 export async function installSat(
