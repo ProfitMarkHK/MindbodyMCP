@@ -1,3 +1,8 @@
+# Non-secret template only. Running these services with real credentials is
+# unsupported: Compose records every resolved environment value in the container
+# configuration (docker inspect), even when op run supplies it. Deploy with
+# Railway or Kubernetes, which keep values in platform secret stores.
+
 version: '3.8'
 
 services:
@@ -15,14 +20,11 @@ services:
       MCP_SERVER_NAME: ${MCP_SERVER_NAME:-mindbody-mcp}
       MCP_SERVER_VERSION: ${MCP_SERVER_VERSION:-2.0.0}
       MCP_CORS_ORIGIN: ${MCP_CORS_ORIGIN:-*}
-      # Required off loopback; the server refuses to start without it.
-      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?set MCP_AUTH_TOKEN (e.g. openssl rand -hex 32)}
-      
-      # Mindbody API Configuration
-      MINDBODY_API_KEY: ${MINDBODY_API_KEY}
-      MINDBODY_SITE_ID: ${MINDBODY_SITE_ID}
-      MINDBODY_SOURCE_NAME: ${MINDBODY_SOURCE_NAME}
-      MINDBODY_SOURCE_PASSWORD: ${MINDBODY_SOURCE_PASSWORD}
+      # MCP_AUTH_TOKEN and the four MINDBODY_* credentials are deliberately
+      # absent. Supplying them here (or via docker run -e / --env-file) stores
+      # values in the container config. Use Railway or Kubernetes instead.
+
+      # Mindbody API Configuration (non-secret endpoint only)
       MINDBODY_API_URL: ${MINDBODY_API_URL:-https://api.mindbodyonline.com/public/v6}
       
       # Cache Configuration
@@ -80,10 +82,6 @@ services:
       CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:?set CF_ACCESS_TEAM_DOMAIN}
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:?set CF_ACCESS_AUD}
 
-      MINDBODY_API_KEY: ${MINDBODY_API_KEY}
-      MINDBODY_SITE_ID: ${MINDBODY_SITE_ID}
-      MINDBODY_SOURCE_NAME: ${MINDBODY_SOURCE_NAME}
-      MINDBODY_SOURCE_PASSWORD: ${MINDBODY_SOURCE_PASSWORD}
       MINDBODY_API_URL: ${MINDBODY_API_URL:-https://api.mindbodyonline.com/public/v6}
 
       CACHE_TTL_MINUTES: ${CACHE_TTL_MINUTES:-5}

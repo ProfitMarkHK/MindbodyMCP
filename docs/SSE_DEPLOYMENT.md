@@ -48,29 +48,9 @@ MCP_TRANSPORT=sse MCP_PORT=3000 bun run start
 bun run src/index.ts --transport sse --host 127.0.0.1
 ```
 
-### Docker Deployment
+### Docker Deployment: not supported with real credentials
 
-The container runs `bun src/index.ts` directly (Bun executes the TypeScript source; there is no build step), so the `op`-wrapped scripts and 1Password setup do not apply here. Pass the `MINDBODY_*` values as shown below.
-
-```bash
-# Build the image
-docker build -t mindbody-mcp:latest .
-
-# Run with SSE transport
-docker run -d \
-  --name mindbody-mcp-sse \
-  -p 3000:3000 \
-  -e MCP_TRANSPORT=sse \
-  -e MCP_AUTH_TOKEN=your_token \
-  -e MINDBODY_API_KEY=your_key \
-  -e MINDBODY_SITE_ID=your_site_id \
-  -e MINDBODY_SOURCE_NAME=your_source \
-  -e MINDBODY_SOURCE_PASSWORD=your_password \
-  mindbody-mcp:latest
-
-# Using docker-compose
-docker-compose up -d
-```
+Building the image is fine; the container runs `bun src/index.ts` directly (Bun executes the TypeScript source; there is no build step). Running it yourself with real credentials is **not supported**: `docker run -e`, `--env-file`, and Compose `environment:` all store the resolved values in the container configuration, visible in `docker inspect` even when `op run` supplied them. Use [Railway](RAILWAY.md) or Kubernetes (below), which keep values in platform secret stores.
 
 ## Configuration Options
 
@@ -134,14 +114,35 @@ sudo systemctl reload nginx
 
 ### 3. Kubernetes Deployment
 
+A Kubernetes Secret is the platform's built-in secrets management. It is encrypted at rest only if the cluster is configured for that, so turn encryption at rest on first. The manifest applies only the namespace, ConfigMap and Deployment; the Secret is applied separately so re-applying the manifest cannot overwrite live values.
+
 ```bash
-# Create namespace and deploy
+# Create namespace, ConfigMap and Deployment
 kubectl apply -f deploy/k8s-deployment.yaml
 
-# Fill the secret with real values and MCP_AUTH_TOKEN. A Kubernetes Secret is
-# the platform's built-in secrets management. It is encrypted at rest only if
-# the cluster is configured for that, so turn encryption at rest on first.
-kubectl edit secret mindbody-mcp-secrets -n mindbody-mcp
+# Fill the Secret from 1Password. The heredoc holds only op:// references, so
+# shell history and any temporary heredoc file hold no values; op inject puts
+# resolved values only into the pipe. Literal block scalars preserve quotes,
+# backslashes and spaces. Run this signed in to 1Password (or with the SAT set).
+op inject <<'EOF' | kubectl apply --server-side -f -
+apiVersion: v1
+kind: Secret
+metadata:
+  name: mindbody-mcp-secrets
+  namespace: mindbody-mcp
+type: Opaque
+stringData:
+  MINDBODY_API_KEY: |-
+    {{ op://<vault>/<item>/<api-key-field> }}
+  MINDBODY_SITE_ID: |-
+    {{ op://<vault>/<item>/<site-id-field> }}
+  MINDBODY_SOURCE_NAME: |-
+    {{ op://<vault>/<item>/<source-name-field> }}
+  MINDBODY_SOURCE_PASSWORD: |-
+    {{ op://<vault>/<item>/<source-password-field> }}
+  MCP_AUTH_TOKEN: |-
+    {{ op://<vault>/<item>/<auth-token-field> }}
+EOF
 
 # Check deployment
 kubectl get pods -n mindbody-mcp
@@ -152,25 +153,9 @@ kubectl get ingress -n mindbody-mcp
 kubectl logs -f deployment/mindbody-mcp-sse -n mindbody-mcp
 ```
 
-### 4. Docker Compose
+### 4. Docker Compose: not supported with real credentials
 
-```bash
-# Compose reads the variables from the environment it is started in. On a
-# deployed host, inject them with that host's secret mechanism. On a development
-# machine, keep op:// references (never values) for the four MINDBODY_* variables
-# and MCP_AUTH_TOKEN in a gitignored .env.op-refs.compose file.
-# (docker-compose refuses to start the service without MCP_AUTH_TOKEN)
-nano .env.op-refs.compose
-
-# Start services. op resolves the references into compose's environment.
-op run --env-file .env.op-refs.compose -- docker-compose up -d
-
-# View logs
-docker-compose logs -f
-
-# Scale horizontally
-docker-compose up -d --scale mindbody-mcp-sse=3
-```
+`docker-compose.yml` is a non-secret template; its credential interpolations have been removed. Compose writes every resolved environment value into the container configuration (`docker inspect`), so passing real `MINDBODY_*` or `MCP_AUTH_TOKEN` values through the shell, `--env-file` or `op run` is not supported. Use [Railway](RAILWAY.md) or Kubernetes (above) for hosted deployments.
 
 ## SSE Endpoints
 
@@ -194,7 +179,7 @@ Each `GET /sse` gets its own MCP server instance and a fresh `sessionId`. The se
 | `Host` (or a configured `Origin`) not on the allowlist | `403`; the message is not dispatched |
 | No or wrong bearer token | `401` |
 
-Sessions live in one process's memory, so behind a load balancer with several replicas (for example `docker-compose --scale`), every request for a session must reach the replica that opened its stream: use sticky sessions, or run one replica.
+Sessions live in one process's memory, so behind a load balancer with several replicas (for example the Kubernetes Deployment), every request for a session must reach the replica that opened its stream: use sticky sessions, or run one replica.
 
 ## Client Connection
 
@@ -346,7 +331,7 @@ The server exposes Prometheus-compatible metrics at `/metrics` endpoint (when en
 ### Common Issues
 
 1. **Connection refused**:
-   - Check if server is running: `docker ps` or `kubectl get pods -n mindbody-mcp`
+   - Check if server is running: `kubectl get pods -n mindbody-mcp` (Docker with real credentials is unsupported; see above)
    - Verify port is not blocked: `sudo netstat -tlnp | grep 3000`
    - Check firewall rules: `sudo ufw status`
 
@@ -408,21 +393,18 @@ The nginx configuration includes upstream load balancing with health checks and 
 ### Configuration Backup
 
 ```bash
-# Backup configuration
-tar -czf mcp-config-backup.tar.gz \
-  .env \
-  deploy/ \
-  docker-compose.yml
+# Back up configuration that contains no values
+tar -czf mcp-config-backup.tar.gz deploy/
 
-# Backup Kubernetes configs
+# Back up Kubernetes configs (get secrets from the platform's secret store)
 kubectl get all -n mindbody-mcp -o yaml > k8s-backup.yaml
 ```
 
 ### Disaster Recovery
 
-1. Keep configuration in version control
+1. Keep configuration and gitignored `op://` reference files in version control or a safe backup; never back up plain-text credential values
 2. Use Kubernetes ConfigMaps/Secrets for configuration
-3. Implement automated backups of environment files
+3. Rotate credentials from their 1Password items with the seed tool
 4. Document all customizations and deployments
 
 ## Support

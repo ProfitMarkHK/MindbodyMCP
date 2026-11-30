@@ -9,9 +9,7 @@
  * resolves them with the launcher's `op inject` using the SAT from the OS store,
  * and writes each variable to the chosen platform. It prints variable NAMES only.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { defaultSatContext, readSat, type CommandSpec, type Profile, type SatContext } from "./op-sat.js";
 import { parseRefFile, refFilePath, resolveRefs } from "./mcp-launch.js";
 // Sandbox ref files omit the site id; use the same pin the sandbox server enforces.
@@ -21,11 +19,10 @@ export type PlatformTarget = "railway" | "azure";
 
 export interface SeedContext extends SatContext {
   env: NodeJS.ProcessEnv;
-  tempRoot: string;
 }
 
 export function defaultSeedContext(): SeedContext {
-  return { ...defaultSatContext(), env: process.env, tempRoot: tmpdir() };
+  return { ...defaultSatContext(), env: process.env };
 }
 
 /** Map a platform environment name to a 1Password profile. */
@@ -44,10 +41,11 @@ export function buildRailwaySetCommand(key: string, service: string, environment
   };
 }
 
-export function buildAzureSetCommand(secretName: string, vault: string, file: string): CommandSpec {
+export function buildAzureSetCommand(secretName: string, vault: string, value: string): CommandSpec {
   return {
     command: "az",
-    args: ["keyvault", "secret", "set", "--vault-name", vault, "--name", secretName, "--file", file],
+    args: ["keyvault", "secret", "set", "--vault-name", vault, "--name", secretName, "--file", "/dev/stdin"],
+    input: value,
   };
 }
 
@@ -63,6 +61,10 @@ export async function seed(
 ): Promise<number> {
   if (platformArg !== "railway" && platformArg !== "azure") {
     throw new Error(`Unknown platform: ${platformArg}; expected railway or azure`);
+  }
+  // Refuse before reading the SAT or resolving any value: Windows has no /dev/stdin.
+  if (platformArg === "azure" && ctx.platform === "win32") {
+    throw new Error("Azure Key Vault seeding is unsupported on Windows; use macOS/Linux or WSL where /dev/stdin is available");
   }
   const profile = profileForEnvironment(environment);
   const service = ctx.env.RAILWAY_SERVICE;
@@ -80,24 +82,17 @@ export async function seed(
     ...(await resolveRefs(refs, await readSat(profile, ctx), ctx.runner)),
   });
 
-  const tempDir = platformArg === "azure" ? mkdtempSync(join(ctx.tempRoot, "mindbody-seed-")) : undefined;
-  try {
-    for (const [key, value] of values) {
-      if (platformArg === "railway") {
-        const result = await ctx.runner.run(buildRailwaySetCommand(key, service!, environment, value));
-        if (result.exitCode !== 0) throw new Error(`Failed to seed ${key} to Railway`);
-      } else {
-        const file = join(tempDir!, `${key}.txt`);
-        writeFileSync(file, value, { mode: 0o600 });
-        const name = azureSecretName(key, environment, ctx.env.AZURE_SECRET_PREFIX);
-        const result = await ctx.runner.run(buildAzureSetCommand(name, vault!, file));
-        if (result.exitCode !== 0) throw new Error(`Failed to seed ${key} to Azure Key Vault`);
-      }
-      // Name only. Never echo the value, the ref, or the SAT.
-      console.log(`seeded ${key}`);
+  for (const [key, value] of values) {
+    if (platformArg === "railway") {
+      const result = await ctx.runner.run(buildRailwaySetCommand(key, service!, environment, value));
+      if (result.exitCode !== 0) throw new Error(`Failed to seed ${key} to Railway`);
+    } else {
+      const name = azureSecretName(key, environment, ctx.env.AZURE_SECRET_PREFIX);
+      const result = await ctx.runner.run(buildAzureSetCommand(name, vault!, value));
+      if (result.exitCode !== 0) throw new Error(`Failed to seed ${key} to Azure Key Vault`);
     }
-  } finally {
-    if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+    // Name only. Never echo the value, the ref, or the SAT.
+    console.log(`seeded ${key}`);
   }
   return 0;
 }

@@ -190,10 +190,12 @@ AZURE_KEYVAULT=my-vault bun run scripts/seed-platform-secrets.ts azure productio
 - Railway: `railway variable set <KEY> --stdin -s <service> -e <env> --skip-deploys`;
   the value goes to stdin. `RAILWAY_SERVICE` is required. The second CLI argument
   is the Railway environment name.
-- Azure: values go to mode-600 temp files removed in `finally`, then
-  `az keyvault secret set --vault-name <vault> --name <secret-name> --file <tmp>`.
+- Azure: values go to stdin and
+  `az keyvault secret set --vault-name <vault> --name <secret-name> --file /dev/stdin`
+  reads them from there, so no file ever holds a value, including on failure.
   `AZURE_KEYVAULT` is required; secret names default to `<environment>-<key-name>`
-  and can be prefixed with `AZURE_SECRET_PREFIX`.
+  and can be prefixed with `AZURE_SECRET_PREFIX`. Windows has no `/dev/stdin`:
+  seed from macOS/Linux or WSL instead.
 - The CLI environment name selects the ref-file profile: `prod`/`production` →
   `prod`, `sandbox` → `sandbox`. Any other name is refused.
 
