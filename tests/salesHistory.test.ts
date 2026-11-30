@@ -200,9 +200,48 @@ describe("getSalesTool", () => {
       expect(await convert("America/Los_Angeles", "2026-03-08T03:00:00Z")).toBe("2026-03-08T20:00:00");
     });
 
+    it("applies the offset of the previous UTC day's moment, east of UTC across a DST change", async () => {
+      // Sydney springs forward at 02:00 on 4 October, so 00:30 that day is still UTC+10: 14:30Z on 3 October.
+      expect(await convert("Australia/Sydney", "2026-10-04T14:30:00Z")).toBe("2026-10-04T00:30:00");
+    });
+
+    it("takes the earlier instant when a 25-hour day fits the time of day twice", async () => {
+      // West of UTC: 00:30 and 23:30 on 1 November in Los Angeles both read 07:30Z.
+      expect(await convert("America/Los_Angeles", "2026-11-01T07:30:00Z")).toBe("2026-11-01T00:30:00");
+      // East of UTC: 00:30 and 23:30 on 25 October in London both read 23:30Z.
+      expect(await convert("Europe/London", "2026-10-25T23:30:00Z")).toBe("2026-10-25T00:30:00");
+    });
+
     it("keeps the date when the stamped time of day does not occur on a 23-hour day", async () => {
       // Havana springs forward at midnight, so 8 March there runs from 05:00Z to 04:00Z the next day.
-      expect((await convert("America/Havana", "2026-03-08T04:30:00Z"))?.slice(0, 10)).toBe("2026-03-08");
+      expect(await convert("America/Havana", "2026-03-08T04:30:00Z")).toBe("2026-03-08T23:30:00");
+    });
+
+    it("leaves a null stamp empty among stamps it converts", async () => {
+      const rows = [stamped("2026-11-10T07:25:00Z"), { ...stamped(""), Id: 2, SaleDateTime: null }];
+      const client = new RoutedClient({ "/sale/sales": page("Sales", rows), "/staff/staff": STAFF, "/site/sites": sites("Asia/Hong_Kong") });
+      expect((await run(client)).sales.map((s) => s.saleDateTime)).toEqual(["2026-11-10T15:25:00", undefined]);
+    });
+
+    describe("with MINDBODY_SITE_TIMEZONE set", () => {
+      const withOverride = async (override: string, recordZone: string) => {
+        const previous = process.env.MINDBODY_SITE_TIMEZONE;
+        process.env.MINDBODY_SITE_TIMEZONE = override;
+        try {
+          return await convert(recordZone, "2026-11-10T07:25:00Z");
+        } finally {
+          if (previous === undefined) delete process.env.MINDBODY_SITE_TIMEZONE;
+          else process.env.MINDBODY_SITE_TIMEZONE = previous;
+        }
+      };
+
+      it("uses it when the site record has no usable zone", async () => {
+        expect(await withOverride("Asia/Hong_Kong", "")).toBe("2026-11-10T15:25:00");
+      });
+
+      it("keeps the record's zone when the two disagree, as other reads do", async () => {
+        expect(await withOverride("America/Los_Angeles", "Asia/Hong_Kong")).toBe("2026-11-10T15:25:00");
+      });
     });
 
     it("matchAppointments uses the sale date, not the date of the stamp read as an instant", async () => {

@@ -10,11 +10,12 @@ Accepted. Recording date 2026-11-29. Amends [0001](0001-write-to-observed-sandbo
 observed behaviour where it differs from `docs/openapi.json`, and that the
 sandbox is the only authority for such a deviation.
 
-The sandbox cannot show everything. `SaleDateTime` is the case that forced this
+The sandbox cannot show everything. `SaleDateTime` is the case that raised this
 (D-11 in [`mindbody-spec-discrepancies.md`](../mindbody-spec-discrepancies.md)):
-the sandbox showed that its time of day is UTC, but that its date is the site's
-date was shown only on a production site. The server runs against production
-sites, so what they do is what it has to handle.
+the sandbox showed that its time of day is UTC, and that its date is the site's
+date was first seen on a production site. Sandbox rows read afterwards agree.
+The server runs against production sites, so what they do is what it has to
+handle.
 
 ## Decision
 
@@ -31,6 +32,8 @@ This changes 0001 as follows. Everything else in it stands.
 - **Rule 3:** an observation of the live API is the only authority, from the
   sandbox or from production. The documentation site, a forum post and a
   previous version of this code are still not.
+- **Production probes:** they are read-only, and the operator approves each run
+  before it happens.
 - **Call-site marker:** `// SANDBOX-OBSERVED (differs from spec):` when the
   sandbox shows the whole behaviour, and
   `// PRODUCTION-OBSERVED (differs from spec):` when any part of it rests on

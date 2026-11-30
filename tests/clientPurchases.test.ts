@@ -132,6 +132,19 @@ describe("getClientPurchasesTool", () => {
     expect(result.purchases[0].sale?.saleDateTime).toBe("2026-11-10T01:30:00");
   });
 
+  it("leaves a null sale stamp empty among stamps it converts", async () => {
+    const empty = { ...RECORD, Sale: { ...RECORD.Sale, Id: 2, SaleDateTime: null } };
+    const client = purchasesClient([RECORD, empty]);
+    const result = await getClientPurchasesTool("c-1", {}, client, client.cache);
+    expect(result.purchases.map((p) => p.sale?.saleDateTime)).toEqual(["2026-10-28T10:15:00", undefined]);
+  });
+
+  it("refuses to report sale times when the site timezone cannot be resolved", async () => {
+    const client = new RoutedClient({ "/client/clientpurchases": page("Purchases", [RECORD]) });
+    const options = { startDate: "2026-10-01", endDate: "2026-10-31" };
+    await expect(getClientPurchasesTool("c-1", options, client, client.cache)).rejects.toThrow("timezone");
+  });
+
   it("defaults to 365 days back through the end of today in the site timezone", async () => {
     // 17:00Z on 31 Oct is already 1 Nov in Hong Kong.
     const client = purchasesClient([], { "/site/sites": sites("Asia/Hong_Kong") });
