@@ -811,7 +811,7 @@ describe("updateAppointmentTool — status guards make no writes", () => {
       expect(noted.posts).toHaveLength(1);
     });
 
-    it(`refuses applyPayment and a reschedule on a ${status} appointment`, async () => {
+    it(`refuses applyPayment, a reschedule and a session type change on a ${status} appointment`, async () => {
       const paid = new RecordingClient([row(1, { Status: status })]);
       const paidResult = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, true, undefined, undefined, undefined, paid, paid.cache);
       expect(paidResult.success).toBe(false);
@@ -823,6 +823,12 @@ describe("updateAppointmentTool — status guards make no writes", () => {
       expect(movedResult.success).toBe(false);
       expect(movedResult.rejected[0].reason).toContain("cannot be rescheduled");
       expect(moved.posts).toHaveLength(0);
+
+      const retyped = new RecordingClient([row(1, { Status: status })]);
+      const retypedResult = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 42, undefined, retyped, retyped.cache);
+      expect(retypedResult.success).toBe(false);
+      expect(retypedResult.rejected[0].reason).toContain("session type cannot be changed");
+      expect(retyped.posts).toHaveLength(0);
     });
   }
 });

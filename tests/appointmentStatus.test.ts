@@ -10,8 +10,12 @@ import {
 
 const spec = JSON.parse(readFileSync(resolve(__dirname, "../docs/openapi.json"), "utf-8"));
 
-// The target table from issue #101, written out independently of the source.
-const ALL = [...APPOINTMENT_ACTIONS];
+// The target table from issue #101, written out independently of the source. ALL is a
+// literal, so a new action added to the source fails here until someone decides its cells.
+const ALL: AppointmentAction[] = [
+  "details", "reschedule", "sessionType", "applyPayment", "confirm",
+  "unconfirm", "arrive", "unarrive", "complete", "cancel",
+];
 const EXPECTED: Record<string, AppointmentAction[]> = {
   Booked: ALL,
   Confirmed: ALL,
@@ -26,6 +30,10 @@ const EXPECTED: Record<string, AppointmentAction[]> = {
 };
 
 describe("appointment status table (#101)", () => {
+  it("lists exactly the actions the table was decided for", () => {
+    expect([...APPOINTMENT_ACTIONS].sort()).toEqual([...ALL].sort());
+  });
+
   it("covers every status in the spec enum, plus one outside it", () => {
     expect(Object.keys(EXPECTED).sort()).toEqual([...APPOINTMENT_STATUSES, "Not A Status"].sort());
   });
