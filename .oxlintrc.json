@@ -1,0 +1,35 @@
+{
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "axios",
+            "message": "Mindbody HTTP goes through src/api/ (Gate 13).",
+            "allowTypeImports": true
+          }
+        ]
+      }
+    ],
+    "no-restricted-globals": [
+      "error",
+      { "name": "fetch", "message": "Mindbody HTTP goes through src/api/ (Gate 13)." }
+    ],
+    "no-restricted-properties": [
+      "error",
+      { "object": "globalThis", "property": "fetch", "message": "Mindbody HTTP goes through src/api/ (Gate 13)." },
+      { "object": "global", "property": "fetch", "message": "Mindbody HTTP goes through src/api/ (Gate 13)." }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["src/api/**", "scripts/update-spec.ts", "scripts/mb-auth-check.ts", "tests/**"],
+      "rules": {
+        "no-restricted-imports": "off",
+        "no-restricted-globals": "off",
+        "no-restricted-properties": "off"
+      }
+    }
+  ]
+}

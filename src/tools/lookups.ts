@@ -63,8 +63,8 @@ function warnOnce(key: string, error: unknown): void {
  * walk. `pick` maps a raw row to its id and name.
  *
  * The three catalogue GETs below call `fetchAllPages` themselves with a literal
- * path, because Gate 13's scanner (tests/pagination-gate.test.ts rule 5) only
- * accepts a resolvable string-literal path at a `fetchAllPages` call site.
+ * path, because `fetchAllPages` takes only a `PagedGetPath` (Gate 13): a path
+ * passed through as a plain string does not type-check.
  */
 async function buildIndex<T>(
   cache: SimpleCache,

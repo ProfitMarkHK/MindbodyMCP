@@ -40,14 +40,14 @@ test from one.
 ### Testing
 - `bun test` - Run all tests (discovery is scoped to `tests/` by `bunfig.toml`;
   do not widen it — nested worktrees in the repo root would each run the whole
-  suite and print their own GATE2/GATE13 sentinels)
+  suite and print their own GATE2 sentinel)
 - `bun run test:tool` - Manual tool testing (for debugging individual tools)
 - `bun run test:sse` - Test SSE transport connection
 - `bun run benchmark` - Run performance benchmarks
 
 ### Code Quality
 - `bun run typecheck` - Type checking only
-- `bun run lint` - oxlint (default rules, warnings fail) over `src`, `tests` and `scripts` (Gate 3).
+- `bun run lint` - oxlint (default rules plus Gate 13's no-raw-`fetch`/`axios` rules in `.oxlintrc.json`, warnings fail) over `src`, `tests` and `scripts` (Gate 3).
 - `bun run check` - Run every automated quality gate (lint, tests, typecheck, build). Full
   checklist: [`docs/quality-gates.md`](docs/quality-gates.md)
 

@@ -47,7 +47,7 @@ async function main(): Promise<void> {
       // GET /client/clients is uncached in the server, so each iteration is a
       // distinct outbound request and each re-runs the auth header interceptor.
       const response = await mindbodyClient.get<any>('/client/clients', {
-        params: { Limit: 1 },
+        params: { Limit: 1, Offset: 0 }, // one page: Gate 13's guard refuses a paginated GET without both
       });
       report.apiCalls += 1;
       if (report.firstClientId === null) {

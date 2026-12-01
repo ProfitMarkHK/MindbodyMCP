@@ -48,7 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `getContracts` requires `locationId`, because the API rejects requests without it.
 - `purchaseContract` sends `useAccountCredit` and reads the flat response the sandbox returns, matching observed sandbox behaviour (ADR 0001).
 - `getBookableItems` returns availability windows rather than bookable slots; book only at a start time from `getActiveSessionTimes`.
-- The pagination gate (Gate 13) uses the TypeScript compiler to find paginated reads, with a minimum count per source root.
+- The pagination gate (Gate 13) is enforced by the type checker instead of a source scanner (#84). `src/api/specPaths.ts`, generated from the spec (`bun run spec:paths`), types the client's paths, so a paginated endpoint read with a single GET, or a path the spec lacks, fails `bun run typecheck`. `MindbodyApiClient` also throws on a paginated GET sent without `Limit` and `Offset`, and the lint refuses `axios` and `fetch` outside `src/api/`. Nothing imports the TypeScript compiler API any more, so the repo can move to TypeScript 7. `request` is no longer on `IMindbodyClient`.
+- `spec:coverage` now counts a spec path covered when a string literal under `src/` names it. It no longer maps paths to tools.
 - CI fails the build on type, test, build and audit errors, and the release workflow runs a shared preflight before publishing.
 - Replaced relaxed types across the server and tests: `catch (error: any)` now uses `unknown`-narrowing through `errorMessage()` helpers, and `Record<string, any>` / `CacheEntry<any>` / `post(…data?: any)` are `unknown`-typed.
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).

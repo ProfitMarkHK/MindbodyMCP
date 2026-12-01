@@ -1,11 +1,21 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
 import { mindbodyAuth, MindbodyAuthError } from './auth.js';
 import { errorMessage } from '../utils/errors.js';
+import { GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
 
+/** One page of a paginated GET, as `fetchAllPages` sends it. */
+type PageConfig = AxiosRequestConfig & { params: { Limit: number; Offset: number } };
+
+/**
+ * Paths are the spec's own (src/api/specPaths.ts), so the type checker enforces
+ * Gate 13: a paginated path is refused by a plain `get`, an unknown path anywhere.
+ */
 export interface IMindbodyClient {
-  request<T>(config: AxiosRequestConfig, retries?: number): Promise<T>;
-  get<T>(url: string, config?: AxiosRequestConfig): Promise<T>;
-  post<T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>;
+  /** A GET the spec does not paginate. A paginated path does not compile here: read it with `fetchAllPages`. */
+  get<T>(url: SingleGetPath, config?: AxiosRequestConfig): Promise<T>;
+  /** One page of a paginated GET. Only `fetchAllPages` should call this. */
+  get<T>(url: PagedGetPath, config: PageConfig): Promise<T>;
+  post<T>(url: PostPath, data?: unknown, config?: AxiosRequestConfig): Promise<T>;
 }
 
 /** Methods that are safe to replay: repeating one cannot change server state. */
@@ -19,6 +29,20 @@ function isMindbodyErrorBody(value: unknown): value is { Error: { Message?: stri
   if (typeof value !== 'object' || value === null) return false;
   const err = (value as { Error?: unknown }).Error;
   return typeof err === 'object' && err !== null;
+}
+
+/**
+ * Gate 13's runtime guard, behind the type checker: a GET on a path the spec
+ * paginates must carry both `Limit` and `Offset`, or it would silently return
+ * page one. Catches what types cannot see, such as `(client.get as any)(path)`.
+ */
+export function assertPaged(config: AxiosRequestConfig): void {
+  if ((config.method ?? 'GET').toUpperCase() !== 'GET') return;
+  const path = String(config.url).replace(/\/+$/, '').toLowerCase();
+  const paged = GET_PATHS[path as keyof typeof GET_PATHS] === true;
+  if (paged && (config.params?.Limit === undefined || config.params?.Offset === undefined)) {
+    throw new Error(`GET ${config.url} is paginated in docs/openapi.json: read it through fetchAllPages`);
+  }
 }
 
 export class MindbodyApiClient implements IMindbodyClient {
@@ -60,6 +84,7 @@ export class MindbodyApiClient implements IMindbodyClient {
   }
 
   async request<T>(config: AxiosRequestConfig, retries = 0): Promise<T> {
+    assertPaged(config);
     try {
       const response = await this.client.request<T>(config);
       return response.data;
@@ -121,12 +146,14 @@ export class MindbodyApiClient implements IMindbodyClient {
     return new Error(`Network Error: ${errorMessage(error)}`);
   }
 
-  // Convenience methods
+  // Convenience methods, typed like IMindbodyClient so the exported instance gets the same checks.
+  get<T>(url: SingleGetPath, config?: AxiosRequestConfig): Promise<T>;
+  get<T>(url: PagedGetPath, config: PageConfig): Promise<T>;
   async get<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
     return this.request<T>({ ...config, method: 'GET', url });
   }
 
-  async post<T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> {
+  async post<T>(url: PostPath, data?: unknown, config?: AxiosRequestConfig): Promise<T> {
     return this.request<T>({ ...config, method: 'POST', url, data });
   }
 }
@@ -169,8 +196,8 @@ function paginationCount(value: unknown): number | undefined {
  * GET every page of a Mindbody list endpoint and return all of its rows.
  *
  * Every Mindbody GET that accepts `request.limit`/`request.offset` in
- * docs/openapi.json must be called through this function (enforced by
- * tests/pagination-gate.test.ts, Gate 13).
+ * docs/openapi.json must be called through this function (Gate 13: `url` takes
+ * only a `PagedGetPath`, and `assertPaged` refuses an unpaged request at runtime).
  *
  * Termination, in order of precedence:
  *   1. An empty page ends the walk, unless the total promised by the pages that
@@ -206,7 +233,7 @@ function paginationCount(value: unknown): number | undefined {
  */
 export async function fetchAllPages<T>(
   client: IMindbodyClient,
-  url: string,
+  url: PagedGetPath,
   params: Record<string, unknown> = {},
   listKeys: string | string[],
   pageSize: number = DEFAULT_PAGE_SIZE,

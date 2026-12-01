@@ -1,5 +1,5 @@
 import type { AxiosRequestConfig } from "axios";
-import type { IMindbodyClient } from "../src/api/client.js";
+import { assertPaged, type IMindbodyClient } from "../src/api/client.js";
 
 interface OpenApiParameter {
   name: string;
@@ -88,6 +88,8 @@ export class SpecValidatingClient implements IMindbodyClient {
     if (method === "get" && params) {
       this.validateQueryParams(toolPath, operation, params);
     }
+    // Gate 13's runtime guard, as MindbodyApiClient applies it: after the spec checks, so a bad parameter is reported first.
+    assertPaged({ method, url: toolPath, params });
   }
 
   private validateQueryParams(

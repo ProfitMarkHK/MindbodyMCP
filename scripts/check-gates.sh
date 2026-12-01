@@ -15,8 +15,9 @@
 #   Gate 6  bun run typecheck   — tsc --noEmit
 #   Gate 1  bun test            — full suite (tests + hermetic E2E tier)
 #   Gate 2  (derived from Gate 1)— end-to-end acceptance suite, see below
-#   Gate 13 (derived from Gate 1)— mandatory pagination (tests/pagination-gate.test.ts),
-#                                 scanning src/
+#   Gate 13 (derived)           — mandatory pagination: checks its wiring and Gate 1's
+#                                 tests/pagination-gate.test.ts result; its type and lint
+#                                 checks run under Gates 6 and 3
 #   Gate 7  bun run build       — tsc && chmod +x dist/index.js  (writes dist/, gitignored)
 #
 # Gates 4, 5, 9, 10, 11 and 12 are NOT run here. Gates 4, 5, 9, 10 and 11
@@ -110,9 +111,9 @@ fi
 #
 # Why it runs SECOND, immediately after Gate 8 and before the test suite: Gates 1
 # and 13 both reason against this file. tests/classManagement.test.ts validates
-# tool calls against it at runtime, and Gate 13's scanner classifies its GET
-# paths as paginated or not. If the spec had drifted, those two gates would be
-# checking the WRONG document and their green result would be meaningless, so
+# tool calls against it at runtime, and Gate 13 derives src/api/specPaths.ts
+# from it to classify GET paths as paginated or not. If the spec had drifted,
+# those two gates would be checking the WRONG document and their green result would be meaningless, so
 # settling the spec's identity first is the fail-fast order that actually buys
 # something. Gate 8 still runs before it: a committed credential outranks a stale
 # spec.
@@ -171,8 +172,8 @@ TEST_LOG="$LOG_DIR/test.log"
 # Discovery is scoped twice, on purpose. bunfig.toml sets `[test] root = "./tests"`,
 # so even a bare `bun test` (and `bun run test`) no longer walks nested sibling
 # worktrees or scratch checkouts sitting in the repo root — each of which would
-# otherwise run a second copy of the whole suite and print its own GATE2/GATE13
-# sentinels. Bun does not honour .gitignore for discovery, so the bunfig setting is
+# otherwise run a second copy of the whole suite and print its own GATE2
+# sentinel. Bun does not honour .gitignore for discovery, so the bunfig setting is
 # the real fix. The explicit path here is the belt-and-braces layer: it pins this
 # runner to tests/ even if that config is lost. Every suite in this repo lives in
 # tests/.
@@ -232,34 +233,33 @@ else
 fi
 
 # ── Gate 13: mandatory pagination ────────────────────────────────────────────
-# Also subsumed by Gate 1, for the same reason as Gate 2: the static check lives
-# in tests/pagination-gate.test.ts, a *.test.ts file the single `bun test` above
-# already ran. It scans src/ (.ts and .tsx) for every Mindbody GET call site and fails if any endpoint that docs/openapi.json paginates
-# (request.limit + request.offset) is called with a single GET instead of
-# fetchAllPages (src/api/client.ts). There is no allowlist.
-#
-# The suite prints `GATE13_PAGINATION_RESULT sites=N violations=M` from its
-# afterAll hook, and only once its scan completed. Fail-closed on all three:
-#   - sentinel missing  => the suite did not run, or the scan crashed => FAIL;
-#   - sites == 0        => the scanner found nothing (vacuous)          => FAIL;
-#   - violations > 0    => at least one rule failed                     => FAIL.
+# Enforced by three checks that run inside other gates: the type checker
+# (tests/gate13.typetest.ts, compiled by Gate 6's `bun run typecheck` through
+# tsconfig.typecheck.json), the lint rules in .oxlintrc.json (Gate 3), and
+# tests/pagination-gate.test.ts (Gate 1's `bun test`: path-map freshness,
+# runtime guard, wiring, raw-HTTP lint, shell scripts). Bun lists a test by name
+# only when it fails, so this step fails closed on anything that would make those
+# checks vanish quietly:
+#   - tests/pagination-gate.test.ts missing           => FAIL;
+#   - the typetest not in tsconfig.typecheck.json, or
+#     `typecheck` not compiling that config            => FAIL;
+#   - .oxlintrc.json missing                           => FAIL;
+#   - any `(fail) Gate 13` test in Gate 1's log        => FAIL.
 echo
-echo "=== Gate 13: mandatory pagination (derived from Gate 1's bun test run) ==="
-PAGINATION_RESULT=$(grep -E '^GATE13_PAGINATION_RESULT sites=[0-9]+ violations=[0-9]+$' "$TEST_LOG" | tail -1)
-
-if [ -z "$PAGINATION_RESULT" ]; then
-  fail "Gate 13 mandatory pagination did not run (no GATE13_PAGINATION_RESULT from tests/pagination-gate.test.ts)"
+echo "=== Gate 13: mandatory pagination (wiring, plus Gate 1's Gate 13 tests) ==="
+GATE13_FAILS=$(grep -c '^(fail) Gate 13' "$TEST_LOG")
+if [ ! -f tests/pagination-gate.test.ts ]; then
+  fail "Gate 13 mandatory pagination: tests/pagination-gate.test.ts is missing"
+elif [ ! -f tests/gate13.typetest.ts ] || ! grep -q '"tests/gate13.typetest.ts"' tsconfig.typecheck.json 2>/dev/null; then
+  fail "Gate 13 mandatory pagination: tests/gate13.typetest.ts is missing or not included by tsconfig.typecheck.json"
+elif ! grep -q '"typecheck": "tsc -p tsconfig.typecheck.json"' package.json; then
+  fail "Gate 13 mandatory pagination: package.json typecheck no longer compiles tsconfig.typecheck.json"
+elif [ ! -f .oxlintrc.json ]; then
+  fail "Gate 13 mandatory pagination: .oxlintrc.json (raw HTTP lint) is missing"
+elif [ "$GATE13_FAILS" -gt 0 ]; then
+  fail "Gate 13 mandatory pagination (${GATE13_FAILS} failing test(s) in tests/pagination-gate.test.ts; see Gate 1 output above)"
 else
-  PAGINATION_SITES=$(printf '%s\n' "$PAGINATION_RESULT" | sed -n 's/^GATE13_PAGINATION_RESULT sites=\([0-9][0-9]*\).*/\1/p')
-  PAGINATION_VIOLATIONS=$(printf '%s\n' "$PAGINATION_RESULT" | sed -n 's/.* violations=\([0-9][0-9]*\)$/\1/p')
-
-  if [ "$PAGINATION_SITES" -eq 0 ]; then
-    fail "Gate 13 mandatory pagination scanned 0 API GET call sites (scanner found nothing)"
-  elif [ "$PAGINATION_VIOLATIONS" -gt 0 ]; then
-    fail "Gate 13 mandatory pagination (${PAGINATION_VIOLATIONS} violation(s) across ${PAGINATION_SITES} call sites; see tests/pagination-gate.test.ts output above)"
-  else
-    pass "Gate 13 mandatory pagination (${PAGINATION_SITES} API GET call sites across src/ and scripts/; every paginated endpoint goes through fetchAllPages)"
-  fi
+  pass "Gate 13 mandatory pagination (wired in; its type, lint and test checks run under Gates 6, 3 and 1)"
 fi
 
 # ── Gate 3: lint ─────────────────────────────────────────────────────────────

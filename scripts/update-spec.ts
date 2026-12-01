@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { writeSpecPaths } from './spec-paths.js';
 
 const SPEC_URL = 'https://api.mindbodyonline.com/public/v6/swagger/doc';
 const SPEC_PATH = resolve(import.meta.dir, '../docs/openapi.json');
@@ -70,7 +71,8 @@ async function main() {
 
   writeFileSync(SPEC_PATH, fetched);
   writeFileSync(LOCK_PATH, fetchedHash + '\n');
-  console.log('docs/openapi.json and docs/openapi.lock updated.');
+  writeSpecPaths(JSON.parse(fetched));
+  console.log('docs/openapi.json, docs/openapi.lock and src/api/specPaths.ts updated.');
 }
 
 main().catch((err) => {

@@ -1,59 +1,50 @@
 /**
- * `bun run spec:coverage` (scripts/spec-coverage.ts, logic in tests/support/spec-coverage.ts).
- * The mapping is tested on tests/fixtures/spec-coverage/, a miniature src/; the
- * report against the real tree is checked for shape, not for exact numbers, so
- * adding an endpoint never breaks this suite.
+ * `bun run spec:coverage` (scripts/spec-coverage.ts). The literal matching is
+ * tested on inline sources; the report against the real tree is checked for
+ * shape, not for exact numbers, so adding an endpoint never breaks this suite.
  */
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "child_process";
-import { join } from "path";
-import { listSourceFiles, ROOT } from "./support/api-call-scanner.js";
+import { join, resolve } from "path";
 import {
   buildCoverage,
   computeCoverage,
   formatReport,
   loadSpecPaths,
-  mapToolsToSites,
   matchSpecPath,
   parseThreshold,
-} from "./support/spec-coverage.js";
+  pathLiterals,
+} from "../scripts/spec-coverage.js";
 
-const FIXTURE_DIR = join(ROOT, "tests/fixtures/spec-coverage");
+const ROOT = resolve(__dirname, "..");
 const specPaths = loadSpecPaths();
-const fixture = mapToolsToSites(listSourceFiles(FIXTURE_DIR), join(FIXTURE_DIR, "index.ts"));
-const pathsOf = (tool: string) => [...new Set((fixture.tools.get(tool) ?? []).map((s) => s.path))].sort();
 
-describe("spec:coverage — tool → path mapping", () => {
-  it("registers every `{ name, inputSchema }` tool and nothing else", () => {
-    expect([...fixture.tools.keys()]).toEqual(["bookClass", "listClasses", "listClassesAlias", "localOnly", "readSite"]);
-  });
+const SOURCE = [
+  "/**",
+  " * Reads '/staff/staff' — a JSDoc mention, not a call.",
+  " */",
+  "// client.get('/site/locations') in a comment",
+  "export const classes = () => fetchAllPages(client, '/class/classes', {}, 'Classes');",
+  'export const book = () => client.post("/class/addclienttoclass", {});',
+  "export const site = () => client.get(`/site/sites`);",
+  "export const dynamic = (id: string) => client.get(`/class/${id}`);",
+  "export const unknown = () => client.get('/class/nosuchpath');",
+  "",
+].join("\n");
 
-  it("follows aliased imports, helpers, function-valued consts and callbacks transitively", () => {
-    expect(pathsOf("listClasses")).toEqual(["/class/classes", "/site/sites"]);
-  });
-
-  it("gives a fall-through case the paths of the clause it falls into", () => {
-    expect(pathsOf("listClassesAlias")).toEqual(pathsOf("listClasses"));
-  });
-
-  it("maps writes (.post) and call sites inside the case clause itself", () => {
-    expect(pathsOf("bookClass")).toEqual(["/class/addclienttoclass"]);
-    expect(pathsOf("readSite")).toEqual(["/site/sites"]);
-  });
-
-  it("maps a local-only tool to no path", () => {
-    expect(pathsOf("localOnly")).toEqual([]);
+describe("spec:coverage — path literals", () => {
+  it("collects quoted '/…' literals in code, and skips comments and interpolated templates", () => {
+    expect(pathLiterals(SOURCE)).toEqual(["/class/classes", "/class/addclienttoclass", "/site/sites", "/class/nosuchpath"]);
   });
 });
 
 describe("spec:coverage — report", () => {
-  const report = buildCoverage(specPaths, fixture);
+  const report = buildCoverage(specPaths, pathLiterals(SOURCE));
 
-  it("counts a spec path covered only when a tool reaches it", () => {
-    expect(report.coveredPaths).toBe(3); // /class/classes, /site/sites, /class/addclienttoclass
+  it("counts a spec path covered when a literal names it, and ignores literals the spec lacks", () => {
+    expect(report.coveredPaths).toBe(3); // /class/classes, /class/addclienttoclass, /site/sites
     expect(report.totalPaths).toBe(specPaths.size);
     expect(report.percent).toBeCloseTo((3 / specPaths.size) * 100, 6);
-    expect(report.localTools).toEqual(["localOnly"]);
   });
 
   it("groups uncovered paths by tag, and the tag totals add up to the spec", () => {
@@ -63,11 +54,6 @@ describe("spec:coverage — report", () => {
     expect(klass.uncovered.map((p) => p.path)).toContain("/class/classvisits");
     expect(report.byTag.reduce((n, r) => n + r.total, 0)).toBe(report.totalPaths);
     expect(report.byTag.reduce((n, r) => n + r.covered, 0)).toBe(report.coveredPaths);
-  });
-
-  it("lists paths called outside every tool, and calls the spec does not define", () => {
-    expect(report.calledButUnreached).toEqual(["/class/classvisits", "/staff/staff"]);
-    expect(report.notInSpec.map((s) => `${s.kind} ${s.path}`).sort()).toEqual(["get /class/nosuchpath", "post /class/classes"]);
   });
 
   it("prints the tag groups and a covered-vs-total summary", () => {
@@ -111,11 +97,12 @@ describe("spec:coverage — threshold", () => {
 describe("spec:coverage — the real tree", () => {
   const real = computeCoverage();
 
-  it("maps every registered tool, and most of them to at least one path", () => {
-    expect(real.tools.length).toBeGreaterThan(40);
-    expect(real.tools.find((t) => t.tool === "getClasses")?.paths).toContain("/class/classes");
-    expect(real.tools.find((t) => t.tool === "checkoutShoppingCart")?.paths).toContain("/sale/checkoutshoppingcart");
+  it("covers the paths src/ calls, and not every spec path (the generated path map is excluded)", () => {
+    const covered = (path: string) => !real.byTag.some((r) => r.uncovered.some((p) => p.path.toLowerCase() === path));
+    expect(covered("/class/classes")).toBe(true);
+    expect(covered("/sale/checkoutshoppingcart")).toBe(true);
     expect(real.coveredPaths).toBeGreaterThan(30);
+    expect(real.coveredPaths).toBeLessThan(real.totalPaths);
   });
 
   it("exits 0 by default and 1 below the threshold", () => {

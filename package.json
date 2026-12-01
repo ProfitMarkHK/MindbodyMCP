@@ -66,7 +66,7 @@
     "test:tool": "bun run tests/test-tool.ts",
     "test:sse": "bun run tests/test-sse-client.ts",
     "benchmark": "bun run tests/benchmark.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -p tsconfig.typecheck.json",
     "lint": "oxlint --deny-warnings src tests scripts",
     "node:build": "tsc",
     "node:start": "op run -- node dist/index.js",
@@ -78,6 +78,7 @@
     "prepublishOnly": "npm run build",
     "prepare": "node -e \"if(require('fs').existsSync('.git'))require('child_process').spawnSync('git',['config','core.hooksPath','.githooks'],{stdio:'inherit'})\"",
     "spec:update": "bun run scripts/update-spec.ts",
+    "spec:paths": "bun run scripts/spec-paths.ts",
     "spec:coverage": "bun run scripts/spec-coverage.ts"
   },
   "dependencies": {
