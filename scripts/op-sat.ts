@@ -15,7 +15,7 @@
  * `read` prints the SAT to stdout and nothing else; every other command prints
  * statuses or names only. Never pass the SAT as a command-line argument.
  */
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir, platform as hostPlatform } from "node:os";
@@ -34,7 +34,10 @@ export interface ProfileConfig {
   profile: Profile;
   account: string;
   vault: string;
-  /** Absolute path to the non-secret op:// reference file. */
+  /**
+   * Default non-secret op:// reference file path for this profile. The launcher
+   * accepts an explicit `MINDBODY_OP_REF_FILE` instead (see mcp-launch.ts).
+   */
   refFile: string;
   /** Script the launcher runs for this profile. */
   entry: string;
@@ -88,22 +91,48 @@ export interface Runner {
   run(spec: CommandSpec): CommandResult | Promise<CommandResult>;
 }
 
+/**
+ * Asynchronous runner: the child's stdin is written as a stream and the promise
+ * settles on `close`. Bun's POSIX spawn hands the child a socket rather than a
+ * FIFO, so a tool that insists on a real pipe (`op inject`) is fed through a
+ * private file instead — see mcp-launch.ts. Here the stream serves the SAT
+ * installers and the platform CLIs.
+ */
 export const defaultRunner: Runner = {
   run(spec) {
-    const result = spawnSync(spec.command, spec.args, {
-      input: spec.input,
-      encoding: "utf8",
-      // spawnSync drops keys whose value is undefined, so an override can unset an inherited variable.
-      env: spec.env ? { ...process.env, ...spec.env } : undefined,
-      cwd: spec.cwd,
-      stdio: spec.stdio === "inherit" ? "inherit" : "pipe",
+    return new Promise<CommandResult>((resolve, reject) => {
+      const inherit = spec.stdio === "inherit";
+      const child = spawn(spec.command, spec.args, {
+        cwd: spec.cwd,
+        // spawn drops keys whose value is undefined, so an override can unset an inherited variable.
+        env: spec.env ? { ...process.env, ...spec.env } : undefined,
+        stdio: inherit ? "inherit" : ["pipe", "pipe", "pipe"],
+      });
+
+      let stdout = "";
+      let stderr = "";
+      if (!inherit) {
+        child.stdout?.setEncoding("utf8");
+        child.stderr?.setEncoding("utf8");
+        child.stdout?.on("data", (chunk: string) => {
+          stdout += chunk;
+        });
+        child.stderr?.on("data", (chunk: string) => {
+          stderr += chunk;
+        });
+      }
+
+      child.once("error", reject);
+      // `close`, not `exit`, so piped stdout and stderr are complete when the promise settles.
+      child.once("close", (code) => resolve({ exitCode: code ?? 1, stdout, stderr }));
+
+      if (!inherit) {
+        // A child that exits before reading stdin (refused token, bad usage) breaks the
+        // pipe; that is the child's business, not a runner error.
+        child.stdin?.on("error", () => {});
+        child.stdin?.end(spec.input ?? "");
+      }
     });
-    if (result.error) throw result.error;
-    return {
-      exitCode: result.status ?? 1,
-      stdout: result.stdout ?? "",
-      stderr: result.stderr ?? "",
-    };
   },
 };
 
@@ -205,6 +234,32 @@ export function defaultSatContext(): SatContext {
 }
 
 /**
+ * macOS keychain write via Security.framework. `security add-generic-password -w`
+ * (interactive prompt) truncates long tokens at 128 chars on macOS, so we read the
+ * SAT through Bun's masked prompt and write it through SecItemAdd with the token on
+ * stdin, never in argv.
+ */
+export const MACOS_INSTALL_SWIFT = [
+  "import Foundation",
+  "import Security",
+  "let data = FileHandle.standardInput.readDataToEndOfFile()",
+  "let pw = data.count > 0 && data.last == 0x0a ? Data(data.dropLast()) : data",
+  "let service = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : \"\"",
+  "let account = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : \"\"",
+  "let label = CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : \"\"",
+  "let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]",
+  "SecItemDelete(query as CFDictionary)",
+  "var add = query",
+  "add[kSecValueData as String] = pw",
+  "add[kSecAttrLabel as String] = label",
+  "let status = SecItemAdd(add as CFDictionary, nil)",
+  "if status != errSecSuccess {",
+  "  FileHandle.standardError.write(Data(\"SecItemAdd failed: \\(status)\\n\".utf8))",
+  "  exit(1)",
+  "}",
+].join("\n");
+
+/**
  * Pure command builder for the OS store. The token is absent from `args` on every
  * platform; where a tool needs it, it is placed on stdin via `input`.
  */
@@ -229,23 +284,12 @@ export function storeCommandFor(
         ],
       };
     }
-    // `-w` is LAST and has no argument: security prompts on the terminal. The
-    // child inherits stdio so the prompt reaches the real tty. The SAT must
-    // never appear in argv.
+    // The SAT is piped on stdin to a Security.framework helper. Never pass it in
+    // argv: the previous `security -w` prompt truncated long SATs at 128 chars.
     return {
-      command: "security",
-      args: [
-        "add-generic-password",
-        "-a",
-        config.account,
-        "-s",
-        SERVICE_NAME,
-        "-l",
-        config.label,
-        "-U",
-        "-w",
-      ],
-      stdio: "inherit",
+      command: "swift",
+      args: ["-e", MACOS_INSTALL_SWIFT, SERVICE_NAME, config.account, config.label],
+      ...(options.input === undefined ? {} : { input: options.input }),
     };
   }
   if (ctx.platform === "win32") {
@@ -336,9 +380,10 @@ export async function installSat(
   profile: Profile,
   ctx: SatContext = defaultSatContext(),
 ): Promise<void> {
-  // macOS: `security -w` prompts on the inherited terminal. Windows and Linux: the SAT is piped in.
-  const input =
-    ctx.platform === "darwin" ? undefined : (await ctx.readStdin()).trim();
+  // Read the SAT through the masked prompt, then pipe it to the platform store on
+  // stdin. Never pass it in argv; the macOS `security -w` prompt truncated long
+  // SATs at 128 chars.
+  const input = (await ctx.readStdin()).trim();
   const result = await ctx.runner.run(
     storeCommandFor("install", profile, ctx, { input }),
   );

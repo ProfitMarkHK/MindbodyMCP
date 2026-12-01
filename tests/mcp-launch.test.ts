@@ -3,7 +3,7 @@
  * pointers; the runner captures every spawn, and no `op` binary is invoked.
  */
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -60,9 +60,11 @@ function writeRefFile(home: string, profile: "prod" | "sandbox", text: string): 
 }
 
 describe("reference files", () => {
-  it("resolves the default path and the environment override", () => {
+  it("defaults both profiles under ~/.config/mindbody and lets an explicit path win", () => {
+    expect(refFilePath("sandbox", {}, "/home/tester")).toBe(join("/home/tester", ".config", "mindbody", "sandbox.env"));
     expect(refFilePath("prod", {}, "/home/tester")).toBe(join("/home/tester", ".config", "mindbody", "prod.env"));
     expect(refFilePath("sandbox", { [REF_FILE_ENV]: "/tmp/custom.env" }, "/home/tester")).toBe("/tmp/custom.env");
+    expect(refFilePath("prod", { [REF_FILE_ENV]: "/tmp/prod.env" }, "/home/tester")).toBe("/tmp/prod.env");
   });
 
   it("parses only MINDBODY_ assignments, ignoring comments and blanks", () => {
@@ -76,12 +78,47 @@ describe("reference files", () => {
 });
 
 describe("op inject and the server plan", () => {
-  it("sends one template line per ref on stdin, with the SAT in the child env only", () => {
-    const spec = buildInjectSpec({ MINDBODY_API_KEY: "op://k", MINDBODY_SOURCE_NAME: "op://n" }, SAT);
+  it("passes the template as a private --in-file, with the SAT in the child env only", () => {
+    const spec = buildInjectSpec("/tmp/refs.tpl", SAT);
     expect(spec.command).toBe("op");
-    expect(spec.args).toEqual(["inject"]);
-    expect(spec.input).toBe("MINDBODY_API_KEY={{ op://k }}\nMINDBODY_SOURCE_NAME={{ op://n }}\n");
+    expect(spec.args).toEqual(["inject", "--in-file", "/tmp/refs.tpl"]);
+    expect(spec.input).toBeUndefined();
     expect(spec.env).toEqual({ [SAT_ENV_VAR]: SAT });
+  });
+
+  it("writes one template line per ref to a 0600 file and removes it afterwards", async () => {
+    let templatePath = "";
+    let contents = "";
+    let mode = 0;
+    let templateExistedDuringRun = false;
+    const runner = {
+      async run(spec: CommandSpec): Promise<CommandResult> {
+        templatePath = spec.args[2];
+        templateExistedDuringRun = existsSync(templatePath);
+        mode = statSync(templatePath).mode & 0o777;
+        contents = readFileSync(templatePath, "utf8");
+        return { exitCode: 0, stdout: "MINDBODY_API_KEY=k\n", stderr: "" };
+      },
+    };
+    const resolved = await resolveRefs({ MINDBODY_API_KEY: "op://k", MINDBODY_SOURCE_NAME: "op://n" }, SAT, runner);
+    expect(templateExistedDuringRun).toBe(true);
+    expect(contents).toBe("MINDBODY_API_KEY={{ op://k }}\nMINDBODY_SOURCE_NAME={{ op://n }}\n");
+    expect(mode).toBe(0o600);
+    expect(resolved).toEqual({ MINDBODY_API_KEY: "k" });
+    expect(existsSync(templatePath)).toBe(false);
+    expect(existsSync(dirname(templatePath))).toBe(false);
+  });
+
+  it("removes the template file when op fails", async () => {
+    let templatePath = "";
+    const runner = {
+      async run(spec: CommandSpec): Promise<CommandResult> {
+        templatePath = spec.args[2];
+        return { exitCode: 1, stdout: "", stderr: "boom" };
+      },
+    };
+    await expect(resolveRefs({ MINDBODY_API_KEY: "op://k" }, SAT, runner)).rejects.toThrow("boom");
+    expect(existsSync(templatePath)).toBe(false);
   });
 
   it("passes resolved values through without trimming or unquoting them", async () => {
@@ -119,6 +156,54 @@ describe("launch", () => {
       expect(child.env).toMatchObject({ MINDBODY_API_KEY: "k", MINDBODY_SOURCE_NAME: "n", MINDBODY_SOURCE_PASSWORD: "p" });
       expect(child.stdio).toBe("inherit");
       expect(child.args.join(" ")).not.toContain(SAT);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("launches prod from ~/.config/mindbody/prod.env by default", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-launch-prod-"));
+    try {
+      writeRefFile(home, "prod", SANDBOX_REFS);
+      const runner = recordingRunner([
+        { exitCode: 0, stdout: `${SAT}\n`, stderr: "" },
+        { exitCode: 0, stdout: SANDBOX_VALUES, stderr: "" },
+      ]);
+      expect(await launch("prod", context(home, { runner }))).toBe(0);
+      expect(runner.calls.map((spec) => spec.command)).toEqual(["security", "op", process.execPath]);
+      expect(runner.calls[2].args).toEqual(["run", "src/index.ts"]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("lets MINDBODY_OP_REF_FILE override the default path", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-launch-override-"));
+    try {
+      const refPath = join(home, "refs.env");
+      writeFileSync(refPath, SANDBOX_REFS);
+      const runner = recordingRunner([
+        { exitCode: 0, stdout: `${SAT}\n`, stderr: "" },
+        { exitCode: 0, stdout: SANDBOX_VALUES, stderr: "" },
+      ]);
+      const ctx = context(home, { runner });
+      ctx.env = { HOME: home, [REF_FILE_ENV]: refPath };
+      expect(await launch("prod", ctx)).toBe(0);
+      expect(runner.calls[2].args).toEqual(["run", "src/index.ts"]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("names the missing ref file and runs nothing when it is absent", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-launch-missing-"));
+    try {
+      const runner = recordingRunner();
+      const expected = join(home, ".config", "mindbody", "sandbox.env");
+      await expect(launch("sandbox", context(home, { runner }))).rejects.toThrow(
+        new RegExp(`No 1Password reference file at ${expected}.*MINDBODY_OP_REF_FILE`)
+      );
+      expect(runner.calls).toHaveLength(0);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

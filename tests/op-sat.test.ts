@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   SAT_ENV_VAR,
   SERVICE_NAME,
+  defaultRunner,
   defaultSatContext,
   doctor,
   installSat,
@@ -92,13 +93,15 @@ describe("storeCommandFor", () => {
       command: "security",
       args: ["find-generic-password", "-a", "mindbody-prod", "-s", SERVICE_NAME, "-w"],
     });
-    const install = storeCommandFor("install", "sandbox", context());
-    expect(install.command).toBe("security");
-    expect(install.args[install.args.length - 1]).toBe("-w");
+    const install = storeCommandFor("install", "sandbox", context(), { input: SAT });
+    expect(install.command).toBe("swift");
+    expect(install.args[0]).toBe("-e");
+    expect(install.args).toContain(SERVICE_NAME);
     expect(install.args).toContain("mindbody-sandbox");
+    expect(install.args).toContain("MindbodyMCP sandbox 1Password SAT");
     expect(install.args.join(" ")).not.toContain(SAT);
-    expect(install.stdio).toBe("inherit");
-    expect(install.input).toBeUndefined();
+    expect(install.input).toBe(SAT);
+    expect(install.stdio).toBeUndefined();
   });
 
   it("uses DPAPI on Windows with the path in env and the SAT on stdin", () => {
@@ -162,23 +165,71 @@ describe("readSat and installSat", () => {
     expect(runner.calls[0].args.join(" ")).not.toContain(SAT);
   });
 
-  it("runs a darwin install with inherited stdio and no piped input", async () => {
+  it("pipes the SAT to the macOS Security helper and never places it in argv", async () => {
     const runner = recordingRunner();
     await installSat("prod", context({
       runner,
       platform: "darwin",
-      readStdin: () => {
-        throw new Error("tty install must not read stdin");
-      },
+      readStdin: async () => `${SAT}\n`,
     }));
     expect(runner.calls).toHaveLength(1);
-    expect(runner.calls[0].command).toBe("security");
-    expect(runner.calls[0].args[runner.calls[0].args.length - 1]).toBe("-w");
-    expect(runner.calls[0].stdio).toBe("inherit");
-    expect(runner.calls[0].input).toBeUndefined();
+    expect(runner.calls[0].command).toBe("swift");
+    expect(runner.calls[0].input).toBe(SAT);
     expect(runner.calls[0].args.join(" ")).not.toContain(SAT);
   });
 
+  it("stores long macOS SATs without truncating them (regression: security -w prompt capped at 128 chars)", async () => {
+    const longSat = `ops_${"A".repeat(860)}`;
+    const runner = recordingRunner();
+    await installSat("sandbox", context({
+      runner,
+      platform: "darwin",
+      readStdin: async () => `${longSat}\n`,
+    }));
+    expect(runner.calls[0].input).toBe(longSat);
+    expect(runner.calls[0].input?.length).toBe(longSat.length);
+    expect(runner.calls[0].args.join(" ")).not.toContain(longSat);
+  });
+
+});
+
+describe("defaultRunner", () => {
+  it("writes input on stdin and captures piped output asynchronously", async () => {
+    const script =
+      'process.stdin.setEncoding("utf8");let s="";process.stdin.on("data",(d)=>{s+=d});process.stdin.on("end",()=>{process.stdout.write(s.toUpperCase());process.stderr.write("done")})';
+    const result = await defaultRunner.run({ command: process.execPath, args: ["-e", script], input: "hello\n" });
+    expect(result).toEqual({ exitCode: 0, stdout: "HELLO\n", stderr: "done" });
+  });
+
+  it("unsets inherited variables whose value is undefined and passes the rest", async () => {
+    const script =
+      'process.stdout.write(JSON.stringify({GONE: process.env.MB_RUNNER_GONE ?? null, KEPT: process.env.MB_RUNNER_KEPT ?? null}))';
+    process.env.MB_RUNNER_GONE = "inherited";
+    try {
+      const result = await defaultRunner.run({
+        command: process.execPath,
+        args: ["-e", script],
+        env: { MB_RUNNER_GONE: undefined, MB_RUNNER_KEPT: "yes" },
+      });
+      expect(JSON.parse(result.stdout)).toEqual({ GONE: null, KEPT: "yes" });
+    } finally {
+      delete process.env.MB_RUNNER_GONE;
+    }
+  });
+
+  it("propagates the child exit code with inherited stdio", async () => {
+    const result = await defaultRunner.run({ command: process.execPath, args: ["-e", "process.exit(7)"], stdio: "inherit" });
+    expect(result.exitCode).toBe(7);
+  });
+
+  it("tolerates a child that exits without reading all of stdin", async () => {
+    const result = await defaultRunner.run({
+      command: process.execPath,
+      args: ["-e", "process.exit(1)"],
+      input: "x".repeat(100_000),
+    });
+    expect(result.exitCode).toBe(1);
+  });
 });
 
 describe("doctor and CLI", () => {
