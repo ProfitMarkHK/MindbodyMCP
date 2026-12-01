@@ -205,6 +205,32 @@ export function defaultSatContext(): SatContext {
 }
 
 /**
+ * macOS keychain write via Security.framework. `security add-generic-password -w`
+ * (interactive prompt) truncates long tokens at 128 chars on macOS, so we read the
+ * SAT through Bun's masked prompt and write it through SecItemAdd with the token on
+ * stdin, never in argv.
+ */
+export const MACOS_INSTALL_SWIFT = [
+  "import Foundation",
+  "import Security",
+  "let data = FileHandle.standardInput.readDataToEndOfFile()",
+  "let pw = data.count > 0 && data.last == 0x0a ? Data(data.dropLast()) : data",
+  "let service = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : \"\"",
+  "let account = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : \"\"",
+  "let label = CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : \"\"",
+  "let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]",
+  "SecItemDelete(query as CFDictionary)",
+  "var add = query",
+  "add[kSecValueData as String] = pw",
+  "add[kSecAttrLabel as String] = label",
+  "let status = SecItemAdd(add as CFDictionary, nil)",
+  "if status != errSecSuccess {",
+  "  FileHandle.standardError.write(Data(\"SecItemAdd failed: \\(status)\\n\".utf8))",
+  "  exit(1)",
+  "}",
+].join("\n");
+
+/**
  * Pure command builder for the OS store. The token is absent from `args` on every
  * platform; where a tool needs it, it is placed on stdin via `input`.
  */
@@ -229,23 +255,12 @@ export function storeCommandFor(
         ],
       };
     }
-    // `-w` is LAST and has no argument: security prompts on the terminal. The
-    // child inherits stdio so the prompt reaches the real tty. The SAT must
-    // never appear in argv.
+    // The SAT is piped on stdin to a Security.framework helper. Never pass it in
+    // argv: the previous `security -w` prompt truncated long SATs at 128 chars.
     return {
-      command: "security",
-      args: [
-        "add-generic-password",
-        "-a",
-        config.account,
-        "-s",
-        SERVICE_NAME,
-        "-l",
-        config.label,
-        "-U",
-        "-w",
-      ],
-      stdio: "inherit",
+      command: "swift",
+      args: ["-e", MACOS_INSTALL_SWIFT, SERVICE_NAME, config.account, config.label],
+      ...(options.input === undefined ? {} : { input: options.input }),
     };
   }
   if (ctx.platform === "win32") {
@@ -336,9 +351,10 @@ export async function installSat(
   profile: Profile,
   ctx: SatContext = defaultSatContext(),
 ): Promise<void> {
-  // macOS: `security -w` prompts on the inherited terminal. Windows and Linux: the SAT is piped in.
-  const input =
-    ctx.platform === "darwin" ? undefined : (await ctx.readStdin()).trim();
+  // Read the SAT through the masked prompt, then pipe it to the platform store on
+  // stdin. Never pass it in argv; the macOS `security -w` prompt truncated long
+  // SATs at 128 chars.
+  const input = (await ctx.readStdin()).trim();
   const result = await ctx.runner.run(
     storeCommandFor("install", profile, ctx, { input }),
   );

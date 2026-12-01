@@ -92,13 +92,15 @@ describe("storeCommandFor", () => {
       command: "security",
       args: ["find-generic-password", "-a", "mindbody-prod", "-s", SERVICE_NAME, "-w"],
     });
-    const install = storeCommandFor("install", "sandbox", context());
-    expect(install.command).toBe("security");
-    expect(install.args[install.args.length - 1]).toBe("-w");
+    const install = storeCommandFor("install", "sandbox", context(), { input: SAT });
+    expect(install.command).toBe("swift");
+    expect(install.args[0]).toBe("-e");
+    expect(install.args).toContain(SERVICE_NAME);
     expect(install.args).toContain("mindbody-sandbox");
+    expect(install.args).toContain("MindbodyMCP sandbox 1Password SAT");
     expect(install.args.join(" ")).not.toContain(SAT);
-    expect(install.stdio).toBe("inherit");
-    expect(install.input).toBeUndefined();
+    expect(install.input).toBe(SAT);
+    expect(install.stdio).toBeUndefined();
   });
 
   it("uses DPAPI on Windows with the path in env and the SAT on stdin", () => {
@@ -162,21 +164,30 @@ describe("readSat and installSat", () => {
     expect(runner.calls[0].args.join(" ")).not.toContain(SAT);
   });
 
-  it("runs a darwin install with inherited stdio and no piped input", async () => {
+  it("pipes the SAT to the macOS Security helper and never places it in argv", async () => {
     const runner = recordingRunner();
     await installSat("prod", context({
       runner,
       platform: "darwin",
-      readStdin: () => {
-        throw new Error("tty install must not read stdin");
-      },
+      readStdin: async () => `${SAT}\n`,
     }));
     expect(runner.calls).toHaveLength(1);
-    expect(runner.calls[0].command).toBe("security");
-    expect(runner.calls[0].args[runner.calls[0].args.length - 1]).toBe("-w");
-    expect(runner.calls[0].stdio).toBe("inherit");
-    expect(runner.calls[0].input).toBeUndefined();
+    expect(runner.calls[0].command).toBe("swift");
+    expect(runner.calls[0].input).toBe(SAT);
     expect(runner.calls[0].args.join(" ")).not.toContain(SAT);
+  });
+
+  it("stores long macOS SATs without truncating them (regression: security -w prompt capped at 128 chars)", async () => {
+    const longSat = `ops_${"A".repeat(860)}`;
+    const runner = recordingRunner();
+    await installSat("sandbox", context({
+      runner,
+      platform: "darwin",
+      readStdin: async () => `${longSat}\n`,
+    }));
+    expect(runner.calls[0].input).toBe(longSat);
+    expect(runner.calls[0].input?.length).toBe(longSat.length);
+    expect(runner.calls[0].args.join(" ")).not.toContain(longSat);
   });
 
 });
