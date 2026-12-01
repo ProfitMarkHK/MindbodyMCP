@@ -3,7 +3,7 @@
  * is captured by an injected runner; no platform CLI and no network is used.
  */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultSatContext, type CommandResult, type CommandSpec } from "../scripts/op-sat.js";
@@ -49,7 +49,7 @@ function recordingRunner(onCall?: (spec: CommandSpec) => void) {
       calls.push(spec);
       onCall?.(spec);
       // op inject: answer every template placeholder with the fake value.
-      if (spec.command === "op") return { exitCode: 0, stdout: spec.input!.replace(/\{\{.*\}\}/g, SAT), stderr: "" };
+      if (spec.command === "op") return { exitCode: 0, stdout: readFileSync(spec.args[2], "utf8").replace(/\{\{.*\}\}/g, SAT), stderr: "" };
       return { exitCode: 0, stdout: spec.command === "security" ? SAT : "", stderr: "" };
     },
   };
@@ -183,7 +183,7 @@ describe("seed", () => {
       const runner = {
         run(spec: CommandSpec): CommandResult {
           calls.push(spec);
-          if (spec.command === "op") return { exitCode: 0, stdout: spec.input!.replace(/\{\{.*\}\}/g, SAT), stderr: "" };
+          if (spec.command === "op") return { exitCode: 0, stdout: readFileSync(spec.args[2], "utf8").replace(/\{\{.*\}\}/g, SAT), stderr: "" };
           if (spec.command === "security") return { exitCode: 0, stdout: SAT, stderr: "" };
           return { exitCode: 1, stdout: "", stderr: "upload refused" };
         },
@@ -196,6 +196,19 @@ describe("seed", () => {
       expect(azCalls[0].args.at(-1)).toBe("/dev/stdin");
       expect(azCalls[0].input).toBe(SAT);
       expect(azCalls[0].args.join(" ")).not.toContain(SAT);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("names the missing ref file instead of failing with ENOENT", async () => {
+    const home = mkdtempSync(join(tmpdir(), "seed-missing-refs-"));
+    try {
+      const runner = recordingRunner();
+      await expect(seed("railway", "prod", context(home, { RAILWAY_SERVICE: "svc" }, { runner }))).rejects.toThrow(
+        /No 1Password reference file at .*refs\.env.*MINDBODY_OP_REF_FILE/
+      );
+      expect(runner.calls).toHaveLength(0);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

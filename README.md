@@ -244,7 +244,7 @@ MINDBODY_SOURCE_PASSWORD=op://<vault>/<item>/<source-password-field>
 
 `bun run dev:sandbox` (and `dev:sandbox:sse`) uses the same four variables, so point them at your sandbox item for that run. The script always pins the site to the sandbox (`-99`) and refuses an incoming `MINDBODY_SITE_ID` that names any other site. Production and sandbox use separate 1Password items, so don't leave the production references in the shell when you run the sandbox scripts. See [docs/SETUP.md](docs/SETUP.md) Step 5b for the Claude Code instances, and [Local sidecar](AGENTS.md#local-sidecar-dev-only) for the two-profile HTTP sidecar.
 
-For a launcher that keeps the 1Password **service account token (SAT)** in the OS credential store and reads `op://` refs from a file, use `bun run launch:sandbox` / `bun run launch:prod`. Hosted deployments use `bun run start:platform` with plain injected `MINDBODY_*` variables — no `op` in production. Full setup, MCP client config and rotation: [docs/SECRETS.md](docs/SECRETS.md).
+For a launcher that keeps the 1Password **service account token (SAT)** in the OS credential store and reads `op://` refs from a file, use `bun run launch:sandbox` / `bun run launch:prod`. Both profiles read `~/.config/mindbody/<profile>.env` when it exists; `MINDBODY_OP_REF_FILE` overrides the path. Hosted deployments use `bun run start:platform` with plain injected `MINDBODY_*` variables — no `op` in production. Full setup, MCP client config and rotation: [docs/SECRETS.md](docs/SECRETS.md).
 
 ### Project Structure
 

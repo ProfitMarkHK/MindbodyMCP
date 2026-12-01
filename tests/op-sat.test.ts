@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   SAT_ENV_VAR,
   SERVICE_NAME,
+  defaultRunner,
   defaultSatContext,
   doctor,
   installSat,
@@ -190,6 +191,45 @@ describe("readSat and installSat", () => {
     expect(runner.calls[0].args.join(" ")).not.toContain(longSat);
   });
 
+});
+
+describe("defaultRunner", () => {
+  it("writes input on stdin and captures piped output asynchronously", async () => {
+    const script =
+      'process.stdin.setEncoding("utf8");let s="";process.stdin.on("data",(d)=>{s+=d});process.stdin.on("end",()=>{process.stdout.write(s.toUpperCase());process.stderr.write("done")})';
+    const result = await defaultRunner.run({ command: process.execPath, args: ["-e", script], input: "hello\n" });
+    expect(result).toEqual({ exitCode: 0, stdout: "HELLO\n", stderr: "done" });
+  });
+
+  it("unsets inherited variables whose value is undefined and passes the rest", async () => {
+    const script =
+      'process.stdout.write(JSON.stringify({GONE: process.env.MB_RUNNER_GONE ?? null, KEPT: process.env.MB_RUNNER_KEPT ?? null}))';
+    process.env.MB_RUNNER_GONE = "inherited";
+    try {
+      const result = await defaultRunner.run({
+        command: process.execPath,
+        args: ["-e", script],
+        env: { MB_RUNNER_GONE: undefined, MB_RUNNER_KEPT: "yes" },
+      });
+      expect(JSON.parse(result.stdout)).toEqual({ GONE: null, KEPT: "yes" });
+    } finally {
+      delete process.env.MB_RUNNER_GONE;
+    }
+  });
+
+  it("propagates the child exit code with inherited stdio", async () => {
+    const result = await defaultRunner.run({ command: process.execPath, args: ["-e", "process.exit(7)"], stdio: "inherit" });
+    expect(result.exitCode).toBe(7);
+  });
+
+  it("tolerates a child that exits without reading all of stdin", async () => {
+    const result = await defaultRunner.run({
+      command: process.execPath,
+      args: ["-e", "process.exit(1)"],
+      input: "x".repeat(100_000),
+    });
+    expect(result.exitCode).toBe(1);
+  });
 });
 
 describe("doctor and CLI", () => {

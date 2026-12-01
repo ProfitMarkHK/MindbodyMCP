@@ -15,7 +15,7 @@
  * `read` prints the SAT to stdout and nothing else; every other command prints
  * statuses or names only. Never pass the SAT as a command-line argument.
  */
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir, platform as hostPlatform } from "node:os";
@@ -34,7 +34,10 @@ export interface ProfileConfig {
   profile: Profile;
   account: string;
   vault: string;
-  /** Absolute path to the non-secret op:// reference file. */
+  /**
+   * Default non-secret op:// reference file path for this profile. The launcher
+   * accepts an explicit `MINDBODY_OP_REF_FILE` instead (see mcp-launch.ts).
+   */
   refFile: string;
   /** Script the launcher runs for this profile. */
   entry: string;
@@ -88,22 +91,48 @@ export interface Runner {
   run(spec: CommandSpec): CommandResult | Promise<CommandResult>;
 }
 
+/**
+ * Asynchronous runner: the child's stdin is written as a stream and the promise
+ * settles on `close`. Bun's POSIX spawn hands the child a socket rather than a
+ * FIFO, so a tool that insists on a real pipe (`op inject`) is fed through a
+ * private file instead — see mcp-launch.ts. Here the stream serves the SAT
+ * installers and the platform CLIs.
+ */
 export const defaultRunner: Runner = {
   run(spec) {
-    const result = spawnSync(spec.command, spec.args, {
-      input: spec.input,
-      encoding: "utf8",
-      // spawnSync drops keys whose value is undefined, so an override can unset an inherited variable.
-      env: spec.env ? { ...process.env, ...spec.env } : undefined,
-      cwd: spec.cwd,
-      stdio: spec.stdio === "inherit" ? "inherit" : "pipe",
+    return new Promise<CommandResult>((resolve, reject) => {
+      const inherit = spec.stdio === "inherit";
+      const child = spawn(spec.command, spec.args, {
+        cwd: spec.cwd,
+        // spawn drops keys whose value is undefined, so an override can unset an inherited variable.
+        env: spec.env ? { ...process.env, ...spec.env } : undefined,
+        stdio: inherit ? "inherit" : ["pipe", "pipe", "pipe"],
+      });
+
+      let stdout = "";
+      let stderr = "";
+      if (!inherit) {
+        child.stdout?.setEncoding("utf8");
+        child.stderr?.setEncoding("utf8");
+        child.stdout?.on("data", (chunk: string) => {
+          stdout += chunk;
+        });
+        child.stderr?.on("data", (chunk: string) => {
+          stderr += chunk;
+        });
+      }
+
+      child.once("error", reject);
+      // `close`, not `exit`, so piped stdout and stderr are complete when the promise settles.
+      child.once("close", (code) => resolve({ exitCode: code ?? 1, stdout, stderr }));
+
+      if (!inherit) {
+        // A child that exits before reading stdin (refused token, bad usage) breaks the
+        // pipe; that is the child's business, not a runner error.
+        child.stdin?.on("error", () => {});
+        child.stdin?.end(spec.input ?? "");
+      }
     });
-    if (result.error) throw result.error;
-    return {
-      exitCode: result.status ?? 1,
-      stdout: result.stdout ?? "",
-      stderr: result.stderr ?? "",
-    };
   },
 };
 

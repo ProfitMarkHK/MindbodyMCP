@@ -82,12 +82,14 @@ Removing the local copy does not revoke the token. Revoke it in 1Password too.
 
 Copy the templates and replace the vault and item placeholders with your real
 vault and item names (placeholders are deliberately left in the committed
-examples):
+examples). A ref file holds `op://` pointers only, never values, and is safe to
+back up.
 
 ```bash
+# both profiles default to ~/.config/mindbody/<profile>.env
 mkdir -p ~/.config/mindbody
-cp config/op-refs/prod.env.example ~/.config/mindbody/prod.env
 cp config/op-refs/sandbox.env.example ~/.config/mindbody/sandbox.env
+cp config/op-refs/prod.env.example ~/.config/mindbody/prod.env
 chmod 600 ~/.config/mindbody/*.env
 ```
 
@@ -103,8 +105,11 @@ and omits `MINDBODY_SITE_ID`: `scripts/dev-sandbox.ts` pins the site to `-99`
 regardless of the environment. It also sets
 `MINDBODY_RESTRICT_TO_CONFIGURED_SITE=true`, so site lookups refuse an explicit
 `siteId` other than `-99`; a multi-site API key cannot read another site's record.
-Set `MINDBODY_OP_REF_FILE=/path/to/refs.env` to override the default path if you
-keep ref files elsewhere.
+
+Both profiles read `~/.config/mindbody/<profile>.env` when it exists, so every
+worktree and the sidecar share one copy. `MINDBODY_OP_REF_FILE` overrides the
+path for either profile. A missing file stops the launch with an error that
+names the expected path and the override; nothing is read from the repo.
 
 `scripts/mcp-sidecar.sh` reads the same files, so a sidecar started from any
 worktree uses this one copy. A new worktree needs no copy of them: see
@@ -113,9 +118,13 @@ worktree uses this one copy. A new worktree needs no copy of them: see
 ## MCP client configuration
 
 The launcher reads the ref file and the SAT, and runs one `op inject` with
-the SAT in that process's environment only. The template goes in on stdin, one
-`KEY={{ op://... }}` line per reference, and the resolved lines come back on
-stdout. `op inject` exits before the server starts. The launcher then runs
+the SAT in that process's environment only. The template — one
+`KEY={{ op://... }}` line per reference, pointers only — is written to a
+mode-`0600` file in a private temp directory for `op inject --in-file`, then
+deleted whether `op` succeeds or fails. It is a file argument rather than stdin
+because Bun's child stdin on macOS is a socket, which `op` refuses. The resolved
+lines come back on stdout. `op inject` exits before the server starts. The
+launcher then runs
 `bun run <entry>` itself, with inherited stdio and the resolved `MINDBODY_*`
 values in its environment. The server is never a child of `op`, so it never
 receives the SAT. An `OP_SERVICE_ACCOUNT_TOKEN` inherited from the MCP host is
@@ -137,6 +146,22 @@ Claude Desktop (`claude_desktop_config.json`):
     "mindbody-sandbox": {
       "command": "bun",
       "args": ["run", "/absolute/path/to/MindbodyMCP/scripts/mcp-launch.ts", "sandbox"]
+    }
+  }
+}
+```
+
+The sandbox entry needs no `env` block; the prod entry works the same way when
+`~/.config/mindbody/prod.env` exists. Add an `env` block only to point a profile
+at another file:
+
+```json
+{
+  "mcpServers": {
+    "mindbody-prod": {
+      "command": "bun",
+      "args": ["run", "/absolute/path/to/MindbodyMCP/scripts/mcp-launch.ts", "prod"],
+      "env": { "MINDBODY_OP_REF_FILE": "/absolute/path/to/prod-refs.env" }
     }
   }
 }

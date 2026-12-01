@@ -55,10 +55,15 @@ const TWO_RESOLVED = [
 
 function recordingRunner(results: CommandResult[] = []) {
   const calls: CommandSpec[] = [];
+  const templates: string[] = [];
   return {
     calls,
+    templates,
     run(spec: CommandSpec): CommandResult {
       calls.push(spec);
+      // op inject reads its template from the --in-file path, which the launcher
+      // deletes immediately after the call.
+      if (spec.command === "op") templates.push(readFileSync(spec.args[2], "utf8"));
       return results.shift() ?? { exitCode: 0, stdout: "", stderr: "" };
     },
   };
@@ -279,13 +284,14 @@ describe("1Password resolution", () => {
       expect(runner.calls.map((spec) => spec.command)).toEqual(["security", "op", process.execPath]);
       expect(runner.calls[0].args).toContain("mindbody-sandbox");
       expect(runner.calls[0].args).not.toContain("mindbody-prod");
-      expect(runner.calls[1].args).toEqual(["inject"]);
+      expect(runner.calls[1].args).toEqual(["inject", "--in-file", runner.calls[1].args[2]]);
       // Exactly the three missing keys: no site-id or api-url reference leaked in.
-      expect(runner.calls[1].input).toBe(
+      expect(runner.templates[0]).toBe(
         "MINDBODY_API_KEY={{ op://vault/item/api }}\n" +
           "MINDBODY_SOURCE_NAME={{ op://vault/item/source }}\n" +
           "MINDBODY_SOURCE_PASSWORD={{ op://vault/item/password }}\n"
       );
+      expect(runner.calls[1].input).toBeUndefined();
       expect(runner.calls[1].env).toEqual({ [SAT_ENV_VAR]: SAT });
 
       const child = runner.calls[2];
@@ -324,7 +330,7 @@ describe("1Password resolution", () => {
       ]);
       const ctx = makeContext(home, { ["MINDBODY_TEST_API_KEY"]: "already-set" }, runner);
       expect(await main([], ctx)).toBe(0);
-      expect(runner.calls[1].input).toBe(
+      expect(runner.templates[0]).toBe(
         "MINDBODY_SOURCE_NAME={{ op://vault/item/source }}\n" +
           "MINDBODY_SOURCE_PASSWORD={{ op://vault/item/password }}\n"
       );

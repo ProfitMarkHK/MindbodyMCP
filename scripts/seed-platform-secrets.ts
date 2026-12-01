@@ -9,9 +9,8 @@
  * resolves them with the launcher's `op inject` using the SAT from the OS store,
  * and writes each variable to the chosen platform. It prints variable NAMES only.
  */
-import { readFileSync } from "node:fs";
 import { defaultSatContext, readSat, type CommandSpec, type Profile, type SatContext } from "./op-sat.js";
-import { parseRefFile, refFilePath, resolveRefs } from "./mcp-launch.js";
+import { readRefFile, resolveRefs } from "./mcp-launch.js";
 // Sandbox ref files omit the site id; use the same pin the sandbox server enforces.
 import { SANDBOX_SITE_ID } from "./dev-sandbox.js";
 
@@ -76,7 +75,7 @@ export async function seed(
     throw new Error("AZURE_KEYVAULT is required to seed Azure Key Vault secrets");
   }
 
-  const refs = parseRefFile(readFileSync(refFilePath(profile, ctx.env, ctx.home), "utf8"));
+  const refs = readRefFile(profile, ctx.env, ctx.home);
   const values = Object.entries({
     ...(profile === "sandbox" && { MINDBODY_SITE_ID: SANDBOX_SITE_ID }),
     ...(await resolveRefs(refs, await readSat(profile, ctx), ctx.runner)),
