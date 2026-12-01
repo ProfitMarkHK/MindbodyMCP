@@ -145,7 +145,7 @@ Ownership, status and timing are verified before anything is written, and none o
 | `startDateTime` | string | No | New start date/time (reschedule) | - |
 | `endDateTime` | string | No | New end date/time | - |
 | `staffId` | number | No | Change staff | - |
-| `sessionTypeId` | number | No | Change the session type (service), sent as `SessionTypeId`. A positive integer. Allowed on `Booked`, `Confirmed` and `Arrived`; refused on `Completed`, `NoShow`, `Cancelled` and `LateCancelled`. Not a reschedule, so it may be combined with `applyPayment`. | - |
+| `sessionTypeId` | number | No | Change the session type (service), sent as `SessionTypeId`. A positive integer. Allowed on `Booked`, `Confirmed`, `Requested` and `Arrived`; refused on every other status (see "Appointment status table"). Not a reschedule, so it may be combined with `applyPayment`. | - |
 | `resourceIds` | number[] | No | Resource IDs | - |
 | `notes` | string | No | Notes | - |
 | `execute` | string | No | One of `confirm`, `unconfirm`, `arrive`, `unarrive`, `complete`. `cancel` and `latecancel` are refused client-side with no API call. `complete` additionally requires the appointment to have started. | - |
@@ -160,10 +160,23 @@ Ownership, status and timing are verified before anything is written, and none o
 |-------|------|
 | Request shape | `clientId` is a non-empty string, `appointmentId` a positive integer, `sessionTypeId`, when given, a positive integer, and `test`, when given, a boolean. No API call is made if any fails. |
 | Ownership | The appointment must belong to `clientId`, looked up with `GET /appointment/staffappointments`. Someone else's appointment — or one outside the window, one year back through two years ahead — is reported as `not found for this client`, which never names the real owner. |
-| Terminal status | A `Cancelled` or `LateCancelled` appointment is final: no update of any kind is accepted. |
-| Attendance-final status | A `Completed` or `NoShow` appointment accepts no status action, no `applyPayment`, no reschedule and no `sessionTypeId` change: a completed appointment has been checked out, so changing its service would desync it from the sale. Notes, staff and resources are still accepted. |
+| Status | Every action the update includes must be allowed by the "Appointment status table" below. `Cancelled`, `LateCancelled`, `None` and unknown statuses accept no update; `Completed` and `NoShow` accept only notes, staff and resources (a completed appointment has been checked out, so changing its service would desync it from the sale). |
 | Timing | `execute: complete` requires the appointment to have started, compared in the site's timezone. `arrive` and `unarrive` are not time-gated, because arrival is recorded against a booked appointment. |
 | Timezone | If the site timezone cannot be resolved, nothing is looked up and nothing is written. |
+
+#### Appointment status table
+
+One table, `APPOINTMENT_ALLOWED_ACTIONS` in `src/tools/appointmentStatus.ts`, decides which writes an appointment accepts by its status (decided 2026-11-29, issue #101). `updateAppointment`, `cancelAppointments` and `cancelClientBooking` all use it. An update that changes several things is checked once per action it includes, and always as `details`, so a closed status refuses even an empty update.
+
+| Status | details | reschedule | sessionType | applyPayment | confirm, unconfirm | arrive, unarrive | complete | cancel |
+|---|---|---|---|---|---|---|---|---|
+| `Booked`, `Confirmed`, `Requested` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Arrived` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ |
+| `Completed`, `NoShow` | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| `Cancelled`, `LateCancelled`, `None` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+| any value outside the spec enum | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
+
+`details` is notes, `staffId` and `resourceIds`. The time checks (`complete` needs a started appointment, `cancel` a future one) are separate. The table applies only to statuses read from `GET /appointment/staffappointments` or `GET /client/clientschedule`, never to a POST response (D-14). On `-99` (2026-12-01), 409 appointment visits on `/client/clientschedule` carried the same `AppointmentStatus` as the appointment's `Status`, and none was `None`.
 
 #### Response
 
@@ -199,9 +212,9 @@ The use case is a booking made under the wrong service (for example "Extensions 
 
 | Status | Session type change |
 |---|---|
-| `Booked`, `Confirmed`, `Arrived` | allowed |
+| `Booked`, `Confirmed`, `Requested`, `Arrived` | allowed |
 | `Completed`, `NoShow` | refused: the appointment has been checked out or has taken place |
-| `Cancelled`, `LateCancelled` | refused: final for every update |
+| `Cancelled`, `LateCancelled`, `None`, unknown | refused for every update |
 
 Mindbody may reset the end time to the new session type's default duration, so the response's `startDateTime`, `endDateTime` and `sessionTypeId` are returned for the caller to check (on the -99 sandbox, 30-minute type 23 changed to 60-minute type 200 kept the old end time). Mindbody's errors are returned unchanged as `success: false`. A type the staff member does not offer fails with the generic `Something went wrong. Please try again. (Code: Unknown)`, so check `getBookableItems` filtered by `staffIds` first. An appointment with a payment applied refuses any type change (`Payment found. Session type can't be updated when payment already applied.`).
 
@@ -253,7 +266,7 @@ All guards run before any cancellation is sent. The request is all-or-nothing: i
 - 1 to 3 appointment IDs (`MAX_CANCELLATIONS_PER_REQUEST`), no duplicates.
 - Each appointment must belong to `clientId`. Ownership is checked with `GET /appointment/staffappointments` filtered by `ClientId`. An appointment that belongs to another client, or falls outside the lookup window (today through two years out), is reported as "not found for this client".
 - Each appointment must start in the future, compared in the site's timezone. If the site timezone cannot be resolved, nothing is written (see the error table).
-- Each appointment must not already be `Cancelled`, `LateCancelled`, `Completed`, `NoShow` or `Arrived` (see below).
+- Each appointment's status must allow `cancel` in the "Appointment status table": only `Booked`, `Confirmed` and `Requested` do. `Cancelled`, `LateCancelled`, `Completed`, `NoShow`, `Arrived`, `None` and any unknown status are refused (for `Arrived`, see below).
 
 Once the guards pass, each cancellation is sent through `POST /appointment/updateappointment` with `Execute: cancel` (or `latecancel`), one at a time.
 
@@ -331,7 +344,8 @@ interface CancelAppointmentsResponse {
 |-----------------------------|-------------|----------|
 | `not found for this client` | Missing, owned by another client, or outside the lookup window. Nothing is cancelled. | Check the ID and client ID |
 | `appointment has already started or is in the past` | Start time is not in the future. Nothing is cancelled. | Nothing to cancel |
-| `appointment status is <Status>, which cannot be cancelled` | Already Cancelled, LateCancelled, Completed, NoShow or Arrived. Nothing is cancelled. For `Arrived` the message adds how to proceed. | Completed means checked out; it cannot be cancelled here. For Arrived, un-arrive it (`updateAppointment` with `execute: "unarrive"`) or cancel it in Mindbody directly |
+| `appointment status is <Status>, which cannot be cancelled` | Cancelled, LateCancelled, Completed, NoShow, Arrived or None. Nothing is cancelled. For `Arrived` the message adds how to proceed. | Completed means checked out; it cannot be cancelled here. For Arrived, un-arrive it (`updateAppointment` with `execute: "unarrive"`) or cancel it in Mindbody directly |
+| `appointment status "<value>" is not a known Mindbody appointment status` | The status read is outside the spec's enum. Nothing is written. | Check the appointment in Mindbody |
 | `duplicate appointment id in request` | The same ID appears twice | Remove the duplicate |
 | `late cancel refused: it starts more than N hour(s) from now, ...` | `lateCancel: true` on an appointment outside `MINDBODY_LATE_CANCEL_WINDOW_HOURS`. Nothing is cancelled. | Cancel without `lateCancel` |
 | `late cancel refused: the site's late-cancel window is unknown. ...` (id `-1`) | `lateCancel: true` with `MINDBODY_LATE_CANCEL_WINDOW_HOURS` unset or invalid and no rules. Nothing is looked up or cancelled. | Set the variable, or cancel without `lateCancel` |
@@ -365,7 +379,7 @@ Cancels one booking for one client and chooses late or normal. It resolves and d
 
 1. Validate: exactly one locator, positive integer ids, `startDateTime` format. `lateCancel: true` with neither `MINDBODY_LATE_CANCEL_WINDOW_HOURS` nor rules set is refused here with the shared `late cancel refused: the site's late-cancel window is unknown ...` text, before any read. Invalid `MINDBODY_LATE_CANCEL_WINDOW_RULES` refuses `lateCancel: true` **and omitted** here too, naming the entry; only `false` proceeds.
 2. Resolve the site timezone (refuse if it cannot) and read `getClientScheduleTool`: the locator's day for `startDateTime`, otherwise today through 30 days.
-3. Match the locator. Drop rows that are waitlist entries, signed in, late-cancelled, appointments already `Cancelled`/`LateCancelled`, or already started. One row left proceeds; zero or several refuse with `candidates`.
+3. Match the locator. Drop rows that are waitlist entries, signed in, late-cancelled, appointments whose status refuses `cancel` in the "Appointment status table" (anything but `Booked`, `Confirmed` or `Requested`, so before any balance or appointment read), or already started. One row left proceeds; zero or several refuse with `candidates`.
 4. Resolve the booking's window: the default when no rules are set (no extra read), otherwise the first matching rule (see *Per-service windows*). An appointment's `ProgramId`/`SessionTypeId` are read with one `GET /appointment/staffappointments`, only when rules are set. Decide the mode (table below), then call the delegate with a client wrapper that records the POST body and result. The wrapper passes every call through unchanged.
 5. If the POST failed, re-read the schedule once over the same window and report the outcome.
 

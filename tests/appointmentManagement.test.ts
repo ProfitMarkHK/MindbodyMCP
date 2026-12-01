@@ -211,6 +211,23 @@ describe("cancelAppointmentsTool — verification guards make no writes", () => 
     });
   }
 
+  it("cancels a future Requested appointment", async () => {
+    const client = new RecordingClient([row(1, { Status: "Requested" })]);
+    const result = await cancelAppointmentsTool(CLIENT, [1], false, false, undefined, client, client.cache);
+    expect(result.success).toBe(true);
+    expect(client.posts).toHaveLength(1);
+  });
+
+  for (const status of ["None", "Mystery"]) {
+    it(`refuses a future appointment whose status is ${status}`, async () => {
+      const client = new RecordingClient([row(1, { Status: status })]);
+      const result = await cancelAppointmentsTool(CLIENT, [1], false, false, undefined, client, client.cache);
+      expect(result.success).toBe(false);
+      expect(result.rejected[0].reason).toContain(status);
+      expect(client.posts).toHaveLength(0);
+    });
+  }
+
   it("rejects an Arrived appointment that has not started yet, plain or late, and says how to proceed", async () => {
     process.env[LATE_CANCEL_WINDOW_ENV] = "72"; // the window must not let an arrived client through
     try {
@@ -757,6 +774,16 @@ describe("updateAppointmentTool — ownership is verified before any write", () 
 });
 
 describe("updateAppointmentTool — status guards make no writes", () => {
+  for (const status of ["None", "Mystery"]) {
+    it(`refuses every update, notes included, to an appointment whose status is ${status}`, async () => {
+      const client = new RecordingClient([row(1, { Status: status })]);
+      const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "a note", undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+      expect(result.success).toBe(false);
+      expect(result.rejected[0].reason).toContain(status);
+      expect(client.posts).toHaveLength(0);
+    });
+  }
+
   for (const status of ["Cancelled", "LateCancelled"]) {
     it(`refuses every update to a ${status} appointment`, async () => {
       const client = new RecordingClient([row(1, { Status: status })]);
@@ -769,7 +796,8 @@ describe("updateAppointmentTool — status guards make no writes", () => {
 
   for (const status of ["Completed", "NoShow"]) {
     it(`refuses execute on a ${status} appointment but still allows a note`, async () => {
-      for (const verb of ["arrive", "unarrive", "complete"]) {
+      // confirm/unconfirm included: the docs said "no status action" before the code did (#101).
+      for (const verb of ["confirm", "unconfirm", "arrive", "unarrive", "complete"]) {
         const client = new RecordingClient([row(1, { Status: status })]);
         const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, verb as any, undefined, undefined, client, client.cache);
         expect(result.success).toBe(false);
@@ -783,7 +811,7 @@ describe("updateAppointmentTool — status guards make no writes", () => {
       expect(noted.posts).toHaveLength(1);
     });
 
-    it(`refuses applyPayment and a reschedule on a ${status} appointment`, async () => {
+    it(`refuses applyPayment, a reschedule and a session type change on a ${status} appointment`, async () => {
       const paid = new RecordingClient([row(1, { Status: status })]);
       const paidResult = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, true, undefined, undefined, undefined, paid, paid.cache);
       expect(paidResult.success).toBe(false);
@@ -795,6 +823,12 @@ describe("updateAppointmentTool — status guards make no writes", () => {
       expect(movedResult.success).toBe(false);
       expect(movedResult.rejected[0].reason).toContain("cannot be rescheduled");
       expect(moved.posts).toHaveLength(0);
+
+      const retyped = new RecordingClient([row(1, { Status: status })]);
+      const retypedResult = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 42, undefined, retyped, retyped.cache);
+      expect(retypedResult.success).toBe(false);
+      expect(retypedResult.rejected[0].reason).toContain("session type cannot be changed");
+      expect(retyped.posts).toHaveLength(0);
     });
   }
 });
