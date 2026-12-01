@@ -106,6 +106,10 @@ regardless of the environment. It also sets
 Set `MINDBODY_OP_REF_FILE=/path/to/refs.env` to override the default path if you
 keep ref files elsewhere.
 
+`scripts/mcp-sidecar.sh` reads the same files, so a sidecar started from any
+worktree uses this one copy. A new worktree needs no copy of them: see
+`scripts/worktree-setup.sh` for the other local files it takes from the main checkout.
+
 ## MCP client configuration
 
 The launcher reads the ref file and the SAT, and runs one `op inject` with

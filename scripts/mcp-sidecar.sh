@@ -14,7 +14,9 @@
 # needs a human, and the sidecar only needs to exist while you are working against
 # Mindbody.
 #
-# The refs file holds `op://` pointers only, never secret values. It is gitignored.
+# The refs file holds `op://` pointers only, never secret values. It lives outside the
+# repo, in ~/.config/mindbody/, so every worktree shares one copy: the same files that
+# launch:sandbox and launch:prod read. MINDBODY_OP_REF_FILE overrides the path.
 #
 # Why a sidecar instead of stdio: a client that spawns `op run` itself dies 60s
 # after a locked vault with `error initializing client: authorization timeout`,
@@ -77,10 +79,13 @@ done
 
 case "$PROFILE" in
   # Sandbox goes through dev-sandbox.ts, which sets MINDBODY_SITE_ID=-99 in code and refuses a conflicting value.
-  sandbox) REFS="$ROOT/.env.op-refs";      ENTRY="$ROOT/scripts/dev-sandbox.ts" ;;
-  prod)    REFS="$ROOT/.env.op-refs.prod"; ENTRY="$ROOT/src/index.ts" ;;
+  sandbox) ENTRY="$ROOT/scripts/dev-sandbox.ts" ;;
+  prod)    ENTRY="$ROOT/src/index.ts" ;;
   *) echo "Invalid --profile '$PROFILE' (expected sandbox or prod)" >&2; exit 2 ;;
 esac
+# Same refs as launch:sandbox and launch:prod (scripts/op-sat.ts profileConfig), so one copy
+# serves every worktree. MINDBODY_OP_REF_FILE overrides it, as it does there.
+REFS="${MINDBODY_OP_REF_FILE:-$HOME/.config/mindbody/$PROFILE.env}"
 # Each profile has its own default port, so both can run at once. --port overrides it.
 if [ -z "$PORT" ]; then
   case "$PROFILE" in prod) PORT="3001" ;; *) PORT="3000" ;; esac
@@ -201,7 +206,8 @@ Missing refs file: $REFS
 It must contain only op:// pointers, one per line, e.g.
   MINDBODY_API_KEY=op://<vault>/<item>/MINDBODY_API_KEY
 
-and must be gitignored. See .env.op-refs for the sandbox template.
+Create it from config/op-refs/$PROFILE.env.example, or point MINDBODY_OP_REF_FILE at
+your file. See docs/SECRETS.md, Ref files.
 EOF
   exit 1
 fi

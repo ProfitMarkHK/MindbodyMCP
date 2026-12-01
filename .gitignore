@@ -18,7 +18,8 @@ bun.lockb
 .env.development
 # 1Password *references* only (op:// pointers, no secret values). Still local:
 # the vault layout is not committed. Resolved by `op run --env-file .env.op-refs`.
-# The glob covers the .prod variant used by scripts/mcp-sidecar.*.
+# The glob covers the .prod variant. The launchers and scripts/mcp-sidecar.sh read
+# ~/.config/mindbody/ instead; scripts/worktree-setup.sh copies these into a worktree.
 .env.op-refs*
 
 # Build output
@@ -45,6 +46,10 @@ build/
 # .gitignore, and bun test would run the whole suite once per worktree (which is
 # why bunfig.toml scopes discovery to tests/). These dirs hold no tracked files.
 .claude/worktrees/
+
+# Per-machine Claude Code settings. Local only: scripts/worktree-setup.sh copies it into
+# a new worktree, and refuses to copy any file git does not ignore.
+.claude/settings.local.json
 
 # OS
 .DS_Store
