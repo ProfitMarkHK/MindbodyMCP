@@ -1828,7 +1828,7 @@ describe("getScheduleItemsTool — emits the spec's three lists (C-4, C-5)", () 
       new SpecValidatingClient(spec, {}).get("/appointment/scheduleitems", { params: { IgnorePrepFinishBuffer: true } })
     ).rejects.toThrow('Unrecognised query parameter "IgnorePrepFinishBuffer"');
     await expect(
-      new SpecValidatingClient(spec, {}).get("/appointment/scheduleitems", { params: { IgnorePrepFinishTimes: true } })
+      new SpecValidatingClient(spec, {}).get("/appointment/scheduleitems", { params: { IgnorePrepFinishTimes: true, Limit: 200, Offset: 0 } })
     ).resolves.toBeDefined();
   });
 

@@ -1,12 +1,13 @@
-# Gate 13 scanner fixtures
+# Gate 13 type fixtures
 
-Inputs for the scanner self-test in `tests/pagination-gate.test.ts`. They sit
-outside every scan root (`src/`) on purpose: several of them
-are deliberate violations, and the real gate must not see them. They are parsed
-by the TypeScript compiler, never executed, and are not part of `tsc` (the root
-tsconfig excludes `tests/`).
+Compiled by `tests/pagination-gate.test.ts` with `tsc -p tests/fixtures/gate13/tsconfig.json`,
+under the same options as `src/`. Never executed, except `escape-cast-call.ts`.
 
-- `escape-*.ts` — one per way a Mindbody read once slipped past the scanner. The
-  self-test asserts each makes the gate red.
-- `still-caught.ts` — forms that were always caught and must stay caught.
-- `ok-*.ts` — forms that must stay green (benign lookups, the exempt transport).
+- `escape-*.ts`: one per way a Mindbody read once slipped past the old call-site
+  scanner. Each offending line carries `// @ts-expect-error`; if the client's
+  types ever stop refusing it, the directive is unused and the compile fails.
+  Three escapes are invisible to types and have their own named checks instead:
+  `escape-cast-call.ts` (the runtime guard) and `escape-fetch-mindbody.ts` /
+  `escape-fetch-dynamic.ts` (the no-network-client check).
+- `still-caught.ts`: the forms that must stay compile errors, one directive each.
+- `ok-forms.ts`: forms that must compile (multi-line, generic, `fetchAllPages`).

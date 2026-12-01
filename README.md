@@ -397,7 +397,7 @@ The release workflow (`.github/workflows/release.yml`) publishes `@profitmarkhk/
 
 Every Mindbody GET that accepts `Limit`/`Offset` in the API spec is read through `fetchAllPages` (`src/api/client.ts`). It asks for 200 rows per page (`DEFAULT_PAGE_SIZE`), advances `Offset` by the rows actually received, and, when the server reports `TotalResults`, keeps going until that many rows are collected. It never returns a silently truncated list: it throws after 100 pages (`MAX_PAGES`), or when the server ignores `Offset` and repeats a page.
 
-Quality gate 13 (`tests/pagination-gate.test.ts`, run by `bun run check`) enforces this statically. A paginated endpoint called with a single GET, a path the spec does not define, or a call the scanner cannot resolve to a literal path fails the build. There is no allowlist. See [docs/quality-gates.md](docs/quality-gates.md).
+Quality gate 13 enforces this with the type checker: the client's paths are typed from the spec (`src/api/specPaths.ts`), so a paginated endpoint called with a single GET, a path the spec does not define, or a path built from a plain string does not compile. `tests/pagination-gate.test.ts` (run by `bun run check`) checks the enforcement is in place. There is no allowlist. See [docs/quality-gates.md](docs/quality-gates.md).
 
 ## 🤝 Contributing
 

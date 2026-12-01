@@ -131,7 +131,7 @@ describe("auth failures through the API client", () => {
   it("does not retry a GET after an auth failure, and surfaces the auth error unwrapped", async () => {
     const client = new MindbodyApiClient({ apiUrl: "http://127.0.0.1:1", retryDelayMs: 1 });
 
-    const error = await client.get("/client/clients").catch((e: unknown) => e);
+    const error = await client.get("/client/clients", { params: { Limit: 1, Offset: 0 } }).catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(MindbodyAuthError);
     expect((error as Error).message).toContain("user token request failed (403)");

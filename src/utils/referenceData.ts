@@ -35,9 +35,8 @@ type RefDeps = { client?: IMindbodyClient; cache?: SimpleCache };
  * Cache-and-reduce around one loader.
  *
  * `load` is where the endpoint lives, so every caller passes its own path as a
- * string literal: Gate 13 checks each Mindbody GET call site's path against
- * docs/openapi.json (it must exist, and it may only be paged when the spec says
- * it paginates), and a path handed in as a variable is unreadable to that scan.
+ * string literal: the client takes only spec path types (Gate 13), so a path
+ * handed in as a plain `string` variable would not compile.
  * The four reference endpoints — /site/locations, /site/sessiontypes,
  * /staff/staff, /client/clients — all carry request.limit/request.offset, so
  * every one of them goes through fetchAllPages.

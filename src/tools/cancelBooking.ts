@@ -25,6 +25,7 @@
  */
 import type { AxiosRequestConfig } from 'axios';
 import { mindbodyClient, type IMindbodyClient } from '../api/client.js';
+import type { PostPath } from '../api/specPaths.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { errorMessage } from '../utils/errors.js';
 import {
@@ -141,7 +142,7 @@ interface PostRecord {
 function recordingClient(inner: IMindbodyClient): { client: IMindbodyClient; posts: PostRecord[] } {
   const posts: PostRecord[] = [];
   const client = Object.create(inner) as IMindbodyClient;
-  client.post = async <T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> => {
+  client.post = async <T>(url: PostPath, data?: unknown, config?: AxiosRequestConfig): Promise<T> => {
     const record: PostRecord = { endpoint: url, body: { ...(data as Record<string, unknown>) }, sentAt: new Date().toISOString() };
     posts.push(record);
     try {

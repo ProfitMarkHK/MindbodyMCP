@@ -260,7 +260,7 @@ describe("getPackagesTool (C-20)", () => {
   it("accepts only the documented package filters", async () => {
     const client = makeClient(packageFixture);
     await expect(
-      client.get("/sale/packages", { params: { LocationId: 1, PackageIds: [42], SellOnline: true } })
+      client.get("/sale/packages", { params: { LocationId: 1, PackageIds: [42], SellOnline: true, Limit: 200, Offset: 0 } })
     ).resolves.toBeDefined();
   });
 });

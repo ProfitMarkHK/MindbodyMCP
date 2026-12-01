@@ -110,7 +110,7 @@ its output so the side effect is never a surprise.
 | 10 | Tracker / ticket reconciled | **no-op** | This project uses GitHub Issues, not Jira (`.github/ISSUE_TEMPLATE/`, `docs/agents/issue-tracker.md`). There is no Jira integration to reconcile, so the Jira-specific part of this gate does not apply. Reconciling the GitHub Issue remains manual. |
 | 11 | Implementation aligns with functional & technical specs | applies | manual review against [`docs/ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/API.md`](API.md), and the OpenAPI spec [`docs/openapi.json`](openapi.json). Note `tests/classManagement.test.ts` already validates tool calls against `docs/openapi.json` at runtime. `bun run spec:coverage` lists which spec paths the tools reach and which they do not (informational, see below Gate 13). **Spec provenance:** `docs/openapi.json` is the Mindbody public API v6 Swagger 2.0 export, fetched **unauthenticated** from `https://api.mindbodyonline.com/public/v6/swagger/doc` — the same URL `scripts/update-spec.ts` already uses. It is not a rare hand-supplied artifact: it is served publicly and matches the stored file byte for byte, so it is always recoverable by running `bun run spec:update`. That command fetches, refreshes **both** `docs/openapi.json` and `docs/openapi.lock`, and verifies the result. The file's SHA-256 is pinned in `docs/openapi.lock` (`970ffa101a254868290056081b062ee128c74b04d880190aa1605bfbb0068941`) and is enforced offline by Gate 16. The spec is **pinned, not auto-followed** — see the drift policy under Gate 16. |
 | 12 | Agent skill structure validates | **retired** | **Retired 2026-11-22 — the skills it validated are no longer vendored in this repo.** `.agents/skills/` (stale vendored skills) was removed; skills now come from a machine-level install at `E:\.agents\skills`, inherited by every project via the `skills` array in `~/.config/opencode/opencode.jsonc`. Retained analysis in case skills are ever re-vendored: see gate 12 below. |
-| 13 | Mandatory pagination | applies | `bun test tests/pagination-gate.test.ts` — static scan of `src/**/*.ts` against `docs/openapi.json`: every GET endpoint the spec paginates (`request.limit` + `request.offset`) must be called through `fetchAllPages` (`src/api/client.ts`). Every GET call site under `src/` and `scripts/` is scanned (shell and PowerShell scripts are held to "no network client", rule 6), 0 violations; the suite prints the live `GATE13_PAGINATION_RESULT sites=N violations=0` line, so read N from the run rather than from this table. **No allowlist.** Run by the runner as part of Gate 1's `bun test` and derived from its `GATE13_PAGINATION_RESULT` line, fail-closed; see Gate 13 below. Gate 13 reads the spec, so Gate 16 runs before it. |
+| 13 | Mandatory pagination | applies | `bun run typecheck` + `bun test tests/pagination-gate.test.ts`: every GET endpoint the spec paginates (`request.limit` + `request.offset`) must be called through `fetchAllPages` (`src/api/client.ts`). The client's paths are typed from the generated `src/api/specPaths.ts`, so a single GET on a paged path does not compile; the suite checks that file is fresh, that the escape fixtures still fail to compile, the runtime net, and that no `axios`/`fetch(` exists outside `src/api/` (shell and PowerShell scripts: rule 6). **No allowlist.** Run by the runner as part of Gate 1's `bun test` and derived from its `GATE13_PAGINATION_CHECKS` line, fail-closed; see Gate 13 below. Gate 13 reads the spec, so Gate 16 runs before it. |
 | 16 | OpenAPI spec integrity | applies | `sha256` of [`docs/openapi.json`](openapi.json) must equal the value pinned in [`docs/openapi.lock`](openapi.lock). **Offline, no network, no credentials**, ~1s. Runs **second, right after Gate 8's two parts and before Gate 1** — see the positioning rationale under Gate 16. Fail-closed on four conditions (missing spec, missing lock, unparseable digest, mismatch), never skip, and the failure message names both digests and points at `bun run spec:update`. |
 
 State legend: **applies** (must pass), **no-op** (does not apply, reason
@@ -576,106 +576,75 @@ and not needed" from "forgotten":
 
   **The command.**
   ```bash
-  bun test tests/pagination-gate.test.ts
+  bun run typecheck                        # enforces it
+  bun test tests/pagination-gate.test.ts   # proves the enforcement is in place
   ```
-  It is static and deterministic: no network, no subprocess, no credentials. It
-  loads `docs/openapi.json`, classifies every GET path (prefix
-  `/public/v{version}` stripped, lowercased) as paginated or not, then parses every
-  `.ts` and `.tsx` file under `src/` and `scripts/` (the roots
-  are listed in `SCAN_ROOTS`; `node_modules` is outside them) with
-  the TypeScript compiler, one program per root under that root's own tsconfig
-  (so `@/` imports resolve). Comments
-  are not code, so a commented-out call is not counted. Rule 4 also asserts that
-  every root has files to parse, so a root silently dropped from the scan cannot
-  pass.
+  No network and no credentials; the suite spawns `tsc` once, on the fixtures.
 
-  **How a call is recognised: by the type of its receiver, not its name.** The
-  scanner does not look for the identifiers `client` / `mindbodyClient`. It looks
-  at every `.get(…)` and `.request(…)` call, whatever the receiver is called and
-  however it is written: `api.get(p)`, `mb.get(p)` after
-  `import { mindbodyClient as mb }`, `this.mindbody.get(p)`, `client?.get(p)`,
-  `client['get'](p)`, `(client.get as any)(p)`, or a receiver on the line below.
-  A call is ignored only when the receiver's **type** is on the benign list
-  (`BENIGN_RECEIVER_TYPES` in [`tests/support/api-call-scanner.ts`](../tests/support/api-call-scanner.ts): `Map`, `ReadonlyMap`, `WeakMap`,
-  `URLSearchParams`, `Headers`, and this repo's `SimpleCache` / `SimpleTtlCache` /
-  `TtlCache`), because those `.get` calls are keyed lookups, never an HTTP read.
-  Anything else, including an `any`-typed receiver or axios itself, is treated as
-  a possible Mindbody client. That is fail-closed: a new cache type must be added
-  to the list to be ignored, a visible one-line change. The path argument is
-  resolved by type too, so a hoisted `const CLASSES_PATH = '/class/classes'`
-  counts as the literal it is. The known false positive, a path-keyed
-  `routeTable.get('/class/classes')` on a `Map`, is excluded deliberately by that
-  type rule; the same call on a renamed Mindbody client is a call site.
+  **How it is enforced: by the type checker.** `scripts/update-spec.ts`
+  generates [`src/api/specPaths.ts`](../src/api/specPaths.ts) from the spec:
+  `PAGED_GET_PATHS` (GETs with `request.limit` and `request.offset`),
+  `SINGLE_GET_PATHS` and `POST_PATHS`, lowercased without `/public/v{version}`,
+  plus their union types (a `{param}` segment accepts any string). `bun run
+  spec:paths` rewrites it offline; `bun run spec:update` rewrites it with the spec.
+  `IMindbodyClient` takes those types:
+  - `get(url: SingleGetPath, config?)`, and an overload
+    `get(url: PagedGetPath, config: { params: { Limit: number; Offset: number } })`.
+    A paged path compiles only with a paging config, which in practice means
+    `fetchAllPages`;
+  - `fetchAllPages(client, url: PagedGetPath, …)`, so paging a non-paged path
+    does not compile;
+  - `post(url: PostPath, …)`;
+  - `request` is private to `MindbodyApiClient`, so nothing outside the
+    transport can send a raw config.
 
-  **What counts as a violation** — one `test` per rule; each failure lists every
-  offender as `file:line → path`:
-  1. a `.get('/…')` / `.get<T>('/…')` call (single line or multi-line, any
-     non-benign receiver) whose path the spec paginates;
-  2. any GET path — through `.get` or `fetchAllPages` — that is not a GET in the
-     spec (an unknown endpoint cannot be classified, so it fails);
-  3. a `fetchAllPages` call on a path the spec does **not** paginate;
-  4. a scan root holding fewer call sites than its own floor (`minSites` in
-     `SCAN_ROOTS`), checked per root and independently of the total, or a floor
-     that has gone stale. Floors as of 2026-10-19: `src/` **40** = 38
-     `fetchAllPages` calls plus single GETs to the two non-paginated endpoints
-     `/class/classvisits` and `/site/activationcode`;
-     `scripts/` **0** (it holds no Mindbody read, and must still be scanned);
-     total 40, which is the `sites=` the runner prints. Each floor equals the found
-     count today, so deleting a call site, or turning one into a read the scanner
-     cannot see, fails. The suite prints
-     `GATE13_PAGINATION_ROOTS src/=40/40 scripts/=0/0 (found/floor)`
-     (informational, not parsed by the runner): recount from that line, never
-     from this document. A root more than 5 sites (`ROOT_FLOOR_SLACK`) above its
-     floor also fails with "raise minSites", so the floor cannot quietly fall
-     behind again (it once sat well behind the real count). Lower a
-     floor only when call sites are really removed;
-  5. a call site the scanner cannot resolve to a literal path: `fetchAllPages`
-     with a non-literal path (aliased imports and `paging.fetchAllPages(…)` are
-     followed), a `.get(…)` on a non-benign receiver whose path is not a literal
-     `'/…'`, any `.request(…)` on a non-benign receiver, and `.get` / `.request`
-     / `fetchAllPages` taken as a value (`const read = client.get`,
-     `client.get.bind(client)`, `const page = fetchAllPages`), where the call site
-     no longer shows the path. Two exemptions, both found structurally (by
-     parsing the file), never by line number: the request `fetchAllPages` itself
-     issues (inside that function's body), and everything inside the body of
-     `class MindbodyApiClient` — the axios wrapper both code bases define under
-     that name, whose `get(endpoint)` hands a caller-supplied path to
-     `this.client`. Those are the transport; the wrapper's own callers are what
-     the scan checks. The global `fetch(url)` (what a script would use) is read
-     the same way: a Mindbody URL or `/…` path is a call site, the public spec
-     document `/swagger/doc` (what `scripts/update-spec.ts` fetches) is not a site
-     read, and a URL that is not a literal fails here;
-  6. a network client on a live line of code the scanner cannot parse. The
-     TypeScript scan cannot read shell, so **shell and PowerShell scripts are not parsed**:
-     every `*.sh` and `*.ps1` under `scripts/` must contain no
+  A path the spec lacks, or one typed `string` (a template, a parameter, a
+  variable), does not compile. `tsconfig.json` sets `strictBindCallApply`, so
+  `client.get.bind(client)` keeps the overloads.
+
+  **What the suite checks** (`tests/pagination-gate.test.ts`; each check is
+  registered through `check()`):
+  1. **Fresh.** `src/api/specPaths.ts` equals what the generator renders from
+     `docs/openapi.json`, so a spec change cannot leave stale types.
+  2. **Escapes stay compile errors.** [`tests/fixtures/gate13/`](../tests/fixtures/gate13/README.md)
+     holds every way a read once got past the old call-site scanner (renamed
+     receiver with a hoisted or a dynamic path, an aliased import,
+     `this.mindbody`, a computed member, a method or `fetchAllPages` taken as a
+     value, plus `still-caught.ts`), each as a `// @ts-expect-error` line. The
+     suite compiles them with `tsc -p tests/fixtures/gate13/tsconfig.json` under
+     src/'s options: a directive that stops erroring fails the compile.
+     `ok-forms.ts` pins forms that must compile.
+  3. **Runtime net.** `MindbodyApiClient` (in `request`, before anything is sent)
+     and the tests' `SpecValidatingClient` (after its parameter checks) throw on
+     a paged GET without `Limit` and `Offset` (`assertPagedGet`). This catches
+     what the types cannot see: `(client.get as any)(…)` (`escape-cast-call.ts`)
+     or a receiver typed `any`, on lines that run.
+  4. **No other way out.** No `axios` and no `fetch(` in `.ts`, `.tsx`, `.js`,
+     `.mjs` or `.cjs` files under `src/` or `scripts/`, outside `src/api/`,
+     `scripts/update-spec.ts` (fetches the public spec) and
+     `scripts/mb-auth-check.ts` (a read-only diagnostic that sends each
+     credential on its own with raw axios). Allowed anywhere: a type-only import
+     (`import type { … } from 'axios'`, or `import { type X }` with every name
+     `type`), and a call to a literal loopback `/health` URL (`127.0.0.1`,
+     `localhost` or `[::1]`, optional numeric port, nothing after). A static
+     check cannot prove where a loopback socket leads, and the spec has no
+     `/health`, so no Mindbody read can ride the exception. Comments are ignored.
+     `escape-fetch-mindbody.ts` and `escape-fetch-dynamic.ts` are checked as if
+     placed in `src/tools/`. `tests/` is not scanned: its reads go to stubs.
+  5. **Rule 6: shell and PowerShell scripts.** `tsc` cannot read them: every
+     `*.sh` and `*.ps1` under `scripts/` must contain no
      `curl`, `wget`, `ncat`, `socat`, `telnet`, `fetch`, `axios`,
      `XMLHttpRequest`, PowerShell web or socket client (`Invoke-WebRequest`,
      `Invoke-RestMethod`, `iwr`, `irm`, `Start-BitsTransfer`, `Test-NetConnection`,
      `Net.*` classes), `/dev/tcp/`, absolute `http(s)://` URL or `mindbodyonline`
      on a non-comment line (only `#` starts a comment). The one exception is the
      sidecars' loopback health poll and URL assignments, matched as whole lines
-     (`LOOPBACK_LINES` in the test): `127.0.0.1` only, with nothing added to the
-     line. A script that uses a variable port there must keep it numeric. The list
-     is checked to be non-empty (the runner, the live-tier launcher and the
-     PowerShell sidecar must be in it), so a moved directory cannot make it
-     vacuous. A script that needs any other network call must be rewritten as a
-     `.ts` file under `scripts/`, where it is scanned.
-
-  A scanner self-test runs the same scanner over
-  [`tests/fixtures/gate13/`](../tests/fixtures/gate13/README.md), which sits
-  outside every scan root so the real gate never sees it. There is one `escape-*`
-  fixture per way a read once got past the scanner (renamed receiver parameter
-  with a hoisted path, the same with a dynamic path, an aliased import,
-  `this.mindbody`, a computed member, a cast call, a method taken as a value,
-  `fetchAllPages` taken as a value, a script's global `fetch` with a hoisted or a
-  dynamic URL), and the test asserts the gate goes red on each; a temporary file
-  exercises the rule 6 detector.
-  `still-caught.ts` pins the forms that were always caught (axios, `client?.get`,
-  a receiver on the previous line, `fetchAllPages as pageAll`, a dynamic path),
-  and the `ok-*` fixtures pin what must stay green: multi-line and generic calls,
-  comments, the `Map` route table, and the exempt transport. A `.tsx` test covers
-  file discovery. A scanner regression fails the suite directly rather than only
-  lowering the count.
+     (`LOOPBACK_LINES` in the test): network calls only to
+     `http://127.0.0.1:<port>/health`, and URL assignments to `/health` or `/mcp`,
+     which send nothing. A script that uses a variable port there must keep it
+     numeric. The list is checked to be non-empty (the runner, the live-tier
+     launcher and the PowerShell sidecar must be in it). A script that needs any
+     other network call must be rewritten as a `.ts` file under `scripts/`.
 
   **How `fetchAllPages` pages.** It sends `Limit` = page size (default 200, set
   per call) and advances `Offset` by the number of rows actually received. An
@@ -702,83 +671,55 @@ and not needed" from "forgotten":
   `RequestedLimit 500, PageSize 141, TotalResults 141`.
 
   **How the runner executes it.** Like Gate 2, Gate 13 is subsumed by Gate 1: the
-  file is a `*.test.ts`, so the runner's single `bun test` already runs it. The
-  suite prints `GATE13_PAGINATION_RESULT sites=N violations=M` from `afterAll`,
-  only once the scan has completed, and `scripts/check-gates.sh` derives the
-  verdict from that line. It is fail-closed: sentinel missing (file renamed,
-  deleted or excluded, or the scan crashed) → FAIL; `sites=0` → FAIL;
-  `violations>0` → FAIL; otherwise PASS. Demonstrated 2026-10-17: reverting the
-  `/class/waitlistentries` call in `src/tools/classManagement.ts` to a single
-  `client.get` gave
-  `src/tools/classManagement.ts:233 → /class/waitlistentries (get)` under rule 1
-  and `FAIL Gate 13 mandatory pagination (1 violation(s) across 30 call sites; …)`,
-  with a non-zero runner exit. Moving the gate file away gave
-  `FAIL Gate 13 mandatory pagination did not run (no GATE13_PAGINATION_RESULT …)`.
+  file is a `*.test.ts`, so the runner's single `bun test` already runs it, and
+  `bun run typecheck` (Gate 6) compiles `src/` against the typed client. The
+  suite prints `GATE13_PAGINATION_CHECKS passed=N total=M` from `afterAll`, and
+  `scripts/check-gates.sh` derives the verdict from that line. It is fail-closed:
+  sentinel missing (file renamed, deleted or excluded) → FAIL; `total` below
+  `GATE13_MIN_CHECKS` in the runner (checks deleted) → FAIL; `passed != total` →
+  FAIL; otherwise PASS. Raise `GATE13_MIN_CHECKS` when checks are added.
 
   **Runtime counterpart.** The E2E suite's `process health` block asserts that
   every GET the server sent during the session carried `Limit=200` and an
   `Offset`. That holds because every GET route the stub serves is paginated in
   the spec, so a single-GET regression on a stubbed route also fails Gate 2.
 
-  **Scope limits (residual gap).** The scan covers `src/` and
-  `scripts/*.ts`; any further code base must be added to `SCAN_ROOTS`. `tests/` is
-  deliberately outside: its reads go to stubs and fakes, never a live site, and
-  the opt-in live tier under `tests/live/` is run by hand against the sandbox.
-  Shell and PowerShell scripts are only held to rule 6's deny-list, not parsed, so a script that
-  reaches the network through an interpreter one-liner or a tool that list does not
-  name (`python -c`, `nc`) would not be seen. Receiver detection is by
-  type, so it is only as good as the types: a receiver the compiler types as `any`
-  is flagged rather than trusted, but a Mindbody client deliberately laundered
-  through a type on the benign list (`as Map<…>`) would not be seen, and neither
-  would a method pulled apart by destructuring (`const { get } = client`) or
-  reached through a computed, non-literal key (`client[name](path)`). The scan
-  checks paths, not query parameters, so a call that sends a parameter the spec
-  does not document (for example `Days` on `/appointment/activesessiontimes`)
-  passes Gate 13. That is Gate 11 work.
+  **Known accepted escapes (residual gap).** Hand-rolled paging that passes
+  `Limit` and `Offset` itself. A receiver typed `any` (`noImplicitAny` is off),
+  or a cast such as `(client.get as any)(…)`: the runtime net catches it only
+  when that line runs. `scripts/` is outside `tsc`'s `include`; it holds no
+  Mindbody read today, and rule 4 and the runtime net cover it. Shell and
+  PowerShell scripts are only held to rule 6's deny-list, so a script that
+  reaches the network through an interpreter one-liner or a tool the list does
+  not name (`python -c`, `nc`) would not be seen. Rule 4 is a text check for
+  `axios` and `fetch(`, not for every HTTP library (`node:http`, `undici`). The
+  types check paths, not query parameters, so a call that sends a parameter the
+  spec does not document passes Gate 13; that is Gate 11 work.
 
-  **Where the scanner lives.** The call-site scanner is
-  [`tests/support/api-call-scanner.ts`](../tests/support/api-call-scanner.ts),
-  shared with `bun run spec:coverage` (below); the rules, floors and fixtures
-  above stay in the gate file. It sits under `tests/`, outside the scan roots,
-  because its own reads of the spec (`item.get`) would otherwise be flagged.
 - **Spec coverage report — `bun run spec:coverage` (not a gate; informational).**
-  Reports which [`docs/openapi.json`](openapi.json) paths the registered MCP
-  tools call and which they do not. Offline: it parses `src/` and reads the spec,
-  no network, no credentials, ~2s. It is **not** run by `bun run check` and gates
-  nothing by default; it is evidence for Gate 11 reviews and for picking the next
-  endpoint to wrap.
+  Reports which [`docs/openapi.json`](openapi.json) paths `src/` calls and which
+  it does not. Offline: it reads `src/` and the spec, no network, no
+  credentials, well under a second. It is **not** run by `bun run check` and
+  gates nothing by default; it is evidence for Gate 11 reviews and for picking
+  the next endpoint to wrap.
   ```bash
   bun run spec:coverage              # informational, exits 0
   bun run spec:coverage -- --min 30  # exits 1 below 30% of spec paths covered
   SPEC_COVERAGE_MIN=30 bun run spec:coverage
   ```
-  A threshold that is not a number from 0 to 100 exits 2. Output: each tool with
-  the spec paths it reaches, the uncovered paths grouped by API tag (with their
-  methods), paths called in `src/` that no tool reaches, call sites whose path or
-  method the spec does not define, and a `Summary: covered/total` line.
+  A threshold that is not a number from 0 to 100 exits 2. Output: the uncovered
+  paths grouped by API tag (with their methods) and a `Summary: covered/total`
+  line.
 
-  **How it maps tools to paths.** Call sites come from Gate 13's scanner, so path
-  resolution is the same (hoisted constants, aliased imports, `fetchAllPages`),
-  plus `.post('/…')` writes, which Gate 13 does not read. A tool is an object
-  literal in `src/index.ts` with both `name` and `inputSchema` (the ListTools
-  list), dispatched by its `case '<name>':` clause (an empty clause falls through
-  to the next). From that clause, every identifier that resolves, through imports,
-  to a function, method or function-valued const is followed transitively, and a
-  call site belongs to the innermost named function that holds it. Nothing is
-  hardcoded: a new tool or endpoint shows up on the next run. A path counts as
-  covered when a tool reaches it with a method the spec defines for it; templated
-  paths (`/pickaspot/v1/class/{classId}`) match any one segment.
-
-  **Limits.** The graph counts a referenced function as reached, so a path a tool
-  calls only on one branch is still covered; it over-approximates, never misses a
-  path reached through a named function. Calls the scanner cannot resolve to a
-  literal path are not mapped: the token issue in `src/api/auth.ts` builds its URL
-  at runtime, so `/usertoken/issue` is reported uncovered although every request
-  depends on it. The logic is in
-  [`tests/support/spec-coverage.ts`](../tests/support/spec-coverage.ts), tested
-  by `tests/spec-coverage.test.ts` against
-  [`tests/fixtures/spec-coverage/`](../tests/fixtures/spec-coverage/); the CLI
-  is `scripts/spec-coverage.ts`.
+  **How it matches.** Every client call takes a spec path literal (Gate 13's
+  types require it), so a spec path counts as covered when a string literal in
+  `src/` names it, exactly or through a `{param}` segment. The generated
+  `src/api/specPaths.ts` is skipped. The match is per path, not per method, and
+  per tree, not per tool: a path written in `src/` but reached by no registered
+  tool still counts. The token issue in `src/api/auth.ts` builds its URL at
+  runtime, so `/usertoken/issue` is reported uncovered although every request
+  depends on it. The logic and CLI are `scripts/spec-coverage.ts`, tested by
+  `tests/spec-coverage.test.ts`.
 - **Gate 16 — OpenAPI spec integrity (applies; passes; offline).**
   `sha256(docs/openapi.json)` must equal the single value in
   [`docs/openapi.lock`](openapi.lock). Purely local: it reads two files and
@@ -798,8 +739,8 @@ and not needed" from "forgotten":
   committed credential is the highest-harm thing this runner can catch and cannot
   be un-published by waiting. Gate 16 is next, and before the ~13.7s test run,
   because two later gates *read this file*: `tests/classManagement.test.ts`
-  validates tool calls against it at runtime (Gate 1), and Gate 13's scanner
-  classifies its GET paths to decide what must be paged. If the spec had
+  validates tool calls against it at runtime (Gate 1), and Gate 13 generates
+  its paged/single GET path types from it. If the spec had
   drifted, both would be checking the wrong document and would report green on
   evidence that does not exist — so a spec-integrity failure is cheaper to
   discover before the test suite than after it, and the gates downstream of it

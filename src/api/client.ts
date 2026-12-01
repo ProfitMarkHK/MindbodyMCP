@@ -1,11 +1,39 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
 import { mindbodyAuth, MindbodyAuthError } from './auth.js';
 import { errorMessage } from '../utils/errors.js';
+import { PAGED_GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
 
+/** A request config that carries one page's `Limit` and `Offset`, as fetchAllPages sends them. */
+export interface PageRequestConfig extends AxiosRequestConfig {
+  params: { Limit: number; Offset: number; [name: string]: unknown };
+}
+
+/**
+ * The Mindbody API as tools see it. Paths are the spec's own (src/api/specPaths.ts),
+ * so a path the spec lacks, or one built from a plain `string`, does not compile.
+ */
 export interface IMindbodyClient {
-  request<T>(config: AxiosRequestConfig, retries?: number): Promise<T>;
-  get<T>(url: string, config?: AxiosRequestConfig): Promise<T>;
-  post<T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>;
+  /** A path the spec pages takes a `Limit`/`Offset` config: read it through `fetchAllPages`, never with one `get` (Gate 13). */
+  get<T>(url: SingleGetPath, config?: AxiosRequestConfig): Promise<T>;
+  get<T>(url: PagedGetPath, config: PageRequestConfig): Promise<T>;
+  post<T>(url: PostPath, data?: unknown, config?: AxiosRequestConfig): Promise<T>;
+}
+
+const PAGED_PATHS: ReadonlySet<string> = new Set(PAGED_GET_PATHS);
+
+/**
+ * Gate 13's runtime net, for what the types cannot see (a cast, an `any` receiver):
+ * a GET to a path the spec pages must carry `Limit` and `Offset`, or it would
+ * silently return the first page only. Throws before anything is sent.
+ */
+export function assertPagedGet(method: string | undefined, url: string | undefined, params: unknown): void {
+  if ((method ?? 'GET').toUpperCase() !== 'GET') return;
+  const path = (url ?? '').split('?')[0].replace(/\/+$/, '').toLowerCase();
+  if (!PAGED_PATHS.has(path)) return;
+  const p = params as Record<string, unknown> | undefined;
+  if (p?.Limit === undefined || p?.Offset === undefined) {
+    throw new Error(`GET ${url} is paged in docs/openapi.json and was sent without Limit and Offset; read it through fetchAllPages`);
+  }
 }
 
 /** Methods that are safe to replay: repeating one cannot change server state. */
@@ -59,7 +87,8 @@ export class MindbodyApiClient implements IMindbodyClient {
     );
   }
 
-  async request<T>(config: AxiosRequestConfig, retries = 0): Promise<T> {
+  private async request<T>(config: AxiosRequestConfig, retries = 0): Promise<T> {
+    assertPagedGet(config.method, config.url, config.params);
     try {
       const response = await this.client.request<T>(config);
       return response.data;
@@ -121,12 +150,13 @@ export class MindbodyApiClient implements IMindbodyClient {
     return new Error(`Network Error: ${errorMessage(error)}`);
   }
 
-  // Convenience methods
+  get<T>(url: SingleGetPath, config?: AxiosRequestConfig): Promise<T>;
+  get<T>(url: PagedGetPath, config: PageRequestConfig): Promise<T>;
   async get<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
     return this.request<T>({ ...config, method: 'GET', url });
   }
 
-  async post<T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> {
+  async post<T>(url: PostPath, data?: unknown, config?: AxiosRequestConfig): Promise<T> {
     return this.request<T>({ ...config, method: 'POST', url, data });
   }
 }
@@ -206,7 +236,7 @@ function paginationCount(value: unknown): number | undefined {
  */
 export async function fetchAllPages<T>(
   client: IMindbodyClient,
-  url: string,
+  url: PagedGetPath,
   params: Record<string, unknown> = {},
   listKeys: string | string[],
   pageSize: number = DEFAULT_PAGE_SIZE,
