@@ -22,6 +22,12 @@ bun test
 bun run typecheck
 ```
 
+A new git worktree needs the local ignored files and its own dependencies. From inside it, run
+`bash scripts/worktree-setup.sh`: it copies `.env.op-refs`, `.env.op-refs.prod` and
+`.claude/settings.local.json` from the main checkout, never overwrites one, then runs
+`bun install --frozen-lockfile`. Keep worktree paths free of backslashes: bun cannot install or
+test from one.
+
 ## Build, Test, and Lint Commands
 
 ### Development
@@ -169,7 +175,7 @@ export async function getClassesTool(
 ### Environment Variables
 **1Password-first policy:**
 - Mindbody credentials come from 1Password at launch through `op run`. No env file is required, and one is allowed **only as a container for `op://` references**, never for values: a literal `MINDBODY_API_KEY`, `MINDBODY_SITE_ID`, `MINDBODY_SOURCE_NAME` or `MINDBODY_SOURCE_PASSWORD` belongs in no file at all — not `.env`, `.env.production`, `.env.development`, `prod.env`, `.env.op-refs*`, a compose file, or a client config. The only real secret values stored on a machine are 1Password service account tokens, in the system keychain or a DPAPI-protected file (see [`docs/SECRETS.md`](docs/SECRETS.md)). A hosted deployment keeps values only in the platform's built-in secrets management (Railway variables, Kubernetes Secrets, Azure Key Vault). The live E2E wrapper (`scripts/live-e2e.sh` → `scripts/live-e2e.ts`) resolves sandbox values from the stored sandbox token and `op inject` into `MINDBODY_TEST_*`; it has no saved credential file, and `--save` / `--no-load` are refused ([#95](https://github.com/ProfitMarkHK/MindbodyMCP/issues/95)).
-- Env files are local and gitignored: `.gitignore` covers `.env*`, with `.env.example` the one tracked file and placeholders only. Name a references file `.env.op-refs` or `.env.op-refs.prod` — the names the sidecar scripts read — rather than `.env`, which the server itself loads. A references file is only meaningful in front of `op run --env-file <file>`; loaded directly, the server would receive the literal `op://` string.
+- Env files are local and gitignored: `.gitignore` covers `.env*`, with `.env.example` the one tracked file and placeholders only. A references file for a manual `op run --env-file` is named `.env.op-refs`, not `.env`, which the server itself loads. The launchers and the sidecar read `~/.config/mindbody/sandbox.env` and `prod.env` instead (see Local sidecar), so every worktree shares one copy. A references file is only meaningful in front of `op run --env-file <file>`; loaded directly, the server would receive the literal `op://` string.
 - The four variables below must be set as `op://` references, in the shell environment or in a references file passed to `op run --env-file`. The references are not secrets, but they name the vault layout, so they are never committed.
 - Mindbody does not issue per-environment keys, so the sandbox and production items may hold the same API key. Keep them as separate 1Password items: the sandbox item's `MINDBODY_SITE_ID` is `-99`, and the production item's is the live site. The sandbox guard is the site pin, not the key.
 - `bun run dev:sandbox` (and `dev:sandbox:sse`) pins the site to the sandbox (`-99`) and refuses an incoming `MINDBODY_SITE_ID` that names any other site. Use it for all local work and tests against the sandbox.
@@ -223,16 +229,17 @@ servers they spawn.
 
 **Profiles.**
 
-- `sandbox` (default) reads `.env.op-refs`.
-- `prod` reads `.env.op-refs.prod`, announces itself in yellow, and refuses to start if
+- `sandbox` (default) reads `~/.config/mindbody/sandbox.env`.
+- `prod` reads `~/.config/mindbody/prod.env`, announces itself in yellow, and refuses to start if
   the file is missing — you cannot hit the live site by forgetting a flag.
-- Both files hold `op://` pointers only, never values, and are covered by the
-  `.env.op-refs*` rule in [`.gitignore`](.gitignore). The `.prod` variant does not exist
-  yet: copy the sandbox template and point it at a separate production item whose
-  `MINDBODY_SITE_ID` is the live site, per [Environment Variables](#environment-variables).
+- Both files hold `op://` pointers only, never values, and live outside the repo, so every
+  worktree shares one copy. `MINDBODY_OP_REF_FILE` points either profile at another file.
+  The `.prod` variant does not exist yet: copy the sandbox template and point it at a
+  separate production item whose `MINDBODY_SITE_ID` is the live site, per
+  [Environment Variables](#environment-variables).
 - The `sandbox` profile starts through `scripts/dev-sandbox.ts`, the same launcher as
   `dev:sandbox`, so the site is pinned to `-99` in code: any `MINDBODY_SITE_ID` in
-  `.env.op-refs` or its 1Password item is ignored. Only `prod` takes its site from the
+  `sandbox.env` or its 1Password item is ignored. Only `prod` takes its site from the
   refs file.
 
 **`op` is a development tool only.** It resolves secrets for a human at a keyboard on
