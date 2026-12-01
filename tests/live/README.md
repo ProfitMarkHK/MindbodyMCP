@@ -12,6 +12,19 @@ tool registration and payload transformation against a local stub. This tier
 proves the same wiring against the actual API, and therefore also proves the
 credentials, the SiteId and the IP allow-list are set up correctly.
 
+## Read-only preflight
+
+Before running this write-committing tier, a tester can prove the configuration
+without writing any Mindbody record:
+
+```bash
+op run --env-file .env.op-refs -- ./scripts/beta-smoke.sh --client-id 12345
+```
+
+It runs the credential probe, starts `scripts/dev-sandbox.ts` over STDIO, checks
+`tools/list`, and calls a fixed set of read-only tools against `-99`. It writes
+nothing and never uses `--save`. See [`docs/beta-smoke.md`](../../docs/beta-smoke.md).
+
 ## It is NOT part of `bun test`
 
 The file is `mindbody-live.e2e.ts`. Bun auto-collects `*.test.ts`, `*_test.ts`,

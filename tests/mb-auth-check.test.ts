@@ -61,12 +61,32 @@ describe('mb-auth-check probe', () => {
     expect(searches).toHaveLength(1);
     expect(searches[0]?.url).toBe('/client/clients');
     const searchParams = searches[0]?.params as { SearchText?: string } | undefined;
-    expect(searchParams?.SearchText).toBe('Ada Lovelace');
+    // One name part: a full "Ada Lovelace" SearchText returned zero rows on the sandbox even
+    // with a valid token (observed 2026-12-01), so the probe must not use the full name.
+    expect(searchParams?.SearchText).toBe('Ada');
+    expect(searchParams?.SearchText).not.toContain(' ');
     expect(lines.filter((line) => line.startsWith('ok'))).toHaveLength(5);
     const text = lines.join('\n');
     for (const secret of ['k-test', 'pw-test', 'tk-test', 'ac-test', 'Lovelace']) {
       expect(text).not.toContain(secret);
     }
+  });
+
+  it('searches by last name when the client has no first name', async () => {
+    const { http } = fakeMindbody({
+      ...allGood,
+      'GET /client/clientcompleteinfo': {
+        status: 200,
+        data: { Client: { Id: 42, FirstName: '', LastName: 'Lovelace' } },
+      },
+    });
+    const { client, searches } = fakeServerClient([{ Id: 42 }]);
+    const lines: string[] = [];
+    const code = await runProbe({ env, clientId: '42', http, client, out: (line) => lines.push(line) });
+
+    expect(code).toBe(0);
+    const searchParams = searches[0]?.params as { SearchText?: string } | undefined;
+    expect(searchParams?.SearchText).toBe('Lovelace');
   });
 
   it('blames the API key, not the source user, when step 2 is refused', async () => {

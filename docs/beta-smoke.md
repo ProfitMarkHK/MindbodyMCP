@@ -1,0 +1,89 @@
+# Sandbox beta smoke (read-only)
+
+A tester-laptop smoke test for the one thing the hermetic gates cannot prove:
+whether the deployed configuration actually works against the real Mindbody v6
+API. It is deliberately **read-only** and sandbox-only.
+
+```bash
+op run --env-file .env.op-refs -- ./scripts/beta-smoke.sh --client-id 12345
+```
+
+`12345` is any client that exists on the sandbox site. The smoke does not create
+records, so it can be run as often as needed.
+
+## What it proves
+
+1. **Credential resolution** — all four `MINDBODY_*` values are present, the
+   `SiteId` is `-99`, and no value is still an unresolved `op://` reference.
+2. **Auth layers** — `GET /site/activationcode` answers 200, and
+   `POST /usertoken/issue` returns a staff usertoken.
+3. **Staff-token attachment in the server process** — the smoke starts
+   `scripts/dev-sandbox.ts` over STDIO, drives the real MCP server, and performs
+   a `getClients` list search. Without an attached token Mindbody answers that
+   list with zero rows and HTTP 200, so a non-empty result (containing the
+   selected client) is the proof. The by-ID read is only an existence check; it
+   works without a token.
+4. **Representative read-only tools** — `getSites` identifies `-99`,
+   `getLocations` and `getStaff` return non-empty lists, and `getClasses` and
+   `getClientVisits` return the expected shape (an empty list is allowed for
+   those two).
+
+The smoke runs the [`scripts/mb-auth-check.ts`](../scripts/mb-auth-check.ts)
+probe first, so a broken credential layer is named before a server is spawned.
+
+## Prerequisites
+
+- Bun 1.4 or newer and the 1Password CLI (`op`) on `PATH`.
+- Access to the sandbox item in 1Password.
+- A local `.env.op-refs` containing **only** `op://` references to that item —
+  never a value. The file is gitignored.
+- The sandbox API key's IP allow-list must include the tester's network. A 403
+  from `GET /site/activationcode` is usually this, not a bad key.
+- A client ID that exists on the sandbox site.
+- Windows: run the `.sh` under Git Bash, not the WSL `bash`, because WSL does
+  not inherit the environment that `op run` builds.
+
+The smoke exercises only the `op run --env-file` path. Testers using the
+service-account-token path (`launch:sandbox` / `scripts/mcp-launch.ts`) are out
+of scope for this check.
+
+## What it does not do
+
+- It never calls a write tool.
+- It creates no persistent file, log, or credential. It uses one empty
+  temporary directory for the child process and removes it on exit. It does not
+  use `scripts/live-e2e.sh`, and `--save` / `--no-load` are not part of this
+  path ([issue #95](https://github.com/ProfitMarkHK/MindbodyMCP/issues/95)).
+- It never runs against a site other than `-99`; `scripts/dev-sandbox.ts`
+  refuses any other SiteId.
+- It does not replace the opt-in live tier in
+  [`tests/live/README.md`](../tests/live/README.md), which writes sandbox
+  records and needs separate explicit approval.
+
+## Output and exit codes
+
+A successful run ends with:
+
+```
+BETA_SMOKE_RESULT steps=9 failures=0 site=-99 client=12345
+```
+
+The steps are the credential probe plus the eight `runSmokeChecks` steps.
+
+- `0` — every step passed.
+- `1` — the credential probe failed (bad API key or source credentials), or
+  a tool or staff-token step failed.
+- `2` — a usage or configuration refusal: unresolved `op://` reference,
+  non-sandbox SiteId, missing client, or a client that is not on this site.
+
+Every `ok` / `FAIL` line names the layer that produced it. The probe and the
+smoke never print credential values or client names.
+
+## Why the client search uses one name part
+
+On 2026-12-01 the sandbox returned 4,469 clients from an unfiltered
+`GET /client/clients`, but `SearchText` with the full name `"First Last"`
+returned zero rows while the first name returned the client. The URL encoding
+made no difference. A full-name search is therefore a false negative for this
+API, and both this smoke and `scripts/mb-auth-check.sh` search by the first name,
+falling back to the last name when the first is blank.

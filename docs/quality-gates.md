@@ -294,6 +294,12 @@ and not needed" from "forgotten":
     opt-in live tier targets exactly this gap (see the live-tier entry below). It
     has now been run against the sandbox, but its last recorded run is not all
     green (see [`tests/live/README.md`](../tests/live/README.md)), so the gap is not closed.
+    A read-only, sandbox-only beta smoke now covers the configuration half of
+    this gap: [`scripts/beta-smoke.sh`](../scripts/beta-smoke.sh) proves credential
+    resolution, staff-token attachment in the server process, and representative
+    read-only calls against `-99`; see [`docs/beta-smoke.md`](beta-smoke.md). It
+    writes nothing, is not part of `bun run check`, and does not replace the
+    write-committing live tier.
   - **SSE transport.** Everything here is STDIO. The SSE transport is covered
     outside Gate 2, still inside Gate 1's `bun test`: `tests/sse-routing.test.ts`
     runs the routing in-process and the real `src/index.ts` with

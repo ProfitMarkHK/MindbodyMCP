@@ -346,6 +346,10 @@ op run --env-file .env.op-refs -- bun run test:sse
 # Test specific tool (add --env-file .env.op-refs if the references are in a file)
 op run -- bun run test:tool
 
+# Read-only sandbox smoke: credentials, staff token and representative tools;
+# writes no Mindbody records and no credential file
+op run --env-file .env.op-refs -- ./scripts/beta-smoke.sh --client-id 12345
+
 # Run benchmarks
 bun run benchmark
 
