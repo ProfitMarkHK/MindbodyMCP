@@ -842,9 +842,10 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
           "Update ONE appointment belonging to ONE client: reschedule, change staff, session type, notes or resources, or apply a " +
           `status action via execute (confirm, unconfirm, arrive, unarrive, complete). Guards, all checked before ` +
           `anything is written: clientId and appointmentId must both be given; the appointment must belong to that ` +
-          `client, else "not found for this client"; a cancelled appointment is final and accepts no update; a ` +
-          `completed or no-show one takes no status action, no payment, no reschedule and no session type change ` +
-          `(notes are still fine); ` +
+          `client, else "not found for this client"; a cancelled, late-cancelled or None appointment, or one with an ` +
+          `unknown status, accepts no update; a completed or no-show one takes no status action (confirm and ` +
+          `unconfirm included), no payment, no reschedule and no session type change (notes, staff and resources ` +
+          `are still fine); booked, confirmed, requested and arrived ones accept every update; ` +
           `execute complete needs the appointment to have started, in the site's timezone. applyPayment may not be ` +
           `combined with a reschedule. test: true is a dry run: the same guards run, Mindbody validates the ` +
           `update and nothing is saved (result has dryRun: true). Does not cancel: use cancelAppointments.`,
@@ -897,8 +898,9 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
         description:
           `Cancel future appointments for a single client. Guards, all checked before anything is cancelled: ` +
           `one client per call; 1-${MAX_CANCELLATIONS_PER_REQUEST} appointment IDs, no duplicates; ` +
-          `each appointment must belong to that client, start in the future, and not already be ` +
-          `cancelled, late-cancelled, completed, a no-show or arrived (un-arrive it or cancel in Mindbody directly). ` +
+          `each appointment must belong to that client, start in the future, and be booked, confirmed or requested; ` +
+          `cancelled, late-cancelled, completed, no-show, arrived (un-arrive it or cancel in Mindbody directly), None ` +
+          `and unknown statuses are refused. ` +
           `test: true is a dry run: the same guards run, Mindbody validates the cancellation and nothing is saved ` +
           `(result has dryRun: true and no cancelled IDs); it is refused with lateCancel or sendEmail. ` +
           `Otherwise sendEmail (default false) can email a real client. All-or-nothing: if any ID fails a guard, ` +
@@ -929,7 +931,7 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
           'Cancel one booking for one client and choose late or normal. Give exactly one locator: classId, appointmentId, ' +
           'visitId, or startDateTime (site-local, optionally narrowed by classScheduleId). The client\'s schedule is read ' +
           '(the locator\'s day for startDateTime, otherwise today through 30 days) and only booked, non-waitlisted, ' +
-          'non-signed-in, future rows are kept; zero or several matches refuse with the candidates and write nothing. ' +
+          'non-signed-in, future rows are kept (an appointment must be Booked, Confirmed or Requested; any other status is refused before further reads); zero or several matches refuse with the candidates and write nothing. ' +
           'lateCancel omitted: late when the start is inside the booking\'s window (first matching MINDBODY_LATE_CANCEL_WINDOW_RULES entry, else MINDBODY_LATE_CANCEL_WINDOW_HOURS), normal otherwise (normal when no window applies; refused when a rule cannot be decided or the rules are invalid). ' +
           'lateCancel true: refused outside the window or when none applies. The write goes through cancelAppointments, ' +
           'cancelEnrollmentVisits or removeClientFromClass by kind, so all their guards apply; waitlist entries are refused. ' +

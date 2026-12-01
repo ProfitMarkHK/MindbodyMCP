@@ -45,6 +45,7 @@ import { buildImpact, readSnapshot, resolvePayingService, type CancelImpact } fr
 import { removeClientFromClassTool } from './classManagement.js';
 import { DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS, getClientScheduleTool, type ClientBooking } from './clientSchedule.js';
 import { cancelEnrollmentVisitsTool } from './enrollmentManagement.js';
+import { appointmentRefusal, parseAppointmentStatus } from './appointmentStatus.js';
 
 export type CancelOutcome = 'cancelled' | 'still-booked' | 'unknown' | 'refused';
 export type CancelMode = 'late' | 'normal';
@@ -157,8 +158,6 @@ function recordingClient(inner: IMindbodyClient): { client: IMindbodyClient; pos
 
 const LOCATORS = ['classId', 'appointmentId', 'visitId', 'startDateTime'] as const;
 const START_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
-/** Appointment statuses that mean the seat is already released. */
-const RELEASED_APPOINTMENT_STATUSES = new Set(['Cancelled', 'LateCancelled']);
 
 const refused = (message: string, extra: Partial<CancelClientBookingResult> = {}): CancelClientBookingResult => ({
   success: false,
@@ -206,11 +205,13 @@ function matchesLocator(row: ClientBooking, req: CancelClientBookingRequest): bo
 /** Why `row` is not a cancellable seat, or null when it is. */
 function notCancellableReason(row: ClientBooking, nowMs: number, timeZone: string): string | null {
   if (row.kind === 'waitlist' || row.isWaitlisted) return 'is a waitlist entry, not a seat; nothing to cancel';
+  // Before any further read: cancelAppointments would refuse the same status anyway.
+  if (row.kind === 'appointment') {
+    const statusRefusal = appointmentRefusal(row.appointmentStatus, 'cancel');
+    if (statusRefusal) return statusRefusal;
+  }
   if (row.signedIn) return 'the client is already signed in';
   if (row.lateCancelled) return 'is already late-cancelled';
-  if (row.appointmentStatus && RELEASED_APPOINTMENT_STATUSES.has(row.appointmentStatus)) {
-    return `appointment status is already ${row.appointmentStatus}`;
-  }
   const startMs = siteLocalToEpochMs(String(row.startDateTime), timeZone);
   if (Number.isNaN(startMs)) return 'start time could not be parsed';
   if (startMs <= nowMs) return 'has already started or is in the past';
@@ -228,7 +229,8 @@ function sameBooking(row: ClientBooking, booking: ClientBooking): boolean {
 
 function stillBooked(row: ClientBooking | null): boolean {
   if (!row || row.lateCancelled) return false;
-  return !(row.appointmentStatus && RELEASED_APPOINTMENT_STATUSES.has(row.appointmentStatus));
+  const status = parseAppointmentStatus(row.appointmentStatus);
+  return status !== 'Cancelled' && status !== 'LateCancelled';
 }
 
 /**

@@ -253,6 +253,21 @@ describe("cancelClientBookingTool: resolution refusals", () => {
     expect(result.candidates).toHaveLength(1);
   });
 
+  for (const status of ["Arrived", "Completed", "NoShow"]) {
+    it(`refuses appointment status ${status} before any further read, even with observeBalance`, async () => {
+      const client = new StubClient();
+      appointment(client, 30);
+      client.visits[0].AppointmentStatus = status;
+      client.appointments[0].Status = status;
+      const result = await run(client, { appointmentId: 8001, observeBalance: true });
+      expect(client.posts).toEqual([]);
+      expect(result).toMatchObject({ success: false, outcome: "refused" });
+      expect(result.message).toContain(`appointment status is ${status}`);
+      expect(client.gets.filter((g) => g.url === "/client/clientcompleteinfo")).toHaveLength(0);
+      expect(client.gets.filter((g) => g.url === "/appointment/staffappointments")).toHaveLength(0);
+    });
+  }
+
   it("refuses a signed-in row with no POST and says the client is signed in", async () => {
     const client = new StubClient();
     dropIn(client, 3);

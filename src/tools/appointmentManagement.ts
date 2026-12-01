@@ -2,6 +2,7 @@ import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/clie
 import { classCache, SimpleCache } from '../cache/index.js';
 import { errorMessage } from '../utils/errors.js';
 import { locationNames, sessionTypeNames } from './lookups.js';
+import { appointmentRefusal, type AppointmentAction } from './appointmentStatus.js';
 import {
   getSiteTimeZone,
   siteDateStringPlusDays,
@@ -252,37 +253,6 @@ export const OWNERSHIP_LOOKBACK_DAYS = 365;
 /** How far the shared lookup reaches into the future, in site-calendar days. */
 const OWNERSHIP_LOOKAHEAD_DAYS = 365 * 2;
 
-/**
- * Statuses that settle an appointment's attendance. A completed or no-show
- * appointment is over: it can still be annotated, but no status action, no
- * payment and no reschedule may be applied to it.
- */
-const ATTENDANCE_FINAL_STATUSES = new Set(['Completed', 'NoShow']);
-
-/**
- * Statuses after which an appointment is closed to every write, notes included.
- * Nothing in this server reverses a cancellation, so writing to a cancelled
- * appointment could only corrupt history or resurrect attendance.
- */
-const TERMINAL_STATUSES = new Set(['Cancelled', 'LateCancelled']);
-
-/**
- * An arrived client is physically present, so cancelling (and above all
- * late-cancelling, which forfeits the service) is a staff-side correction that
- * belongs in the Mindbody front desk, not in an AI-driven tool. The future-start
- * guard does not catch it: a client can be marked arrived on an appointment
- * booked for later. Fail closed; the caller is told how to proceed.
- */
-const ARRIVED_STATUS = 'Arrived';
-
-/**
- * Statuses from which a cancellation is refused. The Cancelled/LateCancelled
- * entries are defence in depth: the sandbox never returns those rows from
- * /appointment/staffappointments (D-4), so a re-cancel normally ends at "not
- * found for this client" before reaching this check.
- */
-const NON_CANCELLABLE_STATUSES = new Set([...TERMINAL_STATUSES, ...ATTENDANCE_FINAL_STATUSES, ARRIVED_STATUS]);
-
 const NOT_FOUND_FOR_CLIENT = 'not found for this client';
 const AMBIGUOUS_LOOKUP = 'appointment returned more than once by lookup; refusing ambiguous data';
 
@@ -380,18 +350,6 @@ export const UPDATE_APPOINTMENT_EXECUTE_VALUES = [
 export type UpdateAppointmentExecute = (typeof UPDATE_APPOINTMENT_EXECUTE_VALUES)[number];
 
 /**
- * Execute values that settle an appointment's outcome. A booked or confirmed
- * appointment can still be completed; a completed or no-show one cannot be
- * arrived, un-arrived or completed again, because those are exactly the
- * attendance and revenue writes this tool must not be able to replay.
- */
-const OUTCOME_SETTLING_EXECUTIONS = new Set<UpdateAppointmentExecute>([
-  'arrive',
-  'unarrive',
-  'complete',
-]);
-
-/**
  * Execute values that may only be applied once the appointment has started,
  * compared in the site's zone.
  *
@@ -449,25 +407,15 @@ function updateRejectionReason(
   nowMs: number,
   timeZone: string
 ): string | null {
-  const status = row?.Status;
-  if (TERMINAL_STATUSES.has(status)) {
-    return `appointment status is ${status}, which is final; no update can be made to it`;
-  }
-  if (ATTENDANCE_FINAL_STATUSES.has(status)) {
-    if (request.execute !== undefined && OUTCOME_SETTLING_EXECUTIONS.has(request.execute)) {
-      return `appointment status is ${status}, which has settled the appointment's outcome; only its details can still be changed`;
-    }
-    if (request.applyPayment) {
-      return `appointment status is ${status}; a payment cannot be applied to an appointment that has already taken place`;
-    }
-    if (request.reschedule) {
-      return `appointment status is ${status}; an appointment that has already taken place cannot be rescheduled`;
-    }
-    if (request.sessionTypeChange) {
-      // A completed appointment has been checked out against its current
-      // service; changing the service now would desync it from the sale.
-      return `appointment status is ${status}; the session type of an appointment that has already taken place cannot be changed`;
-    }
+  // Every update is checked as `details` too, so a closed status refuses even an empty one.
+  const actions: AppointmentAction[] = ['details'];
+  if (request.execute !== undefined) actions.push(request.execute);
+  if (request.applyPayment) actions.push('applyPayment');
+  if (request.reschedule) actions.push('reschedule');
+  if (request.sessionTypeChange) actions.push('sessionType');
+  for (const action of actions) {
+    const refusal = appointmentRefusal(row?.Status, action);
+    if (refusal) return refusal;
   }
 
   if (request.execute !== undefined && STARTED_ONLY_EXECUTIONS.has(request.execute)) {
@@ -494,9 +442,8 @@ function updateRejectionReason(
  *      must be a positive integer, and test must be a boolean — no calls;
  *   4. ownership: the appointment must belong to `clientId` and be inside the
  *      lookup window, else "not found for this client";
- *   5. status: a cancelled appointment is final, and an attendance-final one
- *      takes no status action, no payment, no reschedule and no session type
- *      change;
+ *   5. status: each action the update includes must be allowed by the
+ *      status table in appointmentStatus.ts (unknown statuses are refused);
  *   6. timing: `complete` needs the appointment to have started, in site time.
  *
  * `test: true` sends `Test: true`, a dry run: every guard above still runs, so a
@@ -705,12 +652,8 @@ function cancellationRejectionReason(
   if (Number.isNaN(startMs)) return 'appointment start time could not be parsed';
   if (startMs <= nowMs) return 'appointment has already started or is in the past';
 
-  if (NON_CANCELLABLE_STATUSES.has(row.Status)) {
-    const hint = row.Status === ARRIVED_STATUS
-      ? '; un-arrive it (updateAppointment execute "unarrive") or cancel it in Mindbody directly'
-      : '';
-    return `appointment status is ${row.Status}, which cannot be cancelled${hint}`;
-  }
+  const statusRefusal = appointmentRefusal(row.Status, 'cancel');
+  if (statusRefusal) return statusRefusal;
   if (!lateConfig) return null;
   // The spec's Appointment has no pricing-option id (only the client's pass,
   // ClientServiceId), so serviceId stays unknown and rules key on program/session type.
