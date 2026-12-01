@@ -103,6 +103,17 @@ op run -- bun run test:tool
 # Update your claude_desktop_config.json to point to your local version
 ```
 
+### Changing Dependencies
+
+`bun.lock` is the canonical lockfile, and `package-lock.json` keeps the Node path working. CI installs with `bun install --frozen-lockfile` and `npm ci`, so a change to `package.json` needs both lockfiles regenerated and committed:
+
+```bash
+bun install                        # updates bun.lock
+npm install --package-lock-only    # updates package-lock.json
+```
+
+If a Bun job fails with `lockfile had changes, but lockfile is frozen`, run `bun install` on your branch and commit `bun.lock`. If `npm ci` reports that `package.json` and `package-lock.json` are not in sync, run the second command. Dependabot updates can change `package.json` and `package-lock.json` without `bun.lock`, so those pull requests may need the same steps.
+
 ## 📝 Style Guidelines
 
 ### TypeScript Style
