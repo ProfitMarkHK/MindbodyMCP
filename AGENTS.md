@@ -290,9 +290,12 @@ op run --env-file .env.op-refs -- ./scripts/mb-auth-check.sh --client-id 12345
 Two read-only requests and a token issue, each with explicit headers, then two client reads for
 `--client-id`: `GET /site/activationcode` (API key and `SiteId`), `POST /usertoken/issue` (source
 name and password), `GET /client/clientcompleteinfo` (API key only: is that client on this site?),
-and `GET /client/clients`, searched by that client's name, through the server's own request path.
-The search is the test that matters: a token that is issued but not attached gets zero rows and no
-error, while the record read answers the same with or without a token. The probe is
+and `GET /client/clients`, searched by that client's first name (last name when the first is
+blank), through the server's own request path. A full `"First Last"` search is a false negative on
+the sandbox (observed 2026-12-01: zero rows with a valid token, while the first name found the
+client), so the probe never sends one. The search is the test that matters: a token that is issued
+but not attached gets zero rows and no error, while the record read answers the same with or
+without a token. The probe is
 `scripts/mb-auth-check.ts`; the two wrappers only start it with bun. It prints no credential or
 client name, exits `1` when a credential or the search fails, `2` when the client is not on this
 site or `--client-id` was not given, and `0` when every step passes. It needs nothing running: a
@@ -301,6 +304,19 @@ restart the sidecar.
 
 On Windows, run the `.sh` under Git Bash, not the `bash` from WSL — WSL does not
 inherit the environment `op run` builds.
+
+A read-only beta smoke complements that probe on a tester laptop:
+
+```bash
+op run --env-file .env.op-refs -- ./scripts/beta-smoke.sh --client-id 12345
+```
+
+It runs the probe, then starts the real `scripts/dev-sandbox.ts` over STDIO and
+checks `tools/list` plus a fixed set of read-only tools (`getSites`,
+`getLocations`, `getStaff`, `getClients`, `getClasses`, `getClientVisits`). The by-name
+`getClients` read is the server-process staff-token proof. It writes nothing, never
+writes a credential file, and never runs the write-committing live tier. See
+[`docs/beta-smoke.md`](docs/beta-smoke.md).
 
 ## Spec Conformance: the rules that matter most
 

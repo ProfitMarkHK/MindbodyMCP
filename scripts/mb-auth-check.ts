@@ -14,7 +14,9 @@
  * Step 4b is the one that matters. Without a staff usertoken Mindbody answers a client-list read
  * with zero rows and no error, so a token that was issued but not attached looks like an empty
  * site (AGENTS.md, defect class 4). A read by client ID is no test: Mindbody returns the record
- * with or without a token (probed on the sandbox), so only the list is used.
+ * with or without a token (probed on the sandbox), so only the list is used. The list search uses
+ * one name part, never "First Last": on the sandbox a full-name SearchText matched zero rows even
+ * with a valid token (observed 2026-12-01), while the first name found the client.
  *
  * Steps 2 and 3 set their own headers, so each credential is tested on its own. Step 4b uses the
  * server's client, the one every tool uses, so a pass means the server's path can read client data.
@@ -180,10 +182,12 @@ export async function runProbe(options: ProbeOptions): Promise<number> {
       pass(`GET /client/clientcompleteinfo -> client ${clientId} exists on this site`);
 
       // 4b. The search, through the server's own request path. Only a pass proves the token unlocks client data.
-      const name = [client?.FirstName, client?.LastName]
-        .filter((part): part is string => typeof part === 'string' && part.trim() !== '')
-        .join(' ');
-      if (name === '') {
+      // Search by one name part: a full "First Last" SearchText returned zero rows on the sandbox
+      // even with a valid token (observed 2026-12-01), while the first name found the client.
+      const searchTerm = [client?.FirstName, client?.LastName]
+        .map((part) => (typeof part === 'string' ? part.trim() : ''))
+        .find((part) => part !== '');
+      if (searchTerm === undefined) {
         notRun = true;
         out(`skip  client ${clientId} has no name to search by: the token read was not run`);
       } else {
@@ -191,7 +195,7 @@ export async function runProbe(options: ProbeOptions): Promise<number> {
           const { items } = await fetchAllPages<{ Id?: unknown }>(
             options.client ?? mindbodyClient,
             '/client/clients',
-            { SearchText: name },
+            { SearchText: searchTerm },
             'Clients'
           );
           if (items.some((row) => String(row?.Id) === clientId)) {
