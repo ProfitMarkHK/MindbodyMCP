@@ -129,7 +129,7 @@ The server provides the tools below, grouped by category:
 - `getClientAccountBalances` - View account balances
 - `getClientContracts` - View contracts
 - `getClientFormulaNotes` - Read a client's formula notes, by client and/or appointment (read-only)
-- `getClientPurchases` - A client's purchase history with prices (read-only): price, amount paid, discount, tax, account-payment flag, and the sale's items and payments. Default window: the last 365 days through today in the site timezone; `saleId` reads one sale back
+- `getClientPurchases` - A client's purchase history with prices (read-only): price, amount paid, discount, tax, account-payment flag, and the sale's items and payments. Default window: the last 365 days through today in the site timezone; `saleId` reads one sale back. Sale times are site-local; do not convert them
 - `getClientCompleteInfo` - A client's whole wallet in one call: account balance, services, contracts, memberships and arrivals. Optional sandbox-verified parameters: `requiredClientData` (subset of collections), `showActiveOnly` (services that can pay now), `startDate` (include expired purchase history)
 
 ### 💰 Sales & Commerce
@@ -143,7 +143,7 @@ The server provides the tools below, grouped by category:
 - `getProducts` - Browse retail products. Categories are exposed as ids; the API returns no category names
 - `getContracts` - View membership options. **`locationId` is required** — the API answers HTTP 400 without it
 - `getCustomPaymentMethods` - List the site's custom payment methods with their ids (needed for a `Custom` payment)
-- `getSales` - Read-only sales history (default: month to date, site-local) with a per-sales-rep summary of retail product sales (tips excluded); `productsOnly`, `salesRepIds`, `clientIds` filters; `matchAppointments` adds a best-effort same-day appointment-staff match
+- `getSales` - Read-only sales history (default: month to date, site-local) with a per-sales-rep summary of retail product sales (tips excluded); `productsOnly`, `salesRepIds`, `clientIds` filters; `matchAppointments` adds a best-effort same-day appointment-staff match. Sale times are site-local; do not convert them
 - `checkoutShoppingCart` - Process purchases; a `Custom` payment needs `metadata.id` from `getCustomPaymentMethods`; an item can pay for existing appointments via `appointmentIds` (each must belong to `clientId`, or nothing is charged); `test: true` is a dry run that records no sale and, because Mindbody does not check payments in test mode, checks that the payments sum to the cart total itself. `item.metadata` takes only `id` (or `amount` for a `Tip`); other keys are dropped. An item can carry a non-negative `discountAmount` and `appointmentBookingRequests` to book and pay in one call. There is no per-sale price override: the API sells at the catalogue price, so a sale at another price (such as a 0-priced, hourly-billed option) must be made in the Mindbody web app ([details](docs/API.md#no-per-sale-price-override))
 - `purchaseContract` - Sell memberships; needs `useAccountCredit: true` to be accepted, and has no dry run — it always creates a real contract with an AutoPay schedule
 
