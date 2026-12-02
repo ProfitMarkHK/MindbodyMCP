@@ -500,6 +500,38 @@ The tallies below this point are from the 2026-10-28 run (29 tests), kept for th
   **Restored on 2026-11-26** with freshly provisioned sandbox credentials (source
   name and password rotated, API key unchanged): all four probe layers answered
   green, and `GET /client/clients` listed 4,467 clients again.
+- **The sandbox refused user tokens again on 2026-12-02** (`403 StaffMemberNotFound`,
+  "Staff user was not found for this site") on `POST /usertoken/issue`, while
+  `GET /site/activationcode` and `GET /site/sites` both answered 200 with the same API
+  key and SiteId `-99`. Unlike 2026-11-24 this is the staff/site mapping code, not
+  `DeniedAccess`: the key and site are valid and the source user is most likely not
+  mapped to the site. Nothing local was wrong — the probe's stored values are intact, and the
+  server's own client path threw `MindbodyAuthError` ("user token request failed
+  (403)…") rather than sending an API-key-only request.
+  **Signing the source user in through the web UI restored it**, same as on 2026-11-27:
+  the public business launch page (`clients.mindbodyonline.com/launch`) searches site
+  `-99` as "API Sandbox Site", its **Select** button redirects to
+  `signin.mindbodyonline.com/signin`, and submitting the same source email/password
+  lands on the staff location-select page (`ASP/login_sel_loc.asp`). The credentials are
+  the sandbox item's own — the `MINDBODY_SOURCE_*` refs resolve to the **Mindbody
+  Sandbox** 1Password item (vault `MindbodyMCP Sandbox`), the site pin is `-99`, and the
+  resulting session is titled "API Sandbox Site"; the production item lives in a
+  different vault and is not reachable with the sandbox token. The next probe
+  pass answered `POST /usertoken/issue -> 200`, `GET /client/clientcompleteinfo` ok and
+  the by-name client search ok, with 4,466 clients. So the credentials were never the
+  problem: a web sign-in with the same values restored issuance. Cause remains unproven —
+  Mindbody probably lazily re-attaches the staff/site mapping on web login, but nothing
+  documents it. Sign-in is proven for this code (`StaffMemberNotFound`) only; the
+  2026-11-24 `DeniedAccess` cleared through credential rotation, so a `DeniedAccess`
+  that survives a sign-in goes to rotation or a report to Mindbody. Workaround when it
+  recurs: sign the source user in at
+  `clients.mindbodyonline.com/launch` (site `-99`), then re-run
+  `scripts/mb-auth-check.sh`. Never work around it by dropping the token —
+  API-key-only reads answer a different data set (see `tests/auth-fail-closed.test.ts`).
+  The generic sandbox logins in Mindbody's API FAQ answer `403 DeniedAccess` instead,
+  so they are not substitutes for the source user. The flow is scripted as
+  `bun run mb:web-login` (`scripts/mb-web-login.ts`) so the credentials stay in the
+  `op run` child environment; see AGENTS.md, "Recovering a refused user token".
 
 Read every `LIVE …` block a run prints, not just the pass/fail tally: the
 `LIVE E2E INCOMPLETE` summary names any test that returned early.
