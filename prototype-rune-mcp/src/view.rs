@@ -357,7 +357,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(mode_card)
         .child(controls);
 
-    let viewport = el()
+    // Must be a `col()`: in an `el()` (a flex row) the content column is a row item, stretched
+    // to the viewport's height on the cross axis, so nothing overflows and it never scrolls (#138).
+    let viewport = col()
         .w_full()
         .grow(1.0) // share of bounded root; replaces h_full
         .min_h(0.0) // allow shrinking so it can overflow + scroll
@@ -475,4 +477,82 @@ fn kit_switch(
         .hover(oklch(1.0, 0.0, 0.0).alpha(0.08)) // smooth hover overlay + spring
         .on_press(on_press)
         .child(knob)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::view;
+    use crate::State;
+    use rune::{Env, Runtime, ScrollBars};
+
+    const W: f32 = 560.0;
+
+    fn app(h: f32) -> Runtime<State> {
+        let mut rt = Runtime::new(State::new(false), view, (W, h), Env::new(true, 1.0));
+        rt.set_system_scroll_bars(ScrollBars::Always);
+        rt.frame(0.0);
+        rt.frame(1.0 / 60.0);
+        rt
+    }
+
+    fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("no element keyed {key}"))
+            .rect
+    }
+
+    /// #138: content taller than the window gets a sized scroll bar, and the wheel and a thumb
+    /// drag both reach the last card.
+    #[test]
+    fn overflowing_window_scrolls_and_sizes_its_scroll_bar() {
+        let mut rt = app(400.0);
+        let bar = rect(&rt, "scroll-bar");
+        let thumb = rect(&rt, "thumb");
+        let last = rect(&rt, "switch");
+        assert!(
+            last[1] > 400.0,
+            "the last card starts below the window: {last:?}"
+        );
+        assert!(bar[3] > 300.0, "the bar spans the viewport: {bar:?}");
+        assert!(
+            thumb[3] > 0.0 && thumb[3] < bar[3],
+            "the thumb shows the visible share: {thumb:?} in {bar:?}"
+        );
+
+        rt.wheel(W / 2.0, 200.0, -200.0);
+        rt.frame(2.0 / 60.0);
+        assert_eq!(rect(&rt, "switch")[1], last[1] - 200.0, "the wheel scrolls");
+
+        let x = thumb[0] + thumb[2] / 2.0;
+        let y = rect(&rt, "thumb")[1] + 4.0;
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.frame(3.0 / 60.0);
+        rt.pointer_move(x, 399.0);
+        rt.frame(4.0 / 60.0);
+        rt.pointer_up(x, 399.0);
+        rt.frame(5.0 / 60.0);
+        let end = rect(&rt, "switch");
+        assert!(
+            end[1] + end[3] <= 400.0,
+            "dragging the thumb to the end brings the last card into view: {end:?}"
+        );
+    }
+
+    /// Content that fits: no thumb, and the wheel moves nothing.
+    #[test]
+    fn fitting_window_has_no_thumb_and_does_not_scroll() {
+        let mut rt = app(1400.0);
+        assert_eq!(
+            rect(&rt, "thumb")[3],
+            0.0,
+            "no thumb when nothing overflows"
+        );
+        let last = rect(&rt, "switch");
+        rt.wheel(W / 2.0, 200.0, -200.0);
+        rt.frame(2.0 / 60.0);
+        assert_eq!(rect(&rt, "switch"), last, "nothing to scroll");
+    }
 }
