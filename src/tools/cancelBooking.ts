@@ -12,7 +12,11 @@
  *   class       -> removeClientFromClassTool   (POST /class/removeclientfromclass, ClassId)
  *   waitlist    -> refused: a waitlist entry is not a seat
  *
- * So ownership, status, timezone and all-or-nothing guards stay in one place.
+ * So ownership, status, timezone and all-or-nothing guards stay in one place:
+ * each delegate re-checks the booking before it writes, whether the resolver
+ * called it or an MCP client called it directly. For classes that is
+ * removeClientFromClassTool's upcoming-class lookup and its seat-state check
+ * (`seatState`), the same one this resolver's own pre-filter uses.
  * The resolver never calls a write endpoint itself: it passes the delegate a
  * client that records the POST it sends, which is how `receipt.request` is the
  * exact body. The POST is never retried. When it fails, the schedule is read
@@ -205,14 +209,14 @@ function matchesLocator(row: ClientBooking, req: CancelClientBookingRequest): bo
 
 /** Why `row` is not a cancellable seat, or null when it is. */
 function notCancellableReason(row: ClientBooking, nowMs: number, timeZone: string): string | null {
-  if (row.kind === 'waitlist' || row.isWaitlisted) return 'is a waitlist entry, not a seat; nothing to cancel';
-  // Before any further read: cancelAppointments would refuse the same status anyway.
+  if (row.kind === 'waitlist' || row.state === 'waitlisted') return 'is a waitlist entry, not a seat; nothing to cancel';
+  // Appointments are decided by their status, before any further read: cancelAppointments would refuse the same status anyway.
   if (row.kind === 'appointment') {
     const statusRefusal = appointmentRefusal(row.appointmentStatus, 'cancel');
     if (statusRefusal) return statusRefusal;
   }
-  if (row.signedIn) return 'the client is already signed in';
-  if (row.lateCancelled) return 'is already late-cancelled';
+  if (row.state === 'late-cancelled') return 'is already late-cancelled';
+  if (row.state === 'signed-in') return 'the client is already signed in';
   const startMs = siteLocalToEpochMs(String(row.startDateTime), timeZone);
   if (Number.isNaN(startMs)) return 'start time could not be parsed';
   if (startMs <= nowMs) return 'has already started or is in the past';

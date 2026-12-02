@@ -234,13 +234,13 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'removeClientFromClass',
-        description: 'Cancel a client\'s class booking. Not a dry run: sendEmail (default false) can email a real client.',
+        description: 'Cancel a client\'s class booking. Before any write it resolves the site timezone, reads GET /class/classes for the class and GET /client/clientschedule for the client on that day, and refuses (with no POST) a class that is not upcoming or has started, a client with no visit (or more than one) for it, and a visit that is waitlisted, signed in or already late-cancelled; any failed read refuses too. Not a dry run: sendEmail (default false) can email a real client.',
         inputSchema: {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
             classId: { type: 'number', description: 'Class ID' },
-            lateCancel: { type: 'boolean', description: 'Mark as late cancel (default false). Refused unless a late-cancel window applies to it (MINDBODY_LATE_CANCEL_WINDOW_RULES first match, else MINDBODY_LATE_CANCEL_WINDOW_HOURS), and then only for a class starting within that window' },
+            lateCancel: { type: 'boolean', description: 'Mark as late cancel (default false). The class and the client\'s seat are checked first, as for any cancel. Then refused unless a late-cancel window applies to it (MINDBODY_LATE_CANCEL_WINDOW_RULES first match, else MINDBODY_LATE_CANCEL_WINDOW_HOURS), and then only for a class starting within that window' },
             sendEmail: { type: 'boolean', description: 'Email the client about the cancellation (default false)' },
           },
           required: ['clientId', 'classId'],
@@ -365,7 +365,7 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'getClientSchedule',
-        description: 'A client\'s bookings in a window, one flat row per booking, for resolving which booking to cancel. Reads GET /client/clientschedule (every page, waitlist entries included) and, for class rows, GET /class/classes to learn the program. Each row has `kind`: `waitlist` (has waitlistEntryId), `appointment` (appointmentId, for cancelAppointments), `enrollment` (class in an Enrollment program; visitId for cancelEnrollmentVisits) or `class` (classId for removeClientFromClass), checked in that order. Rows carry visitId, classId, appointmentId, start/end (site-local), name, staff, location, service, program, signedIn, lateCancelled, missed and isWaitlisted. Staff and location names come from the cached catalogues and are undefined when the id is not in them. Read-only, and it does not say whether a cancellation would be late. Without dates: today through 30 days ahead in the site timezone.',
+        description: 'A client\'s bookings in a window, one flat row per booking, for resolving which booking to cancel. Reads GET /client/clientschedule (every page, waitlist entries included) and, for class rows, GET /class/classes to learn the program. Each row has `kind`: `waitlist` (has waitlistEntryId), `appointment` (appointmentId, for cancelAppointments), `enrollment` (class in an Enrollment program; visitId for cancelEnrollmentVisits) or `class` (classId for removeClientFromClass), checked in that order. Rows carry visitId, classId, appointmentId, start/end (site-local), name, staff, location, service, program, state (booked, signed-in, late-cancelled or waitlisted; not on appointments), signedIn, lateCancelled, missed and isWaitlisted. Staff and location names come from the cached catalogues and are undefined when the id is not in them. Read-only, and it does not say whether a cancellation would be late. Without dates: today through 30 days ahead in the site timezone.',
         inputSchema: {
           type: 'object',
           properties: {

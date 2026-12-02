@@ -304,7 +304,7 @@ MINDBODY_LATE_CANCEL_WINDOW_RULES='[{"serviceId":10,"hours":2},{"programId":3,"h
   | Booking | `serviceId` | `programId` | `sessionTypeId` |
   |---|---|---|---|
   | Enrollment session (`cancelEnrollmentVisits`) | the visit's `ProductId` | class `ClassDescription.Program.Id` | class `ClassDescription.SessionType.Id` |
-  | Drop-in class (`removeClientFromClass`) | the client's visit for that class, read from `GET /client/clientschedule` for that day **only when some rule keys on `serviceId`** | class `ClassDescription.Program.Id` | class `ClassDescription.SessionType.Id` |
+  | Drop-in class (`removeClientFromClass`) | the client's booked visit for that class, read from `GET /client/clientschedule` for that day (always read, for the seat check) | class `ClassDescription.Program.Id` | class `ClassDescription.SessionType.Id` |
   | Appointment (`cancelAppointments`) | never known: the spec's `Appointment` has only `ClientServiceId` (the client's pass) | `ProgramId` | `SessionTypeId` |
 
 - **Fail closed.** If a rule names an id that the booking's lookup did not reveal (for example a `serviceId` rule ahead of an appointment), the tool cannot tell whether the rule applies, so it refuses rather than trying the next rule: `late cancel refused: cannot tell whether MINDBODY_LATE_CANCEL_WINDOW_RULES[i] (...) applies, because the booking's serviceId is not known; ...`. Put `programId`/`sessionTypeId` rules for appointments before any `serviceId` rule. A rule whose known id differs is skipped even if its other ids are unknown.
@@ -316,9 +316,17 @@ MINDBODY_LATE_CANCEL_WINDOW_RULES='[{"serviceId":10,"hours":2},{"programId":3,"h
 
 Code: `lateCancelConfig`, `resolveLateCancelWindow` and `lateCancelRefusalFor` in `src/utils/lateCancel.ts`.
 
-`cancelEnrollmentVisits` applies the same bound to enrollment sessions, and so does `removeClientFromClass` (drop-in classes). With `lateCancel: true` the latter, before any write: refuses if the window is unset or invalid (no lookup, no write); resolves the site timezone (refuses if it cannot); looks the class up with `GET /class/classes` filtered by `ClassIds`, from now through two years ahead in the site's zone; and refuses if the class is not found (including one that has already started), is returned more than once, or starts more than the window from now. It returns `{ success: false, message }` with the same refusal texts as above. `lateCancel: false` (the default) makes no extra read.
+`cancelEnrollmentVisits` applies the same bound to enrollment sessions, and so does `removeClientFromClass` (drop-in classes). With `lateCancel: true` the latter, before any write: refuses if the window is unset or invalid (no lookup, no write); resolves the site timezone (refuses if it cannot); looks the class up with `GET /class/classes` filtered by `ClassIds`, from now through two years ahead in the site's zone; and refuses if the class is not found (including one that has already started) or is returned more than once. It then reads the client's schedule for that day and refuses unless the client holds exactly one booked seat in the class, by the same seat check as a normal cancel. Last, it refuses if the class starts more than the window from now. It returns `{ success: false, message }` with the same refusal texts as above.
 
-`removeClientFromClass` also takes `sendEmail` (default `false`), sent as `SendEmail` on `POST /class/removeclientfromclass`. As above, it is not a dry run: `true` can email a real client. A late cancel that the window refuses makes no POST, so no email is sent.
+`lateCancel: false` (the default) is guarded too (issue #102). Before the POST it resolves the site timezone, makes the same `GET /class/classes` lookup, then reads `GET /client/clientschedule` for the class's day (waitlist entries included), and refuses with `cancel refused: ...` and no POST when:
+- the timezone, the class lookup or the schedule lookup fails;
+- the class is not found as an upcoming class, is returned more than once, or has already started (site zone);
+- the client holds no visit for the class (`not found for this client`; a row naming another client counts as none) or more than one;
+- the visit's seat state (`seatState`, `src/tools/seatState.ts`) is not `booked`: a waitlist entry (with a pointer to remove it from the waitlist instead), a signed-in visit, or an already late-cancelled one.
+
+For a booked, future seat the POST body is unchanged: `{ ClientId, ClassId, LateCancel: false, SendEmail }`. A normal cancel therefore costs two GETs plus the cached site lookup.
+
+`removeClientFromClass` also takes `sendEmail` (default `false`), sent as `SendEmail` on `POST /class/removeclientfromclass`. As above, it is not a dry run: `true` can email a real client. A cancel that any guard refuses makes no POST, so no email is sent.
 
 #### Response
 
@@ -379,7 +387,7 @@ Cancels one booking for one client and chooses late or normal. It resolves and d
 
 1. Validate: exactly one locator, positive integer ids, `startDateTime` format. `lateCancel: true` with neither `MINDBODY_LATE_CANCEL_WINDOW_HOURS` nor rules set is refused here with the shared `late cancel refused: the site's late-cancel window is unknown ...` text, before any read. Invalid `MINDBODY_LATE_CANCEL_WINDOW_RULES` refuses `lateCancel: true` **and omitted** here too, naming the entry; only `false` proceeds.
 2. Resolve the site timezone (refuse if it cannot) and read `getClientScheduleTool`: the locator's day for `startDateTime`, otherwise today through 30 days.
-3. Match the locator. Drop rows that are waitlist entries, signed in, late-cancelled, appointments whose status refuses `cancel` in the "Appointment status table" (anything but `Booked`, `Confirmed` or `Requested`, so before any balance or appointment read), or already started. One row left proceeds; zero or several refuse with `candidates`.
+3. Match the locator. Drop rows whose seat `state` is waitlisted, late-cancelled or signed in, appointments whose status refuses `cancel` in the "Appointment status table" (anything but `Booked`, `Confirmed` or `Requested`, so before any balance or appointment read), or already started. One row left proceeds; zero or several refuse with `candidates`.
 4. Resolve the booking's window: the default when no rules are set (no extra read), otherwise the first matching rule (see *Per-service windows*). An appointment's `ProgramId`/`SessionTypeId` are read with one `GET /appointment/staffappointments`, only when rules are set. Decide the mode (table below), then call the delegate with a client wrapper that records the POST body and result. The wrapper passes every call through unchanged.
 5. If the POST failed, re-read the schedule once over the same window and report the outcome.
 
@@ -387,7 +395,7 @@ Cancels one booking for one client and chooses late or normal. It resolves and d
 |------|----------|------|
 | `appointment` | `cancelAppointments` | `/appointment/updateappointment` `{ AppointmentId, Execute: cancel\|latecancel, SendEmail }` |
 | `enrollment` | `cancelEnrollmentVisits` | `/class/removeclientfromclass` `{ ClientId, ClassId, VisitId, LateCancel, SendEmail, Test: false }` |
-| `class` | `removeClientFromClass` | `/class/removeclientfromclass` `{ ClientId, ClassId, LateCancel }` |
+| `class` | `removeClientFromClass` | `/class/removeclientfromclass` `{ ClientId, ClassId, LateCancel, SendEmail }` |
 | `waitlist` | refused | none |
 
 | `lateCancel` | Window applies, start inside | Window applies, start outside | No window applies (default unset, no rule matches) | A rule cannot be decided |
@@ -742,6 +750,7 @@ interface GetClientScheduleResponse {
     programId?: number;          // from the class; undefined on appointments
     programName?: string;
     sessionTypeId?: number;      // class ClassDescription.SessionType.Id; undefined on appointments
+    state?: 'waitlisted' | 'late-cancelled' | 'signed-in' | 'booked'; // seatState, in that precedence; undefined on appointments
     signedIn: boolean;
     lateCancelled: boolean;
     missed: boolean;             // the sandbox sets it on future unattended enrollment visits too

@@ -353,7 +353,8 @@ describe("cancelClientBookingTool: failed POST", () => {
     client.postFailure = timeout();
     const result = await run(client, { classId: 201 });
     expect(client.posts).toHaveLength(1);
-    expect(client.schedulePageOneReads()).toBe(2);
+    // The resolver's read, the delegate's seat check before the POST, then the re-read.
+    expect(client.schedulePageOneReads()).toBe(3);
     expect(result).toMatchObject({ success: false, outcome: "still-booked", mode: "late" });
     expect(result.reconcile!.booking).toMatchObject({ visitId: 5001 });
     expect(result.receipt).toMatchObject({ request: client.posts[0].body, error: expect.stringContaining("timeout") });
@@ -383,7 +384,8 @@ describe("cancelClientBookingTool: failed POST", () => {
     const client = new StubClient();
     dropIn(client, 3);
     client.postFailure = timeout();
-    client.scheduleFailsAfter = 1;
+    // The resolver's read and the delegate's seat check succeed; the re-read fails.
+    client.scheduleFailsAfter = 2;
     const result = await run(client, { classId: 201 });
     expect(client.posts).toHaveLength(1);
     expect(result).toMatchObject({ success: false, outcome: "unknown", reconcile: { booking: null, error: expect.stringContaining("timed out") } });

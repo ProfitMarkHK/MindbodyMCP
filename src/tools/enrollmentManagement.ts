@@ -32,6 +32,7 @@ import {
   siteLocalToEpochMs,
   withDefaultDates,
 } from '../utils/siteTime.js';
+import { seatState } from './seatState.js';
 
 /** Program.ScheduleType value that marks an enrollment (course/workshop/series). */
 export const ENROLLMENT_SCHEDULE_TYPE = 'Enrollment';
@@ -539,7 +540,8 @@ function visitRejectionReason(
   // is treated exactly like "missing", so nothing about other clients leaks.
   if (row.ClientId != null && String(row.ClientId) !== clientId) return NOT_FOUND_FOR_CLIENT;
   if (!(Number(row.ClassId) > 0)) return 'visit is an appointment, not an enrollment session';
-  if (row.WaitlistInfo?.WaitlistId != null) {
+  const state = seatState(row);
+  if (state === 'waitlisted') {
     return `visit is a waitlist entry (${row.WaitlistInfo.WaitlistId}), not a booked session; remove it from the waitlist instead`;
   }
 
@@ -551,8 +553,8 @@ function visitRejectionReason(
   if (Number.isNaN(startMs)) return 'visit start time could not be parsed';
   if (startMs <= nowMs) return 'session has already started or is in the past';
 
-  if (row.LateCancelled) return 'visit is already late-cancelled';
-  if (row.SignedIn) return 'visit is already signed in';
+  if (state === 'late-cancelled') return 'visit is already late-cancelled';
+  if (state === 'signed-in') return 'visit is already signed in';
   // `Missed` is NOT a guard: the sandbox reports Missed: true on every future,
   // not-yet-attended enrollment visit, so it says nothing about cancellability.
   return lateConfig ? lateCancelRefusalFor(classLateCancelContext(cls, row), lateConfig, startMs, nowMs) : null;

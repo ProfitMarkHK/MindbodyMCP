@@ -2240,7 +2240,7 @@ describe('pagination — multi-page walks through the real server', () => {
     const sessionAt = (index: number) => ENROLLMENT_FIXTURES.sessions[index].StartDateTime;
     // In the window: four booked visits (+3, +10, +17, +17 late-cancelled) and
     // the waitlisted one (+24). Left out: the past session, the appointment
-    // visit, and the drop-in visit whose class (101) has no Enrollment program.
+    // visit, and the drop-in visits whose classes (101, 1102) have no Enrollment program.
     expect(resultJson(result)).toEqual({
       enrollments: [
         {
@@ -2277,7 +2277,7 @@ describe('pagination — multi-page walks through the real server', () => {
       Offset: '0',
     });
     const [classes] = stub.requestsTo('/public/v6/class/classes', 'GET');
-    expect(classes.queryAll['ClassIds[]'].map(Number).sort()).toEqual([101, 25202, 25203, 25204, 25205]);
+    expect(classes.queryAll['ClassIds[]'].map(Number).sort((a: number, b: number) => a - b)).toEqual([101, 1101, 1102, 25202, 25203, 25204, 25205]);
     expect(classes.query).toMatchObject({ StartDateTime: `${today}T00:00:00`, EndDateTime: `${end}T23:59:59`, Limit: '200', Offset: '0' });
   });
 
@@ -2483,15 +2483,36 @@ describe('domain — enrollments', () => {
     expect(sendEmail?.description).toContain('default false');
 
     stub.resetLog();
+    const classId = LATE_CANCEL_FIXTURES.outsideWindowClassId;
     const result = await client.callTool({
       name: 'removeClientFromClass',
-      arguments: { clientId: STUB_FIXTURES.clientId, classId: 101, sendEmail: true },
+      arguments: { clientId: STUB_FIXTURES.clientId, classId, sendEmail: true },
     });
     expect(result.isError).toBeFalsy();
     expect(resultJson(result).success).toBe(true);
     expect(stub.requestsTo('/public/v6/class/removeclientfromclass', 'POST').map((write) => write.body)).toEqual([
-      { ClientId: STUB_FIXTURES.clientId, ClassId: 101, LateCancel: false, SendEmail: true },
+      { ClientId: STUB_FIXTURES.clientId, ClassId: classId, LateCancel: false, SendEmail: true },
     ]);
+    // The guard read the class by id and the client's schedule for that class's day before writing.
+    const [lookup] = stub.requestsTo(CLASSES_PATH, 'GET');
+    expect(lookup.queryAll['ClassIds[]'].map(Number)).toEqual([classId]);
+    const day = LATE_CANCEL_FIXTURES.classes[1].StartDateTime.slice(0, 10);
+    const [schedule] = stub.requestsTo(CLIENT_SCHEDULE_PATH, 'GET');
+    expect(schedule.query).toMatchObject({ ClientId: STUB_FIXTURES.clientId, StartDate: day, EndDate: day });
+  });
+
+  itE2E('removeClientFromClass refuses a normal cancel of a class that has already started, with no POST', async () => {
+    stub.resetLog();
+    // Class 101 started in March 2026; the client's schedule even lists a visit for it.
+    const result = await client.callTool({
+      name: 'removeClientFromClass',
+      arguments: { clientId: STUB_FIXTURES.clientId, classId: 101 },
+    });
+    expect(result.isError).toBeFalsy();
+    const payload = resultJson(result);
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain('has already started');
+    expect(stub.countTo('/public/v6/class/removeclientfromclass')).toBe(0);
   });
 
   itE2E('removeClientFromClass bounds lateCancel to a configured 24-hour window', async () => {
