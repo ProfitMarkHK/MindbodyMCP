@@ -133,6 +133,8 @@ export function decodeJwt(token: string): Record<string, unknown> | undefined {
 
 const ROUTING_CLAIMS = new Set(['iss', 'aud', 'scope', 'UserType', 'idp', 'client_id', 'amr', 'exp', 'iat', 'nbf']);
 const ROUTING_PATTERN = /site|subscriber|staff|studio|location|tenant|role/i;
+/** Routing-looking claims whose value embeds the user's login name (seen 2026-12-02 on a staff token). */
+const IDENTIFYING_PATTERN = /unique/i;
 
 /** Claim names, with values only for routing claims. Profile claims (name, email, sub) stay hidden. */
 export function summariseClaims(claims: Record<string, unknown> | undefined): string {
@@ -140,7 +142,8 @@ export function summariseClaims(claims: Record<string, unknown> | undefined): st
   const shown: Record<string, unknown> = {};
   const hidden: string[] = [];
   for (const [key, value] of Object.entries(claims)) {
-    if (ROUTING_CLAIMS.has(key) || ROUTING_PATTERN.test(key)) shown[key] = value;
+    if (IDENTIFYING_PATTERN.test(key)) hidden.push(key);
+    else if (ROUTING_CLAIMS.has(key) || ROUTING_PATTERN.test(key)) shown[key] = value;
     else hidden.push(key);
   }
   return `${JSON.stringify(shown)} | hidden claims: ${hidden.sort().join(', ') || '(none)'}`;

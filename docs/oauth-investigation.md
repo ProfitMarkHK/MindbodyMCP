@@ -1,4 +1,4 @@
-# Mindbody OAuth 2.0 investigation (2026-11-18)
+# Mindbody OAuth 2.0 investigation (2026-11-18, updated 2026-12-02)
 
 ## Verdict
 
@@ -11,10 +11,12 @@ call is rejected (`Invalid user type` / `User token site id does not match reque
 OAuth with this MCP, each user must sign in as a **staff member of the target site** (`staff=true`
 plus `subscriberId=<site id>`), not with their consumer account.
 
-That makes the architecture feasible but not yet proven end to end: on 2026-11-18 there was no
-working staff login for the sandbox site `-99`. The site-99 owner account was locked (password reset
-required), and the available demo staff account is not valid on site `-99`. See "Remaining blockers"
-for what has changed since.
+**Update 2026-12-02: the staff flow works end to end on `-99`.** A Native PKCE sign-in with
+`staff=true&subscriberId=-99` returned a staff token that names the site, and Public API v6 accepted
+it as the only user credential: `/client/clients` returned `TotalResults` 4,478, real client data
+rather than the empty 200 a missing token gets. No `/usertoken/issue` call was needed. Still open:
+attribution of writes to the signed-in person, and renewal (no refresh token on a Native client).
+See "Staff flow (verified 2026-12-02)".
 
 This investigation gathers the evidence that
 [ADR 0003](adr/0003-beta-deployment-model.md#when-this-changes) names as the condition for a hosted,
@@ -75,7 +77,27 @@ idp: "Google"   given_name / family_name / email: <consumer profile>
 The token identifies the person but carries **no `subscriberId` / `site_id`**, so the MCP cannot
 route a consumer to the right site from the token alone.
 
-### Staff flow (partially verified)
+### Staff flow (verified 2026-12-02)
+
+Signed in as the sandbox source user (the site's demo owner) through the staff form, then exchanged
+the code with `scripts/oauth-probe.ts --code`.
+
+| Probe | Result | Reading |
+|---|---|---|
+| Native PKCE authorize (`staff=true`, `subscriberId=-99`) → `/connect/token` | **200**, `expires_in: 3600` | staff code exchange works with the same Native client |
+| `refresh_token` | **absent** | still no `offline_access`; a Web client is needed for renewal |
+| Access-token claims | `UserType: MindbodyAccountStaff`, `SubscriberId: -99`, `LegacySubscriberContext: -99`, `role: [IdentityServerUsers, MindbodyStaffLogin]`, user roles `[demo owner, MindbodySubscriberRole]`, `idp: local`, `amr: [pwd]` | **the token names its site**, so a server can route a user to a site from the token alone |
+| `/connect/userinfo` | 200, the same site and role claims | |
+| `/connect/introspect` (no secret) | 401 | expected for a Native client |
+| `GET /site/sites`, Bearer + `Api-Key` + `SiteId: -99` | 200, `TotalResults` 2 | |
+| `GET /client/clients?limit=5` | 200, **`TotalResults` 4,478**, 5 rows | the OAuth token unlocks client data (AGENTS.md defect class 4) |
+| `GET /staff/staff?limit=5` | 200, `TotalResults` 141 | |
+
+`UniqueSubscriberClaim` has the form `MindbodyStaffLogin:<site>:<id>:<login name>`, so it carries the
+user's login name; the probe now hides it. One sample only: whether OAuth sign-in avoids the
+intermittent `403 StaffMemberNotFound` that `/usertoken/issue` gives is not yet known.
+
+### Staff flow (2026-11-18, blocked)
 
 Adding `staff=true` and `subscriberId=-99` to the authorize request switches to a dedicated staff
 sign-in; the page header confirms the target site as **"API Sandbox Site"**. No staff token was
@@ -130,19 +152,15 @@ op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/oauth-probe.
   error code, `TotalResults` and row counts).
 - `MB_OAUTH_OMIT_SITE_ID=true` drops the `SiteId` header, used to isolate the consumer-token failure.
 - `/client/clients` answers an empty 200 when a token does not unlock client data, so its
-  `TotalResults` (4,466 on the sandbox with a working staff token) is the signal, not its status.
+  `TotalResults` (4,478 on the sandbox with the OAuth staff token, 2026-12-02) is the signal, not its status.
 - Gate 13 rule 4 exempts the probe, like `scripts/mb-auth-check.ts`: the server's client cannot
   carry an OAuth bearer token, and the probe pages no list
   ([`docs/quality-gates.md`](quality-gates.md)).
 
 ## Remaining blockers / next steps
 
-1. **Prove the staff OAuth flow end to end on `-99`.** The 2026-11-18 lockout is likely cleared:
-   the source credentials were rotated on 2026-11-24, and on 2026-12-02 a web sign-in
-   (`scripts/mb-web-login.ts`) restored `/usertoken/issue` for the source user. Not yet re-run with
-   OAuth. Record the token's claims (does it name the site or the staff member?), `/client/clients`
-   `TotalResults` with the OAuth token, and whether OAuth sign-in avoids the intermittent
-   `403 StaffMemberNotFound` that `/usertoken/issue` gives.
+1. ~~Prove the staff OAuth flow end to end on `-99`.~~ Done 2026-12-02 (see above). Still to watch:
+   whether OAuth sign-in keeps working while `/usertoken/issue` answers `403 StaffMemberNotFound`.
 2. **Prove attribution.** `-99` has one staff login, the same source user the server already uses,
    so a sandbox write cannot show whether Mindbody credits the OAuth user rather than the source
    user. That needs a second staff login on `-99`, or an approved production check.

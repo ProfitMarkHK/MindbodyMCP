@@ -92,6 +92,16 @@ describe('oauth-probe output redaction', () => {
     expect(out).toContain('hidden claims: email, given_name, sub');
   });
 
+  it('hides a subscriber claim that embeds the login name', () => {
+    const out = summariseClaims({
+      SubscriberId: '-99',
+      'https://subscriber.mindbodyonline.com/claims/UniqueSubscriberClaim': 'MindbodyStaffLogin:-99:abc:someone@example.com',
+    });
+    expect(out).toContain('"SubscriberId":"-99"');
+    expect(out).not.toContain('someone@example.com');
+    expect(out).toContain('UniqueSubscriberClaim');
+  });
+
   it('reduces an API answer to error code and row counts', () => {
     const body = JSON.stringify({ PaginationResponse: { TotalResults: 4466 }, Clients: [{ FirstName: 'Pat', Email: 'p@example.com' }] });
     const out = summariseApiBody(body);
