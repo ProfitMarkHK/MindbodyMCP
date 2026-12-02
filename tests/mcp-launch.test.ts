@@ -20,6 +20,7 @@ import {
   buildLaunchPlan,
   defaultLaunchContext,
   launch,
+  parseLaunchArgs,
   parseRefFile,
   refFilePath,
   resolveRefs,
@@ -137,6 +138,56 @@ describe("op inject and the server plan", () => {
     expect(plan.stdio).toBe("inherit");
     expect(plan.cwd).toBe(REPO_ROOT);
     expect(buildLaunchPlan("prod", {}).args).toEqual(["run", "src/index.ts"]);
+  });
+});
+
+describe("--run dev scripts", () => {
+  it("parses a profile alone, or sandbox --run with an allowlisted script and its args", () => {
+    expect(parseLaunchArgs(["sandbox"])).toEqual({ profile: "sandbox" });
+    expect(parseLaunchArgs(["prod"])).toEqual({ profile: "prod" });
+    expect(parseLaunchArgs(["sandbox", "--run", "scripts/oauth-probe.ts", "--code", "abc"])).toEqual({
+      profile: "sandbox",
+      run: { script: "scripts/oauth-probe.ts", args: ["--code", "abc"] },
+    });
+    expect(parseLaunchArgs(["sandbox", "--run", ".\\scripts\\oauth-probe.ts"]).run?.script).toBe("scripts/oauth-probe.ts");
+  });
+
+  it("refuses prod, an unlisted script, a bare --run or another flag", () => {
+    expect(() => parseLaunchArgs(["prod", "--run", "scripts/oauth-probe.ts"])).toThrow(/sandbox-only/);
+    expect(() => parseLaunchArgs(["sandbox", "--run", "scripts/seed-platform-secrets.ts"])).toThrow(/--run takes one of/);
+    expect(() => parseLaunchArgs(["sandbox", "--run", "scripts/../scripts/oauth-probe.ts"])).toThrow(/--run takes one of/);
+    expect(() => parseLaunchArgs(["sandbox", "--run"])).toThrow(/usage/);
+    expect(() => parseLaunchArgs(["sandbox", "--verbose"])).toThrow(/usage/);
+  });
+
+  it("runs the dev script in place of the server, with the resolved values and no SAT", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-launch-run-"));
+    try {
+      writeRefFile(home, "sandbox", SANDBOX_REFS);
+      const runner = recordingRunner([
+        { exitCode: 0, stdout: `${SAT}
+`, stderr: "" },
+        { exitCode: 0, stdout: SANDBOX_VALUES, stderr: "" },
+      ]);
+      const run = { script: "scripts/oauth-probe.ts", args: ["--url"] };
+      expect(await launch("sandbox", context(home, { runner }), run)).toBe(0);
+      const child = runner.calls[2];
+      expect(child.command).toBe(process.execPath);
+      expect(child.args).toEqual(["run", "scripts/oauth-probe.ts", "--url"]);
+      expect(child.env).toMatchObject({ MINDBODY_API_KEY: "k" });
+      expect(child.env?.[SAT_ENV_VAR]).toBeUndefined();
+      expect(child.cwd).toBe(REPO_ROOT);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses --run on prod before reading anything", async () => {
+    const runner = recordingRunner();
+    await expect(
+      launch("prod", context("/fake/home", { runner }), { script: "scripts/oauth-probe.ts", args: [] })
+    ).rejects.toThrow(/sandbox-only/);
+    expect(runner.calls).toHaveLength(0);
   });
 });
 

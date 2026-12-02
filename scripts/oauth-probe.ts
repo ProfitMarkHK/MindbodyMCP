@@ -5,17 +5,18 @@
  *
  *   authorize -> callback -> code exchange -> userinfo -> introspection -> API v6 -> refresh -> API
  *
- * Secret handling. Every value comes from the environment, normally built by `op run` from a ref
- * file that holds `op://` pointers only. The probe reads no `.env` file. It never prints a token,
+ * Secret handling. Every value comes from the environment, built by the local launcher
+ * (scripts/mcp-launch.ts --run) from the sandbox ref file, which holds `op://` pointers only. The
+ * launcher keeps the 1Password service account token out of this process. The probe reads no `.env` file. It never prints a token,
  * code or secret in full (12-character pawprints only), and it prints no personal claim: for
  * tokens and userinfo it lists the claim names and shows values only for routing claims (issuer,
  * audience, scope, user type, identity provider, and any claim naming a site, subscriber, staff or
  * studio). API answers are reduced to status, error code and row counts, never record contents.
  *
- * usage:
- *   op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/oauth-probe.ts --url
- *   op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/oauth-probe.ts --code <code>
- *   op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/oauth-probe.ts
+ * usage (sandbox only; the launcher refuses --run for prod):
+ *   bun run oauth:probe --url
+ *   bun run oauth:probe --code <code>
+ *   bun run oauth:probe
  *
  *   --url          print the authorize URL, save the PKCE state to a 0600 temp file, and stop
  *   --code <code>  exchange a code read from the browser URL, reusing the state saved by --url
@@ -26,7 +27,8 @@
  * Variables:
  *   MB_OAUTH_CLIENT_ID      (required) public client ID from the developer portal
  *   MB_OAUTH_CLIENT_TYPE    native (PKCE, default) | web
- *   MB_OAUTH_CLIENT_SECRET  web clients only; pass it as an op:// pointer, never a value in a file
+ *   MB_OAUTH_CLIENT_SECRET  web clients only; never a value in a file. The launcher resolves only
+ *                           MINDBODY_* pointers, so a web client needs that filter widened first
  *   MB_OAUTH_REDIRECT_URI   default http://localhost:8787/callback
  *   MB_OAUTH_PORT           default 8787 (callback-listener mode)
  *   MB_OAUTH_SCOPE          default "openid email profile Mindbody.Api.Public.v6"
@@ -95,7 +97,7 @@ export function loadConfig(env: Record<string, string | undefined>): ProbeConfig
     apiUrl: get('MINDBODY_API_URL', 'https://api.mindbodyonline.com/public/v6'),
   };
   if (!cfg.clientId) throw new UsageError('MB_OAUTH_CLIENT_ID is required. See docs/oauth-investigation.md.');
-  if (!cfg.apiKey) throw new UsageError('MINDBODY_API_KEY is required. Run under op run with a ref file.');
+  if (!cfg.apiKey) throw new UsageError('MINDBODY_API_KEY is required. Run it with `bun run oauth:probe`.');
   if (cfg.clientType === 'web' && !cfg.clientSecret) throw new UsageError('MB_OAUTH_CLIENT_SECRET is required for a web client.');
   if (!Number.isInteger(cfg.port) || cfg.port <= 0) throw new UsageError(`Bad MB_OAUTH_PORT: ${get('MB_OAUTH_PORT')}`);
   return cfg;

@@ -191,6 +191,12 @@ The launcher pins its child's cwd to the repository root itself, so MCP hosts
 that ignore `cwd` still work.
 
 Equivalent shell commands: `bun run launch:sandbox` and `bun run launch:prod`.
+
+The sandbox profile can also start an allowlisted dev script in place of the
+server, with the same resolved values and no SAT: `bun run scripts/mcp-launch.ts
+sandbox --run <script> [args…]`. The allowlist is `DEV_SCRIPTS` in
+`scripts/mcp-launch.ts`, currently only `scripts/oauth-probe.ts` (`bun run
+oauth:probe`). `--run` is refused for `prod`.
 The older `dev`, `dev:sse`, `start:*` and `node:*` scripts remain available; they
 still expect `op://` references exported directly in the shell environment.
 

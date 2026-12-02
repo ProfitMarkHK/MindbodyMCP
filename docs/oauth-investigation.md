@@ -132,20 +132,26 @@ Mindbody staff password — strictly worse than the OAuth staff flow for a hoste
 variable and exit code.
 
 ```bash
-# The client ID is public, so it can be set in the shell. A web client secret must come from
-# 1Password: add MB_OAUTH_CLIENT_SECRET=op://... to the ref file, never a value.
+# The client ID is public, so it can be set in the shell.
 export MB_OAUTH_CLIENT_ID=...                              # from the portal
 export MB_OAUTH_REDIRECT_URI=https://oauth.pstmn.io/v1/callback
 export MB_OAUTH_SUBSCRIBER_ID=-99 MB_OAUTH_STAFF=true      # staff sign-in on the sandbox
 
-op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/oauth-probe.ts --url
-op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/oauth-probe.ts --code <code>
+bun run oauth:probe --url
+bun run oauth:probe --code <code>
 ```
+
+`oauth:probe` is `scripts/mcp-launch.ts sandbox --run scripts/oauth-probe.ts`: the local launcher
+reads the service account token from the OS store, resolves `~/.config/mindbody/sandbox.env` with
+one `op inject`, and starts the probe with the resolved values and without the token
+([`docs/SECRETS.md`](SECRETS.md)). `--run` is sandbox-only and takes only scripts on the launcher's
+`DEV_SCRIPTS` list. The launcher resolves only `MINDBODY_*` pointers, so a Web client's secret
+needs that filter widened before the probe can read it. Unlike `op run`, the launcher does not mask
+secret values in output, so the probe's own redaction is the only guard.
 
 - `--url` saves the PKCE verifier and state to a mode-0600 temp file; `--code` reuses it and deletes
   it after the exchange.
-- Config comes from the environment only, normally built by `op run`. The probe reads no `.env`
-  file. `MINDBODY_SITE_ID` defaults to `-99`, because the sandbox ref file pins no site.
+- Config comes from the environment only, built by the launcher. The probe reads no `.env` file. `MINDBODY_SITE_ID` defaults to `-99`, because the sandbox ref file pins no site.
 - Output never includes a full token, code or secret (12-character pawprints), any personal claim
   (token and userinfo claims show values only for routing claims such as issuer, scope, user type
   and anything naming a site, subscriber or staff), or any record content (API answers show status,
