@@ -15,6 +15,7 @@ import { withDefaultDates } from '../utils/siteTime.js';
 import { fetchClientSchedule, isEnrollmentClass, lookupClasses } from './enrollmentManagement.js';
 import { nameFor } from './clientActivity.js';
 import { locationNames, staffNames } from './lookups.js';
+import { seatState, type SeatState } from './seatState.js';
 
 /** Default lookahead in days: today through 30 days out, "what can still be cancelled". */
 export const DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS = 30;
@@ -57,6 +58,8 @@ export interface ClientBooking {
   programName?: string;
   /** From the class's ClassDescription.SessionType; undefined for appointments and unresolved classes. */
   sessionTypeId?: number;
+  /** Seat state from `seatState`, on class, enrollment and waitlist rows; undefined on appointments (see `appointmentStatus`). */
+  state?: SeatState;
   signedIn: boolean;
   lateCancelled: boolean;
   /** Mindbody's `Missed` flag. The sandbox sets it on future, not-yet-attended enrollment visits too. */
@@ -124,8 +127,9 @@ export async function getClientScheduleTool(
     const cls = classId === undefined ? undefined : classes.get(classId);
     const program = cls?.ClassDescription?.Program;
     const waitlistEntryId = optionalNumber(visit?.WaitlistInfo?.WaitlistId);
+    const kind = bookingKind(visit, cls);
     return {
-      kind: bookingKind(visit, cls),
+      kind,
       visitId: Number(visit?.Id),
       classId,
       classScheduleId: positiveId(cls?.ClassScheduleId),
@@ -144,6 +148,7 @@ export async function getClientScheduleTool(
       programId: optionalNumber(program?.Id),
       programName: program?.Name ?? undefined,
       sessionTypeId: optionalNumber(cls?.ClassDescription?.SessionType?.Id),
+      state: kind === 'appointment' ? undefined : seatState(visit),
       signedIn: Boolean(visit?.SignedIn),
       lateCancelled: Boolean(visit?.LateCancelled),
       missed: Boolean(visit?.Missed),

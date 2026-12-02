@@ -754,12 +754,50 @@ function lateCancelClassAt(id: number, hoursFromNow: number): Record<string, any
   };
 }
 
+const LATE_CANCEL_CLASSES = [lateCancelClassAt(1101, 2), lateCancelClassAt(1102, 48)];
+
 export const LATE_CANCEL_FIXTURES = {
   /** Starts two hours from now: inside a 24-hour window. */
   insideWindowClassId: 1101,
   /** Starts two days from now: outside a 24-hour window. */
   outsideWindowClassId: 1102,
-  classes: [lateCancelClassAt(1101, 2), lateCancelClassAt(1102, 48)],
+  classes: LATE_CANCEL_CLASSES,
+  /**
+   * The stub client's one booked visit in class 1102, so a normal
+   * removeClientFromClass finds an upcoming class and a booked seat (issue #102).
+   */
+  visits: [
+    {
+      Id: 110201,
+      ClassId: 1102,
+      ClientId: STUB_FIXTURES.clientId,
+      Name: 'Vinyasa Flow',
+      StaffId: LATE_CANCEL_CLASSES[1].Staff.Id,
+      LocationId: 1,
+      StartDateTime: LATE_CANCEL_CLASSES[1].StartDateTime,
+      EndDateTime: LATE_CANCEL_CLASSES[1].EndDateTime,
+      SignedIn: false,
+      LateCancelled: false,
+      Missed: false,
+      AppointmentId: 0,
+      WaitlistInfo: { WaitlistId: null, WaitlistOrderNumber: null },
+    },
+    {
+      Id: 110101,
+      ClassId: 1101,
+      ClientId: STUB_FIXTURES.clientId,
+      Name: 'Vinyasa Flow',
+      StaffId: LATE_CANCEL_CLASSES[0].Staff.Id,
+      LocationId: 1,
+      StartDateTime: LATE_CANCEL_CLASSES[0].StartDateTime,
+      EndDateTime: LATE_CANCEL_CLASSES[0].EndDateTime,
+      SignedIn: false,
+      LateCancelled: false,
+      Missed: false,
+      AppointmentId: 0,
+      WaitlistInfo: { WaitlistId: null, WaitlistOrderNumber: null },
+    },
+  ] as ReadonlyArray<Record<string, any>>, // Record<string, any>: fixture — value read untyped
 } as const;
 
 /**
@@ -1301,7 +1339,7 @@ export class MindbodyStub {
       // StartDate .. EndDate window is honoured on the visit's site-local date.
       const from = request.query.StartDate;
       const to = request.query.EndDate;
-      const rows = [...STUB_FIXTURES.clientSchedule, ...ENROLLMENT_FIXTURES.visits].filter((visit: any) => {
+      const rows = [...STUB_FIXTURES.clientSchedule, ...ENROLLMENT_FIXTURES.visits, ...LATE_CANCEL_FIXTURES.visits].filter((visit: any) => {
         const waitlisted = visit.WaitlistInfo?.WaitlistId != null;
         if (waitlisted && request.query.IncludeWaitlistEntries !== 'true') return false;
         const day = String(visit.StartDateTime).slice(0, 10);

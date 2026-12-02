@@ -213,8 +213,16 @@ Cancel a client's class booking.
 **Parameters:**
 - `clientId` (required): Client ID
 - `classId` (required): Class ID
-- `lateCancel` (optional): Mark as late cancellation. Refused unless a late-cancel window applies (see "Late-cancel windows" under Configuration), and then only for a class starting within that many hours (the class is looked up first; an unknown or already-started class is refused). When a rule keys on `serviceId`, the client's schedule for that day is also read to find the visit's pricing option
-- `sendEmail` (optional): Email the client about the cancellation (default false), sent as `SendEmail`. Not a dry run: `true` can email a real client. A refused late cancel sends nothing, so no email
+- `lateCancel` (optional): Mark as late cancellation. Refused unless a late-cancel window applies (see "Late-cancel windows" under Configuration), and then only for a class starting within that many hours. The class and the client's booked seat are checked first, as for any cancel (see Guards); the seat's pricing option is read for a `serviceId` rule
+- `sendEmail` (optional): Email the client about the cancellation (default false), sent as `SendEmail`. Not a dry run: `true` can email a real client. A refused cancel sends nothing, so no email
+
+**Guards** (every cancel, late or normal; all before the POST, each refusing with `success: false` and no write):
+- The site timezone resolves.
+- The class is found as an upcoming class: `GET /class/classes` by `ClassIds`, from now through two years ahead. Not found, returned twice, or started (site zone) is refused.
+- The client holds exactly one visit for that class: `GET /client/clientschedule` for the class's day, waitlist entries included. None (or only another client's) is "not found for this client"; two is refused as ambiguous.
+- The visit's seat state (`seatState` in `src/tools/seatState.ts`) is `booked`. A waitlist entry is refused with a pointer to waitlist removal; a signed-in or already late-cancelled visit is refused.
+
+Any failed lookup refuses. So every cancel costs two GETs plus the cached site lookup. A late cancel then applies its late-cancel window (see Configuration). The POST body is unchanged: `ClientId`, `ClassId`, `LateCancel` (true or false), `SendEmail`.
 
 #### `getWaitlistEntries`
 View waitlist entries for classes.
@@ -295,7 +303,7 @@ A client's bookings in a window, one flat row per booking, for working out which
 3. `enrollment`: the class's program has `ScheduleType: Enrollment`. Cancel with `cancelEnrollmentVisits` (`visitId`)
 4. `class`: any other class visit, including a class `/class/classes` did not return. Cancel with `removeClientFromClass` (`classId`)
 
-**Returns:** `{ bookings: [{ kind, visitId, classId, classScheduleId, appointmentId, appointmentStatus, startDateTime, endDateTime, name, staffId, staffName, locationId, locationName, serviceId, serviceName, programId, programName, signedIn, lateCancelled, missed, isWaitlisted, waitlistEntryId }], totalBookings }`, sorted by start. `classId` is `undefined` on appointments and `appointmentId` on class rows. Staff and location names come from the cached catalogues, and a name is `undefined` when the catalogue does not hold the id. `programId`/`programName`/`classScheduleId` are `undefined` on appointments. The exported function is `getClientScheduleTool(clientId, startDate?, endDate?, client?, cache?)` in `src/tools/clientSchedule.ts`.
+**Returns:** `{ bookings: [{ kind, visitId, classId, classScheduleId, appointmentId, appointmentStatus, startDateTime, endDateTime, name, staffId, staffName, locationId, locationName, serviceId, serviceName, programId, programName, state, signedIn, lateCancelled, missed, isWaitlisted, waitlistEntryId }], totalBookings }`, sorted by start. `state` is the seat state (`waitlisted`, `late-cancelled`, `signed-in` or `booked`, in that precedence) on class, enrollment and waitlist rows, and `undefined` on appointments, which keep `appointmentStatus`. `classId` is `undefined` on appointments and `appointmentId` on class rows. Staff and location names come from the cached catalogues, and a name is `undefined` when the catalogue does not hold the id. `programId`/`programName`/`classScheduleId` are `undefined` on appointments. The exported function is `getClientScheduleTool(clientId, startDate?, endDate?, client?, cache?)` in `src/tools/clientSchedule.ts`.
 
 #### `getClientMemberships`
 View client's active memberships.
@@ -589,7 +597,7 @@ Cancel one booking for one client and choose late or normal. A resolver: it find
 - `sendEmail` (optional, default false). Passed to whichever tool does the write
 - `observeBalance` (optional, default false): read the paying service's `Remaining` and the client's `AccountBalance` before and after the write, and return `impact`
 
-**Resolution.** Reads `getClientSchedule` over the locator's day for `startDateTime`, otherwise today through 30 days (a booking further out is not found). Matched rows that are waitlist entries, signed in, already late-cancelled, already started, or appointments whose status refuses `cancel` in the status table (anything but `Booked`, `Confirmed` or `Requested`, checked before any further read) are not cancellable. Exactly one cancellable match proceeds. None, or more than one, is refused with `candidates` and no write; the message names why each matched row was not cancellable. Routing: `appointment` → `cancelAppointments`, `enrollment` → `cancelEnrollmentVisits` (`visitId`), `class` → `removeClientFromClass` (`classId`), `waitlist` refused.
+**Resolution.** Reads `getClientSchedule` over the locator's day for `startDateTime`, otherwise today through 30 days (a booking further out is not found). Matched rows whose seat `state` is waitlisted, late-cancelled or signed in, rows already started, or appointments whose status refuses `cancel` in the status table (anything but `Booked`, `Confirmed` or `Requested`, checked before any further read) are not cancellable. Exactly one cancellable match proceeds. None, or more than one, is refused with `candidates` and no write; the message names why each matched row was not cancellable. Routing: `appointment` → `cancelAppointments`, `enrollment` → `cancelEnrollmentVisits` (`visitId`), `class` → `removeClientFromClass` (`classId`), `waitlist` refused.
 
 **Decision.** The booking's window is the first matching `MINDBODY_LATE_CANCEL_WINDOW_RULES` entry, else `MINDBODY_LATE_CANCEL_WINDOW_HOURS` (see "Late-cancel windows" under Configuration); an appointment's program and session type cost one `GET /appointment/staffappointments`, only when rules are set. With `lateCancel` omitted: late when the start is within that window of now (site zone), normal otherwise, and normal when no window applies. Refused, with no write, when a rule cannot be decided or the rules are invalid (for `true` and omitted alike).
 

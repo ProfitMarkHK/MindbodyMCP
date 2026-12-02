@@ -1,7 +1,7 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { errorMessage } from '../utils/errors.js';
-import { classLateCancelContext, lateCancelConfig, lateCancelConfigRefusal, lateCancelRefusalFor, rulesNeed } from '../utils/lateCancel.js';
+import { classLateCancelContext, lateCancelConfig, lateCancelConfigRefusal, lateCancelRefusalFor } from '../utils/lateCancel.js';
 import {
   epochMsToSiteLocal,
   getSiteTimeZone,
@@ -15,6 +15,7 @@ import {
 } from '../types/mindbody.js';
 import { fetchClientSchedule } from './enrollmentManagement.js';
 import { locationNames } from './lookups.js';
+import { seatState } from './seatState.js';
 
 // Get all classes with filtering options
 /**
@@ -224,19 +225,114 @@ export async function addClientToClassTool(
   }
 }
 
-/** How far ahead the class lookup for a late cancel looks, matching the appointment and enrollment guards. */
-const LATE_CANCEL_LOOKUP_WINDOW_DAYS = 365 * 2;
+/** How far ahead the class lookup for a cancel looks, matching the appointment and enrollment guards. */
+const CANCEL_LOOKUP_WINDOW_DAYS = 365 * 2;
+
+type UpcomingClass = { cls: any; startMs: number; nowMs: number };
 
 /**
- * Why a late cancel of `classId` is refused, or null if it may go ahead.
- * Every failure refuses (fail closed): unknown or invalid window configuration,
- * unknown site zone, a failed lookup, a class that is absent or ambiguous, or
- * one outside the window that applies to it. The lookup starts at "now", so a
- * class that has already started is "not found".
- *
- * Only when a per-service rule exists (MINDBODY_LATE_CANCEL_WINDOW_RULES with a
- * serviceId) is the client's schedule read for that day, to learn which pricing
- * option pays for the visit. Without it the class lookup is the only read.
+ * `classId` as an upcoming class, or why not. Resolves the site zone, then
+ * `GET /class/classes` by `ClassIds` from now through two years ahead. Every
+ * failure refuses (fail closed): unknown zone, a failed lookup, a class that is
+ * absent, returned twice, unparseable or already started.
+ */
+async function upcomingClass(
+  classId: number,
+  client: IMindbodyClient,
+  cache: SimpleCache
+): Promise<UpcomingClass | { refusal: string }> {
+  let timeZone: string;
+  try {
+    timeZone = await getSiteTimeZone(client, cache);
+  } catch (error: unknown) {
+    return { refusal: `site timezone unavailable: ${errorMessage(error, 'unknown error')}` };
+  }
+
+  const nowMs = Date.now();
+  let rows: any[];
+  try {
+    ({ items: rows } = await fetchAllPages<any>(
+      client,
+      '/class/classes',
+      {
+        ClassIds: [classId],
+        StartDateTime: epochMsToSiteLocal(nowMs, timeZone),
+        EndDateTime: `${siteDateStringPlusDays(new Date(nowMs), timeZone, CANCEL_LOOKUP_WINDOW_DAYS)}T23:59:59`,
+      },
+      'Classes'
+    ));
+  } catch (error: unknown) {
+    return { refusal: `class lookup failed: ${errorMessage(error, 'unknown error')}` };
+  }
+  if (rows.length === 0) return { refusal: `class ${classId} was not found as an upcoming class` };
+  if (rows.length > 1) return { refusal: `class ${classId} returned more than once by lookup; refusing ambiguous data` };
+
+  const startMs = siteLocalToEpochMs(rows[0].StartDateTime, timeZone);
+  if (Number.isNaN(startMs)) return { refusal: `class ${classId} start time could not be parsed` };
+  if (startMs <= nowMs) return { refusal: `class ${classId} has already started or is in the past` };
+  return { cls: rows[0], startMs, nowMs };
+}
+
+/**
+ * The client's own visits for `classId`, from `GET /client/clientschedule` for
+ * the class's day (waitlist entries included). A row naming another client is
+ * dropped, exactly like a missing one.
+ */
+async function classVisits(client: IMindbodyClient, clientId: string, classId: number, cls: any): Promise<any[]> {
+  const day = String(cls.StartDateTime).slice(0, 10);
+  const visits = await fetchClientSchedule(client, clientId, day, day);
+  return visits.filter(
+    (v) => Number(v?.ClassId) === classId && (v?.ClientId == null || String(v.ClientId) === clientId)
+  );
+}
+
+/**
+ * The client's one visit for `classId` in seat state `booked`, or why there is
+ * none. A failed schedule read refuses, and so does a missing, duplicated,
+ * waitlisted, signed-in or late-cancelled visit.
+ */
+async function bookedSeat(
+  clientId: string,
+  classId: number,
+  client: IMindbodyClient,
+  cls: any
+): Promise<{ visit: any } | { refusal: string }> {
+  let visits: any[];
+  try {
+    visits = await classVisits(client, clientId, classId, cls);
+  } catch (error: unknown) {
+    return { refusal: `client schedule lookup failed: ${errorMessage(error, 'unknown error')}` };
+  }
+  if (visits.length === 0) return { refusal: `class ${classId} not found for this client` };
+  if (visits.length > 1) return { refusal: `class ${classId} has more than one visit for this client; refusing ambiguous data` };
+
+  const state = seatState(visits[0]);
+  if (state === 'waitlisted') {
+    return { refusal: `visit is a waitlist entry (${visits[0].WaitlistInfo.WaitlistId}), not a booked seat; remove it from the waitlist instead` };
+  }
+  if (state === 'late-cancelled') return { refusal: 'visit is already late-cancelled' };
+  if (state === 'signed-in') return { refusal: 'visit is already signed in' };
+  return { visit: visits[0] };
+}
+
+/** Why a normal cancel of `classId` is refused, or null: an upcoming class with a booked seat for the client. */
+async function normalCancelRefusal(
+  clientId: string,
+  classId: number,
+  client: IMindbodyClient,
+  cache: SimpleCache
+): Promise<string | null> {
+  const found = await upcomingClass(classId, client, cache);
+  if ('refusal' in found) return `cancel refused: ${found.refusal}`;
+  const seat = await bookedSeat(clientId, classId, client, found.cls);
+  return 'refusal' in seat ? `cancel refused: ${seat.refusal}` : null;
+}
+
+/**
+ * Why a late cancel of `classId` is refused, or null if it may go ahead. The
+ * same upcoming-class and booked-seat checks as a normal cancel, then the
+ * late-cancel window that applies to the seat's pricing option, program and
+ * session type. Unknown or invalid window configuration refuses first.
  */
 async function lateCancelRefusal(
   clientId: string,
@@ -249,52 +345,17 @@ async function lateCancelRefusal(
   if (configRefusal || !('config' in loaded)) return configRefusal;
   const { config } = loaded;
 
-  let timeZone: string;
-  try {
-    timeZone = await getSiteTimeZone(client, cache);
-  } catch (error: unknown) {
-    return `late cancel refused: site timezone unavailable: ${errorMessage(error, 'unknown error')}`;
-  }
-
-  const nowMs = Date.now();
-  let rows: any[];
-  try {
-    ({ items: rows } = await fetchAllPages<any>(
-      client,
-      '/class/classes',
-      {
-        ClassIds: [classId],
-        StartDateTime: epochMsToSiteLocal(nowMs, timeZone),
-        EndDateTime: `${siteDateStringPlusDays(new Date(nowMs), timeZone, LATE_CANCEL_LOOKUP_WINDOW_DAYS)}T23:59:59`,
-      },
-      'Classes'
-    ));
-  } catch (error: unknown) {
-    return `late cancel refused: class lookup failed: ${errorMessage(error, 'unknown error')}`;
-  }
-  if (rows.length === 0) return `late cancel refused: class ${classId} was not found as an upcoming class`;
-  if (rows.length > 1) return `late cancel refused: class ${classId} returned more than once by lookup; refusing ambiguous data`;
-
-  const startMs = siteLocalToEpochMs(rows[0].StartDateTime, timeZone);
-  if (Number.isNaN(startMs)) return `late cancel refused: class ${classId} start time could not be parsed`;
-
-  let visit: any;
-  if (rulesNeed(config, 'serviceId')) {
-    const day = String(rows[0].StartDateTime).slice(0, 10);
-    try {
-      const visits = await fetchClientSchedule(client, clientId, day, day);
-      const booked = visits.filter((v) => Number(v?.ClassId) === classId && v?.WaitlistInfo?.WaitlistId == null);
-      // Zero or several visits leave the service unknown; the resolver then refuses any serviceId rule it cannot decide.
-      if (booked.length === 1) visit = booked[0];
-    } catch (error: unknown) {
-      return `late cancel refused: client schedule lookup failed: ${errorMessage(error, 'unknown error')}`;
-    }
-  }
-  return lateCancelRefusalFor(classLateCancelContext(rows[0], visit), config, startMs, nowMs);
+  const found = await upcomingClass(classId, client, cache);
+  if ('refusal' in found) return `late cancel refused: ${found.refusal}`;
+  const seat = await bookedSeat(clientId, classId, client, found.cls);
+  if ('refusal' in seat) return `late cancel refused: ${seat.refusal}`;
+  return lateCancelRefusalFor(classLateCancelContext(found.cls, seat.visit), config, found.startMs, found.nowMs);
 }
 
-// Remove client from class (cancel booking). `lateCancel` forfeits the visit,
-// so it is honoured only inside the site's late-cancel window (see lateCancel.ts).
+// Remove client from class (cancel booking). Every cancel reads first and needs
+// an upcoming class and one booked visit for the client on it; `lateCancel`
+// forfeits the visit, so it is also honoured only inside the site's late-cancel
+// window (see lateCancel.ts).
 // `sendEmail` asks Mindbody to email the client (sent as `SendEmail`). It comes
 // last so existing positional callers that pass `client`/`cache` keep working.
 export async function removeClientFromClassTool(
@@ -308,10 +369,10 @@ export async function removeClientFromClassTool(
   success: boolean;
   message: string;
 }> {
-  if (lateCancel) {
-    const refusal = await lateCancelRefusal(clientId, classId, client, cache);
-    if (refusal) return { success: false, message: refusal };
-  }
+  const refusal = lateCancel
+    ? await lateCancelRefusal(clientId, classId, client, cache)
+    : await normalCancelRefusal(clientId, classId, client, cache);
+  if (refusal) return { success: false, message: refusal };
 
   try {
     await client.post('/class/removeclientfromclass', {

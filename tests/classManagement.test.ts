@@ -419,8 +419,10 @@ class RecordingClient implements IMindbodyClient {
   readonly cache = new SimpleCache(5);
   siteZone: string | null = SITE_TZ;
   classes: any[] = [];
-  /** Rows for GET /client/clientschedule, read only when a serviceId rule is configured. */
+  /** Rows for GET /client/clientschedule: every cancel reads it for the client's seat. */
   visits: any[] = [];
+  failClasses = false;
+  failSchedule = false;
   private readonly validator = new SpecValidatingClient(spec, {});
 
   async request<T>(): Promise<T> {
@@ -436,10 +438,14 @@ class RecordingClient implements IMindbodyClient {
       return page("Sites", [{ Id: -99, Name: "Stub", ...(this.siteZone === null ? {} : { TimeZone: this.siteZone }) }]);
     }
     if (url === "/class/classes") {
+      if (this.failClasses) throw new Error("classes read timed out");
       const wanted: number[] = config?.params?.ClassIds ?? [];
       return page("Classes", this.classes.filter((cls) => wanted.includes(cls.Id)));
     }
-    if (url === "/client/clientschedule") return page("Visits", this.visits);
+    if (url === "/client/clientschedule") {
+      if (this.failSchedule) throw new Error("schedule read timed out");
+      return page("Visits", this.visits);
+    }
     throw new Error(`unexpected GET ${url}`);
   }
 
@@ -454,6 +460,27 @@ function classStartingIn(hours: number, id = 501) {
   return { Id: id, StartDateTime: epochMsToSiteLocal(Date.now() + hours * HOUR_MS, SITE_TZ) };
 }
 
+/** A booked VisitWithWaitlistInfo row for client c1 in class 501. */
+function bookedVisit(overrides: Record<string, unknown> = {}) {
+  return {
+    Id: 9001,
+    ClassId: 501,
+    ClientId: "c1",
+    SignedIn: false,
+    LateCancelled: false,
+    WaitlistInfo: { WaitlistId: null, WaitlistOrderNumber: null },
+    ...overrides,
+  };
+}
+
+/** A client whose class 501 starts in 72 hours and holds one booked visit in it. */
+function bookedSeatClient() {
+  const client = new RecordingClient();
+  client.classes = [classStartingIn(72)];
+  client.visits = [bookedVisit()];
+  return client;
+}
+
 describe("removeClientFromClassTool — lateCancel window", () => {
   beforeEach(() => {
     resetSiteTimeWarningForTests();
@@ -464,6 +491,7 @@ describe("removeClientFromClassTool — lateCancel window", () => {
   it("sends LateCancel: true for a class inside the window", async () => {
     const client = new RecordingClient();
     client.classes = [classStartingIn(10)];
+    client.visits = [bookedVisit()];
     process.env[LATE_CANCEL_WINDOW_ENV] = "24";
     const result = await removeClientFromClassTool("c1", 501, true, client, client.cache);
     expect(result.success).toBe(true);
@@ -477,6 +505,7 @@ describe("removeClientFromClassTool — lateCancel window", () => {
   it("refuses a class outside the window with no POST", async () => {
     const client = new RecordingClient();
     client.classes = [classStartingIn(24 * 90)];
+    client.visits = [bookedVisit()];
     process.env[LATE_CANCEL_WINDOW_ENV] = "24";
     const result = await removeClientFromClassTool("c1", 501, true, client, client.cache);
     expect(result.success).toBe(false);
@@ -525,11 +554,10 @@ describe("removeClientFromClassTool — lateCancel window", () => {
     expect(twice.posts).toEqual([]);
   });
 
-  it("makes no lookup and sends LateCancel: false when lateCancel is off", async () => {
-    const client = new RecordingClient();
+  it("sends LateCancel: false for a booked future seat when lateCancel is off", async () => {
+    const client = bookedSeatClient();
     const result = await removeClientFromClassTool("c1", 501, false, client, client.cache);
     expect(result.success).toBe(true);
-    expect(client.gets).toEqual([]);
     expect(client.posts).toEqual([
       { url: "/class/removeclientfromclass", data: { ClientId: "c1", ClassId: 501, LateCancel: false, SendEmail: false } },
     ]);
@@ -579,25 +607,28 @@ describe("removeClientFromClassTool — per-service late-cancel rules (issue #21
   it("refuses when the paying pricing option cannot be found for a leading serviceId rule", async () => {
     const client = new RecordingClient();
     client.classes = [programClass(10, 3)];
+    client.visits = [bookedVisit()];
     const result = await removeClientFromClassTool("c1", 501, true, client, client.cache);
     expect(result.success).toBe(false);
     expect(result.message).toContain("serviceId is not known");
     expect(client.posts).toEqual([]);
   });
 
-  it("does not read the client schedule when no rule keys on serviceId", async () => {
+  it("reads the client's schedule even when no rule keys on serviceId, so the seat is checked", async () => {
     process.env[LATE_CANCEL_RULES_ENV] = JSON.stringify([{ programId: 3, hours: 2 }]);
     const client = new RecordingClient();
     client.classes = [programClass(10, 4)];
+    client.visits = [bookedVisit()];
     const result = await removeClientFromClassTool("c1", 501, true, client, client.cache);
     expect(result.success).toBe(true);
-    expect(client.gets.some((get) => get.url === "/client/clientschedule")).toBe(false);
+    expect(client.gets.some((get) => get.url === "/client/clientschedule")).toBe(true);
   });
 
   it("refuses every lateCancel with no call on malformed rules; lateCancel: false still cancels", async () => {
     process.env[LATE_CANCEL_RULES_ENV] = "not json";
     const client = new RecordingClient();
     client.classes = [programClass(10, 3)];
+    client.visits = [bookedVisit()];
     const refused = await removeClientFromClassTool("c1", 501, true, client, client.cache);
     expect(refused.success).toBe(false);
     expect(refused.message).toContain(`${LATE_CANCEL_RULES_ENV} is invalid: not valid JSON`);
@@ -607,6 +638,47 @@ describe("removeClientFromClassTool — per-service late-cancel rules (issue #21
     const plain = await removeClientFromClassTool("c1", 501, false, client, client.cache);
     expect(plain.success).toBe(true);
     expect(client.posts[0].data.LateCancel).toBe(false);
+  });
+});
+
+describe("removeClientFromClassTool — late cancel seat guards (issue #102)", () => {
+  beforeEach(() => {
+    resetSiteTimeWarningForTests();
+    process.env[LATE_CANCEL_WINDOW_ENV] = "24";
+  });
+  afterEach(() => delete process.env[LATE_CANCEL_WINDOW_ENV]);
+
+  it("reads the client's schedule and posts a late cancel of a booked seat inside the window", async () => {
+    const client = new RecordingClient();
+    client.classes = [classStartingIn(10)];
+    client.visits = [bookedVisit()];
+    const result = await removeClientFromClassTool("c1", 501, true, client, client.cache);
+    expect(result).toEqual({ success: true, message: "Successfully cancelled class booking" });
+    expect(client.posts).toEqual([
+      { url: "/class/removeclientfromclass", data: { ClientId: "c1", ClassId: 501, LateCancel: true, SendEmail: false } },
+    ]);
+    expect(client.gets.map((get) => get.url)).toContain("/client/clientschedule");
+  });
+
+  it("refuses a late cancel with no booked seat for the client, with no POST", async () => {
+    const cases: Array<[string, any[], string]> = [
+      ["no visit", [], "not found for this client"],
+      ["another client's visit", [bookedVisit({ ClientId: "c2" })], "not found for this client"],
+      ["a waitlist entry", [bookedVisit({ WaitlistInfo: { WaitlistId: 61, WaitlistOrderNumber: 1 } })], "remove it from the waitlist instead"],
+      ["a signed-in visit", [bookedVisit({ SignedIn: true })], "already signed in"],
+      ["a late-cancelled visit", [bookedVisit({ LateCancelled: true })], "already late-cancelled"],
+      ["two visits", [bookedVisit(), bookedVisit({ Id: 9002 })], "more than one visit"],
+    ];
+    for (const [label, visits, expected] of cases) {
+      const client = new RecordingClient();
+      client.classes = [classStartingIn(10)];
+      client.visits = visits;
+      const result = await removeClientFromClassTool("c1", 501, true, client, client.cache);
+      expect(result.success, label).toBe(false);
+      expect(result.message, label).toContain("late cancel refused");
+      expect(result.message, label).toContain(expected);
+      expect(client.posts, label).toEqual([]);
+    }
   });
 });
 
@@ -620,17 +692,16 @@ describe("removeClientFromClassTool — sendEmail", () => {
   it("sends SendEmail: true in exactly one spec-valid POST", async () => {
     // RecordingClient.post runs SpecValidatingClient, so an undocumented
     // body field would throw here rather than pass silently.
-    const client = new RecordingClient();
+    const client = bookedSeatClient();
     const result = await removeClientFromClassTool("c1", 501, false, client, client.cache, true);
     expect(result.success).toBe(true);
-    expect(client.gets).toEqual([]);
     expect(client.posts).toEqual([
       { url: "/class/removeclientfromclass", data: { ClientId: "c1", ClassId: 501, LateCancel: false, SendEmail: true } },
     ]);
   });
 
   it("defaults SendEmail to false when omitted", async () => {
-    const client = new RecordingClient();
+    const client = bookedSeatClient();
     await removeClientFromClassTool("c1", 501, false, client, client.cache);
     expect(client.posts.map((post) => post.data.SendEmail)).toEqual([false]);
   });
@@ -638,10 +709,102 @@ describe("removeClientFromClassTool — sendEmail", () => {
   it("sends nothing, so no email, when the late-cancel guard refuses", async () => {
     const client = new RecordingClient();
     client.classes = [classStartingIn(24 * 90)];
+    client.visits = [bookedVisit()];
     process.env[LATE_CANCEL_WINDOW_ENV] = "24";
     const result = await removeClientFromClassTool("c1", 501, true, client, client.cache, true);
     expect(result.success).toBe(false);
     expect(result.message).toContain("outside the site's late-cancel window");
     expect(client.posts).toEqual([]);
+  });
+});
+
+describe("removeClientFromClassTool — normal cancel guards (issue #102)", () => {
+  beforeEach(() => {
+    resetSiteTimeWarningForTests();
+    delete process.env[LATE_CANCEL_WINDOW_ENV];
+  });
+
+  const refusedWithNoPost = async (client: RecordingClient, expected: string) => {
+    const result = await removeClientFromClassTool("c1", 501, false, client, client.cache, true);
+    expect(result.success).toBe(false);
+    expect(result.message).toContain(expected);
+    expect(client.posts).toEqual([]);
+    return result;
+  };
+
+  it("reads the class by id, then the client's schedule for the class's day, then posts the unchanged body and clears the cache", async () => {
+    const client = bookedSeatClient();
+    client.cache.set("sentinel", 1);
+    const result = await removeClientFromClassTool("c1", 501, false, client, client.cache);
+    expect(result).toEqual({ success: true, message: "Successfully cancelled class booking" });
+    expect(client.posts).toEqual([
+      { url: "/class/removeclientfromclass", data: { ClientId: "c1", ClassId: 501, LateCancel: false, SendEmail: false } },
+    ]);
+    const day = client.classes[0].StartDateTime.slice(0, 10);
+    expect(client.gets.map((get) => get.url)).toEqual(["/site/sites", "/class/classes", "/client/clientschedule"]);
+    expect(client.gets[1].params.ClassIds).toEqual([501]);
+    expect(client.gets[2].params).toMatchObject({ ClientId: "c1", StartDate: day, EndDate: day, IncludeWaitlistEntries: true });
+    expect(client.cache.get("sentinel")).toBeNull();
+  });
+
+  it("refuses a class that has already started, with no POST", async () => {
+    const client = bookedSeatClient();
+    client.classes = [classStartingIn(-2)];
+    await refusedWithNoPost(client, "has already started");
+  });
+
+  it("refuses a class the lookup does not return as upcoming, or returns twice, with no POST", async () => {
+    const missing = bookedSeatClient();
+    missing.classes = [];
+    await refusedWithNoPost(missing, "not found as an upcoming class");
+    const twice = bookedSeatClient();
+    twice.classes = [classStartingIn(72), classStartingIn(72)];
+    await refusedWithNoPost(twice, "more than once");
+  });
+
+  it("refuses a signed-in visit, naming sign-in, with no POST", async () => {
+    const client = bookedSeatClient();
+    client.visits = [bookedVisit({ SignedIn: true })];
+    await refusedWithNoPost(client, "already signed in");
+  });
+
+  it("refuses an already late-cancelled visit with no POST", async () => {
+    const client = bookedSeatClient();
+    client.visits = [bookedVisit({ LateCancelled: true })];
+    await refusedWithNoPost(client, "already late-cancelled");
+  });
+
+  it("refuses a waitlist entry, pointing at waitlist removal, with no POST", async () => {
+    const client = bookedSeatClient();
+    client.visits = [bookedVisit({ WaitlistInfo: { WaitlistId: 61, WaitlistOrderNumber: 1 } })];
+    await refusedWithNoPost(client, "remove it from the waitlist instead");
+  });
+
+  it("refuses as not found for this client when the schedule has no visit for the class, or only another client's", async () => {
+    const none = bookedSeatClient();
+    none.visits = [bookedVisit({ ClassId: 502 })];
+    await refusedWithNoPost(none, "not found for this client");
+    const foreign = bookedSeatClient();
+    foreign.visits = [bookedVisit({ ClientId: "c2" })];
+    await refusedWithNoPost(foreign, "not found for this client");
+  });
+
+  it("refuses two visits for the same class as ambiguous, with no POST", async () => {
+    const client = bookedSeatClient();
+    client.visits = [bookedVisit(), bookedVisit({ Id: 9002 })];
+    await refusedWithNoPost(client, "more than one visit");
+  });
+
+  it("refuses with no POST when the class lookup, the schedule lookup or the site timezone fails", async () => {
+    const classes = bookedSeatClient();
+    classes.failClasses = true;
+    await refusedWithNoPost(classes, "class lookup failed");
+    const schedule = bookedSeatClient();
+    schedule.failSchedule = true;
+    await refusedWithNoPost(schedule, "client schedule lookup failed");
+    const zone = bookedSeatClient();
+    zone.siteZone = null;
+    await refusedWithNoPost(zone, "site timezone unavailable");
+    expect(zone.gets.some((get) => get.url === "/class/classes")).toBe(false);
   });
 });

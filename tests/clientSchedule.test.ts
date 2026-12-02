@@ -136,6 +136,7 @@ describe("getClientScheduleTool", () => {
       serviceName: "10 Class Pack",
       programId: 10,
       programName: "Boot Camp",
+      state: "booked",
       signedIn: false,
       lateCancelled: false,
       missed: false,
@@ -143,7 +144,9 @@ describe("getClientScheduleTool", () => {
       waitlistEntryId: undefined,
     });
     expect(result.bookings[2]).toMatchObject({ appointmentStatus: "Booked", programId: undefined });
-    expect(result.bookings[3]).toMatchObject({ isWaitlisted: true, waitlistEntryId: 6101, programName: "Yoga" });
+    expect(result.bookings[2].state).toBeUndefined();
+    expect(result.bookings[3]).toMatchObject({ isWaitlisted: true, waitlistEntryId: 6101, programName: "Yoga", state: "waitlisted" });
+    expect(result.bookings[0].state).toBe("booked");
   });
 
   it("ranks waitlist over appointment over enrollment", async () => {
