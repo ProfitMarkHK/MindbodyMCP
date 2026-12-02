@@ -430,6 +430,16 @@ describe('tools/list', () => {
     }
   });
 
+  itE2E('tells callers that sale times are site-local, not UTC (#132)', async () => {
+    const { tools } = await client.listTools();
+    for (const name of ['getSales', 'getClientPurchases']) {
+      const tool = tools.find((entry) => entry.name === name);
+      expect(tool, `${name} must be registered`).toBeDefined();
+      expect(tool!.description).toContain('site-local');
+      expect(tool!.description).toContain('do not convert');
+    }
+  });
+
   itE2E('gives every tool a unique, well-formed name and a non-empty description', async () => {
     const { tools } = await client.listTools();
     const names = tools.map((tool) => tool.name);

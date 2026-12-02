@@ -438,7 +438,8 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
         description:
           'Get a client\'s purchase history with prices (read-only): description, price, amount paid, discount, tax, ' +
           'account-payment flag and the nested sale with its items and payments. Default window: the last 365 days through ' +
-          'today in the site timezone. Use a one-day window to check for an existing sale before a checkout, or saleId to read one sale back',
+          'today in the site timezone. Use a one-day window to check for an existing sale before a checkout, or saleId to read one sale back. ' +
+          'sale.saleDateTime is site-local (no UTC offset); do not convert it',
         inputSchema: {
           type: 'object',
           properties: {
@@ -598,7 +599,7 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'getSales',
-        description: 'Read-only sales history (GET /sale/sales) with a per-sales-rep summary of retail product sales. Optionally matches product sales to staff on same-day appointments (best effort).',
+        description: 'Read-only sales history (GET /sale/sales) with a per-sales-rep summary of retail product sales. Optionally matches product sales to staff on same-day appointments (best effort). saleDateTime is site-local (no UTC offset); do not convert it.',
         inputSchema: {
           type: 'object',
           properties: {

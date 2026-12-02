@@ -909,7 +909,7 @@ The endpoint's own defaults are `StartDate: now` and `EndDate: end of today`, so
 
 - Every key exists on `ClientPurchaseRecord`, `Sale`, `PurchasedItem` or `SalePayment` in `docs/openapi.json`. Nothing is computed, and no per-session value is derived.
 - A record with `AccountPayment: true` is a payment onto the client's account. It is kept and reported as `accountPayment: true`.
-- `sale.saleDateTime` is site-local. Mindbody sends the site's date joined to a UTC time of day with a `Z`; the tool keeps the date and converts the time to the site zone, and fails if the zone cannot be resolved (D-11).
+- `sale.saleDateTime` is site-local. Mindbody sends the site's date joined to a UTC time of day with a `Z`; the tool keeps the date and converts the time to the site zone, and fails if the zone cannot be resolved (D-11). Do not convert it again: the value is already in the site's zone and compares directly with appointment times.
 - `UniqueClientId` is not exposed: `clientId` reads the same records.
 
 
