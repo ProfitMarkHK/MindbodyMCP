@@ -1177,6 +1177,10 @@ A 4xx on a POST is a definitive answer and is reported unchanged. The one replay
 
 ## Authentication
 
+> **Investigating per-user OAuth:** Mindbody's Identity OAuth flow (distinct from the legacy
+> source-credential user token described below) is being evaluated for multi-user MCP access.
+> See [`docs/oauth-investigation.md`](oauth-investigation.md) for live findings and the local probe.
+
 The server uses OAuth 2.0 for authentication:
 
 1. **Initial Token Request**: Uses API key and source credentials

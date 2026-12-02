@@ -1,0 +1,181 @@
+# Mindbody OAuth 2.0 investigation (2026-11-18)
+
+## Verdict
+
+True OAuth works on this account, and a single MCP process can hold a separate OAuth token per end
+user. That is the shape needed for "one MCP instance, many Mindbody identities".
+
+But there is a hard constraint the earlier draft missed: **Public API v6 requires a staff user
+token.** A consumer OAuth token authenticates successfully as the end user, yet every Public API v6
+call is rejected (`Invalid user type` / `User token site id does not match requested site`). To use
+OAuth with this MCP, each user must sign in as a **staff member of the target site** (`staff=true`
+plus `subscriberId=<site id>`), not with their consumer account.
+
+That makes the architecture feasible but not yet proven end to end: on 2026-11-18 there was no
+working staff login for the sandbox site `-99`. The site-99 owner account was locked (password reset
+required), and the available demo staff account is not valid on site `-99`. See "Remaining blockers"
+for what has changed since.
+
+This investigation gathers the evidence that
+[ADR 0003](adr/0003-beta-deployment-model.md#when-this-changes) names as the condition for a hosted,
+multi-user channel: Mindbody issuing per-user tokens, with the actor appearing in the records that
+matter. It changes nothing in the server.
+
+## What was actually built and verified
+
+### OAuth client (created in the developer portal)
+
+| Property | Value |
+|---|---|
+| Application type | Native (PKCE, public — no client secret) |
+| Application nickname | `MindbodyMCP Sandbox OAuth Probe` |
+| Client ID | Public identifier, shown on the portal's Credentials page; not repeated here |
+| Redirect URI | `https://oauth.pstmn.io/v1/callback` |
+| Status | Active |
+| Allowed scopes | `email`, `openid`, `profile`, `Platform.Contacts.Api.Read/Write`, `Platform.Accounts.Api.Read`, `Mindbody.Api.Public.v6`, `Platform.ProductInventory.Api.Read/Write` |
+| `offline_access` | **not** in allowed scopes |
+
+The portal enforces HTTPS redirect URIs for **all** client types, including Native.
+`http://localhost:8787/callback` is rejected client-side with *"URI must use HTTPS over HTTP
+scheme"*. `https://localhost:8787/callback` passes the client-side check but fails server-side with
+*"Unknown error occurred. Please try again later."* A public HTTPS callback was therefore used for
+the local test; the authorization code appears in the browser URL and the harness exchanges it with
+`--code`.
+
+A portal form bug (`[ngRepeat:dupes]` on `tokenScopes`) makes the client list briefly look empty and
+hides the Create button after submission. Reloading `/Account/Credentials` shows the client was in
+fact created.
+
+### Live probe results
+
+The probe (then `scripts/oauth-probe.mjs`, since ported to
+[`scripts/oauth-probe.ts`](../scripts/oauth-probe.ts)) drove the real identity provider and API.
+
+| Probe | Result | Reading |
+|---|---|---|
+| OIDC discovery | 200 | authorization/token/userinfo/introspection/JWKS live; `S256` PKCE supported |
+| `GET /public/v6/site/sites`, API key + `SiteId: -99` only | 200, 2 sites | sandbox reachable; API key and egress IP fine |
+| `POST /public/v6/usertoken/issue`, site-99 owner credentials + `SiteId: -99` | 403 `DeniedAccess`, *"Staff identity authentication failed"* | owner account currently locked; not an OAuth client/config problem |
+| Same call without `SiteId` | 400 `InvalidSiteId` | `SiteId` mandatory |
+| Native PKCE authorize → callback → `/connect/token` | **200**, `access_token` len 2289, `expires_in: 3600` | code exchange works |
+| `refresh_token` in response | **absent** | no `offline_access` scope on this client |
+| `/connect/userinfo` with access token | 200 | identity claims present |
+| `/connect/introspect` (public client, no secret) | 401 | expected for a Native client |
+| API with consumer Bearer token **and** `SiteId: -99` | 401 *"User token site id does not match requested site"* | token has no matching site |
+| API with consumer Bearer token, **no** `SiteId` | `/site/sites` 401 *"Invalid user type"*; `/client/clients`, `/staff/staff` 400 `InvalidSiteId` | **consumer tokens cannot call Public API v6 at all** |
+
+Consumer access-token claims (no site claim):
+
+```
+iss, aud: ["Mindbody.Api.Public.v6", ".../resources"], scope: [openid, email, profile, Mindbody.Api.Public.v6]
+sub / legacy_identifier: <consumer id>   UserType: "MindbodyUniversalConsumer"
+idp: "Google"   given_name / family_name / email: <consumer profile>
+```
+
+The token identifies the person but carries **no `subscriberId` / `site_id`**, so the MCP cannot
+route a consumer to the right site from the token alone.
+
+### Staff flow (partially verified)
+
+Adding `staff=true` and `subscriberId=-99` to the authorize request switches to a dedicated staff
+sign-in; the page header confirms the target site as **"API Sandbox Site"**. No staff token was
+obtained because the site-99 owner account is currently locked:
+
+- `mindbodysandboxsite@gmail.com` → *"Reset your password and try logging in again after 30 minutes"*
+  (site-99 owner account locked; this is the sandbox source user).
+- The operator's personal consumer account → *"Please check your email and password"* (consumer
+  account, not staff).
+- `DemoOwner` → *"Please check your email and password"* (not a staff user on site `-99`).
+
+The classic sandbox staff login at
+<http://clients.mindbodyonline.com/classic/home?studioid=-99> displays the same
+`mindbodysandboxsite@gmail.com` credentials publicly. Its "Staff sign-in" link redirects to the
+same `signin.mindbodyonline.com` staff form and hits the same account lockout, so that route does not
+unblock the OAuth flow.
+
+Mindbody's own staff sign-in (revealed by that link) confirms the parameter shape used here:
+`client_id=Mindbody.Web.Clients`, `response_type=code id_token`, `response_mode=form_post`,
+`subscriberId=-99`, `staff=True`, and a scope list that **does** include `offline_access`. Our custom
+Native client can use the same `subscriberId`/`staff` parameters, but its allowed scopes omit
+`offline_access`.
+
+The spec's `POST /usertoken/issue` request body is `{ Username, Password }`, documented as *"the
+staff member's username … must exist as staff, owner, or admin on the site in the SiteId header"*.
+So a staff token can also be minted per user with that endpoint, but it requires holding each user's
+Mindbody staff password — strictly worse than the OAuth staff flow for a hosted service.
+
+## Local test harness
+
+[`scripts/oauth-probe.ts`](../scripts/oauth-probe.ts) drives the real flow. Its header lists every
+variable and exit code.
+
+```bash
+# The client ID is public, so it can be set in the shell. A web client secret must come from
+# 1Password: add MB_OAUTH_CLIENT_SECRET=op://... to the ref file, never a value.
+export MB_OAUTH_CLIENT_ID=...                              # from the portal
+export MB_OAUTH_REDIRECT_URI=https://oauth.pstmn.io/v1/callback
+export MB_OAUTH_SUBSCRIBER_ID=-99 MB_OAUTH_STAFF=true      # staff sign-in on the sandbox
+
+op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/oauth-probe.ts --url
+op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/oauth-probe.ts --code <code>
+```
+
+- `--url` saves the PKCE verifier and state to a mode-0600 temp file; `--code` reuses it and deletes
+  it after the exchange.
+- Config comes from the environment only, normally built by `op run`. The probe reads no `.env`
+  file. `MINDBODY_SITE_ID` defaults to `-99`, because the sandbox ref file pins no site.
+- Output never includes a full token, code or secret (12-character pawprints), any personal claim
+  (token and userinfo claims show values only for routing claims such as issuer, scope, user type
+  and anything naming a site, subscriber or staff), or any record content (API answers show status,
+  error code, `TotalResults` and row counts).
+- `MB_OAUTH_OMIT_SITE_ID=true` drops the `SiteId` header, used to isolate the consumer-token failure.
+- `/client/clients` answers an empty 200 when a token does not unlock client data, so its
+  `TotalResults` (4,466 on the sandbox with a working staff token) is the signal, not its status.
+- Gate 13 rule 4 exempts the probe, like `scripts/mb-auth-check.ts`: the server's client cannot
+  carry an OAuth bearer token, and the probe pages no list
+  ([`docs/quality-gates.md`](quality-gates.md)).
+
+## Remaining blockers / next steps
+
+1. **Prove the staff OAuth flow end to end on `-99`.** The 2026-11-18 lockout is likely cleared:
+   the source credentials were rotated on 2026-11-24, and on 2026-12-02 a web sign-in
+   (`scripts/mb-web-login.ts`) restored `/usertoken/issue` for the source user. Not yet re-run with
+   OAuth. Record the token's claims (does it name the site or the staff member?), `/client/clients`
+   `TotalResults` with the OAuth token, and whether OAuth sign-in avoids the intermittent
+   `403 StaffMemberNotFound` that `/usertoken/issue` gives.
+2. **Prove attribution.** `-99` has one staff login, the same source user the server already uses,
+   so a sandbox write cannot show whether Mindbody credits the OAuth user rather than the source
+   user. That needs a second staff login on `-99`, or an approved production check.
+3. **Create a Web OAuth client with a real HTTPS callback** for hosted use. Native clients cannot get
+   `offline_access` on this account, so tokens expire after 1 hour with no renewal. A hosted
+   callback is an infrastructure change, which ADR 0003 holds until a new ADR supersedes it.
+4. Decide the token-store design (encrypted, per-user, refresh under a per-user lock). Refresh tokens
+   belong in a secret store, never in this repo.
+5. Add the user identity to cache keys — otherwise one user can read another user's cached client
+   records. This is the highest-risk part of the change.
+
+## Architecture impact on this MCP server
+
+- **Request identity.** HTTP/SSE already authenticates callers (Cloudflare Access JWT / bearer
+  token). That verified identity becomes the key into a per-user token store. STDIO mode has no
+  per-user boundary and should keep the single-credential model.
+- **Token store.** Replace the singleton in `src/api/auth.ts` with a per-user store holding access
+  token, refresh token, expiry, scope and site id. Fail closed when a user has no consent.
+- **Client injection.** Tools already accept an injected `client`; construct it per request with the
+  user's auth headers. The global `mindbodyClient` stays as the single-tenant fallback only.
+- **Cache.** Keys must include user identity (or at least site + permission scope).
+- **Writes.** Bookings/cancellations will be attributed to the consenting staff user; existing
+  permission assumptions must be re-tested.
+- **Consent UX.** Callback endpoint, state/nonce validation and a secure refresh-token store are new
+  operational requirements.
+
+## Caveats
+
+- Mindbody's `docs/openapi.json` is Swagger 2.0 and does **not** describe the OAuth endpoints; it
+  only marks `authorization` as an optional header. Do not infer OAuth details from it.
+- The OIDC discovery document advertises `offline_access`, but this Native client's allowed scopes do
+  not include it — the discovery document is capability, not entitlement.
+- The `PG.ConsumerActivity.Api.*` scopes target a separate Consumer Activity API at
+  `/partnergateway/consumeractivity`; they are not a workaround for Public API v6.
+- Client ID is a public identifier; client secret (when a Web client is created) and all tokens must
+  stay in 1Password/secret storage and never in the repo.

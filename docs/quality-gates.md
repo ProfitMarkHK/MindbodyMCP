@@ -625,7 +625,9 @@ and not needed" from "forgotten":
      `.mjs` or `.cjs` files under `src/` or `scripts/`, outside `src/api/`,
      `scripts/update-spec.ts` (fetches the public spec) and
      `scripts/mb-auth-check.ts` (a read-only diagnostic that sends each
-     credential on its own with raw axios). `scripts/mb-web-login.ts` uses neither
+     credential on its own with raw axios) and `scripts/oauth-probe.ts` (the
+     dev-only OAuth investigation probe: it sends an OAuth bearer token, which the
+     server's client cannot carry, and pages no list). `scripts/mb-web-login.ts` uses neither
      `axios` nor `fetch(` — it drives a browser for the dev-only sign-in recovery —
      so this rule does not reach it. Allowed
      anywhere: a type-only import

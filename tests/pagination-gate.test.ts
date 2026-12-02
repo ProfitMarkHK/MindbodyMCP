@@ -17,8 +17,10 @@
  *      `MindbodyApiClient` and the tests' `SpecValidatingClient` throw on a paged
  *      GET without `Limit` and `Offset`, before anything is sent.
  *   4. No other way out: no `axios` or `fetch(` in src/ or scripts/ outside
- *      src/api/, scripts/update-spec.ts and scripts/mb-auth-check.ts (a read-only
- *      diagnostic that sends each credential on its own). Allowed anywhere: a
+ *      src/api/, scripts/update-spec.ts and the two auth probes, scripts/mb-auth-check.ts
+ *      (a read-only diagnostic that sends each credential on its own) and
+ *      scripts/oauth-probe.ts (sends an OAuth bearer token, which the server's client
+ *      cannot carry). Allowed anywhere: a
  *      type-only axios import, and a call to a literal loopback `/health` URL
  *      (the spec has no `/health`, so no Mindbody read can ride it).
  *   5. Rule 6: shell and PowerShell scripts carry no network client, except the
@@ -68,8 +70,9 @@ function listFiles(dir: string, keep: (name: string) => boolean): string[] {
 // ── Rule 4: no network client in TypeScript outside the transport ─────────────
 
 const CODE_FILE = /\.(?:ts|tsx|js|mjs|cjs)$/;
-/** Where a network client is allowed: the transport, the spec fetcher and the per-credential auth probe. */
-const isExempt = (rel: string) => rel.startsWith("src/api/") || rel === "scripts/update-spec.ts" || rel === "scripts/mb-auth-check.ts";
+/** Where a network client is allowed: the transport, the spec fetcher and the two auth probes. */
+const EXEMPT_SCRIPTS = new Set(["scripts/update-spec.ts", "scripts/mb-auth-check.ts", "scripts/oauth-probe.ts"]);
+const isExempt = (rel: string) => rel.startsWith("src/api/") || EXEMPT_SCRIPTS.has(rel);
 const NETWORK_CALL = /\baxios\b|\bfetch\s*\(/;
 /** `import type { … } from 'axios'`, or `import { type A, type B } from 'axios'`: erased at compile time. */
 const AXIOS_NAMED_IMPORT = /\bimport\s+(type\s+)?\{([^}]*)\}\s*from\s*(['"])axios\3\s*;?/g;
@@ -201,16 +204,16 @@ describe("Gate 13: runtime net", () => {
 describe("Gate 13: no network client outside the transport", () => {
   check("src/ and scripts/ carry none", () => {
     // Not vacuous: both roots are read, including the exempt files.
-    expect(codeFiles).toEqual(expect.arrayContaining(["src/tools/cancelBooking.ts", "src/api/client.ts", "scripts/update-spec.ts", "scripts/check.ts"]));
+    expect(codeFiles).toEqual(expect.arrayContaining(["src/tools/cancelBooking.ts", "src/api/client.ts", "scripts/update-spec.ts", "scripts/oauth-probe.ts", "scripts/check.ts"]));
     expect(codeFiles.flatMap((f) => codeNetworkOffenders(f, readFileSync(join(ROOT, f), "utf-8")))).toEqual([]);
   });
 
-  check("flags axios and fetch in src/tools/, and allows them in the transport and the two exempt scripts", () => {
+  check("flags axios and fetch in src/tools/, and allows them in the transport and the three exempt scripts", () => {
     const lines = ["import axios from 'axios';", "await fetch('https://api.mindbodyonline.com/public/v6/class/classes');"];
     for (const line of lines) {
       expect(codeNetworkOffenders("src/tools/x.ts", line)).toHaveLength(1);
       expect(codeNetworkOffenders("scripts/x.ts", line)).toHaveLength(1);
-      for (const exempt of ["src/api/x.ts", "scripts/update-spec.ts", "scripts/mb-auth-check.ts"]) expect(codeNetworkOffenders(exempt, line)).toEqual([]);
+      for (const exempt of ["src/api/x.ts", "scripts/update-spec.ts", "scripts/mb-auth-check.ts", "scripts/oauth-probe.ts"]) expect(codeNetworkOffenders(exempt, line)).toEqual([]);
     }
   });
 

@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'bun:test';
+import { createHash } from 'node:crypto';
+import {
+  loadConfig,
+  makeAuthorizeUrl,
+  parseArgs,
+  pawprint,
+  pkceChallenge,
+  summariseApiBody,
+  summariseClaims,
+  UsageError,
+} from '../scripts/oauth-probe.ts';
+
+const BASE_ENV = { MB_OAUTH_CLIENT_ID: 'client-123', MINDBODY_API_KEY: 'key-abc' };
+
+describe('oauth-probe config', () => {
+  it('reads only the given environment and defaults the sandbox site', () => {
+    const cfg = loadConfig(BASE_ENV);
+    expect(cfg.clientType).toBe('native');
+    expect(cfg.siteId).toBe('-99');
+    expect(cfg.staff).toBe(false);
+  });
+
+  it('refuses a missing client ID, API key or web secret', () => {
+    expect(() => loadConfig({ MINDBODY_API_KEY: 'k' })).toThrow(UsageError);
+    expect(() => loadConfig({ MB_OAUTH_CLIENT_ID: 'c' })).toThrow(UsageError);
+    expect(() => loadConfig({ ...BASE_ENV, MB_OAUTH_CLIENT_TYPE: 'web' })).toThrow(/CLIENT_SECRET/);
+    expect(() => loadConfig({ ...BASE_ENV, MB_OAUTH_CLIENT_TYPE: 'spa' })).toThrow(UsageError);
+  });
+
+  it('does not fall back to the retired MINDBODY_TEST_* names', () => {
+    expect(() => loadConfig({ MB_OAUTH_CLIENT_ID: 'c', MINDBODY_TEST_API_KEY: 'k' })).toThrow(/MINDBODY_API_KEY/);
+  });
+});
+
+describe('oauth-probe arguments', () => {
+  it('accepts --url, --code <code> or nothing', () => {
+    expect(parseArgs([])).toEqual({ urlOnly: false, code: undefined });
+    expect(parseArgs(['--url'])).toEqual({ urlOnly: true, code: undefined });
+    expect(parseArgs(['--code', 'abc'])).toEqual({ urlOnly: false, code: 'abc' });
+  });
+
+  it('refuses a bare --code, both modes, or an unknown flag', () => {
+    expect(() => parseArgs(['--code'])).toThrow(UsageError);
+    expect(() => parseArgs(['--code', '--url'])).toThrow(UsageError);
+    expect(() => parseArgs(['--url', '--code', 'abc'])).toThrow(UsageError);
+    expect(() => parseArgs(['--verbose'])).toThrow(UsageError);
+  });
+});
+
+describe('oauth-probe authorize URL', () => {
+  it('sends an S256 PKCE challenge and the staff/site parameters for a native client', () => {
+    const cfg = loadConfig({ ...BASE_ENV, MB_OAUTH_STAFF: 'true', MB_OAUTH_SUBSCRIBER_ID: '-99' });
+    const url = new URL(makeAuthorizeUrl(cfg, 'verifier', 'state', 'nonce'));
+    const expected = createHash('sha256').update('verifier').digest('base64url');
+    expect(url.searchParams.get('code_challenge')).toBe(expected);
+    expect(pkceChallenge('verifier')).toBe(expected);
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(url.searchParams.get('response_type')).toBe('code');
+    expect(url.searchParams.get('staff')).toBe('true');
+    expect(url.searchParams.get('subscriberId')).toBe('-99');
+  });
+
+  it('never puts the web client secret in the URL', () => {
+    const cfg = loadConfig({ ...BASE_ENV, MB_OAUTH_CLIENT_TYPE: 'web', MB_OAUTH_CLIENT_SECRET: 'sec-xyz' });
+    const url = makeAuthorizeUrl(cfg, 'v', 's', 'n');
+    expect(url).not.toContain('sec-xyz');
+    expect(new URL(url).searchParams.get('code_challenge')).toBeNull();
+  });
+});
+
+describe('oauth-probe output redaction', () => {
+  it('prints only a pawprint of a token', () => {
+    const token = 'abcdefghijklmnopqrstuvwxyz';
+    expect(pawprint(token)).toBe('abcdefghijkl… (len 26)');
+    expect(pawprint(undefined)).toBe('(absent)');
+  });
+
+  it('shows routing claims and hides profile claims', () => {
+    const out = summariseClaims({
+      iss: 'https://signin.mindbodyonline.com',
+      UserType: 'MindbodyUniversalConsumer',
+      subscriberId: '-99',
+      email: 'person@example.com',
+      given_name: 'Pat',
+      sub: '12345',
+    });
+    expect(out).toContain('MindbodyUniversalConsumer');
+    expect(out).toContain('"subscriberId":"-99"');
+    expect(out).not.toContain('person@example.com');
+    expect(out).not.toContain('Pat');
+    expect(out).toContain('hidden claims: email, given_name, sub');
+  });
+
+  it('reduces an API answer to error code and row counts', () => {
+    const body = JSON.stringify({ PaginationResponse: { TotalResults: 4466 }, Clients: [{ FirstName: 'Pat', Email: 'p@example.com' }] });
+    const out = summariseApiBody(body);
+    expect(out).toBe('TotalResults 4466 | Clients[1]');
+    expect(summariseApiBody(JSON.stringify({ Error: { Code: 'InvalidSiteId', Message: 'bad' } }))).toBe('Error InvalidSiteId: bad');
+    expect(summariseApiBody('<html>')).toBe('non-JSON body (len 6)');
+  });
+});
