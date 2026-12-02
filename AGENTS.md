@@ -36,6 +36,7 @@ test from one.
 - `bun run dev:http` - Run in Streamable HTTP mode against **production** via 1Password (for hosted use; see [`docs/RAILWAY.md`](docs/RAILWAY.md))
 - `./scripts/mcp-sidecar.ps1` / `./scripts/mcp-sidecar.sh` - Start a loopback Streamable HTTP sidecar, sandbox by default or `prod` on request; see [Local sidecar](#local-sidecar-dev-only)
 - `./scripts/mb-auth-check.ps1` / `./scripts/mb-auth-check.sh` - Probe the four Mindbody credentials (API key and site, source user, and a token-authenticated search for the `--client-id` client) without starting the server; see [Checking credentials](#checking-credentials-dev-only)
+- `bun run mb:web-login` - Sign the source user in through Mindbody's own web sign-in when `POST /usertoken/issue` refuses with 403, then re-probe; see [Recovering a refused user token](#recovering-a-refused-user-token-sign-the-source-user-in-dev-only)
 
 ### Testing
 - `bun test` - Run all tests (discovery is scoped to `tests/` by `bunfig.toml`;
@@ -317,6 +318,65 @@ checks `tools/list` plus a fixed set of read-only tools (`getSites`,
 `getClients` read is the server-process staff-token proof. It writes nothing, never
 writes a credential file, and never runs the write-committing live tier. See
 [`docs/beta-smoke.md`](docs/beta-smoke.md).
+
+### Recovering a refused user token: sign the source user in (dev-only)
+
+**Rule: when `POST /usertoken/issue` answers 403, try the browser sign-in before
+anything else, then re-run the probe.** A refusal while `GET /site/activationcode`
+and `GET /site/sites` are both 200 is not a code defect, a 1Password error or a
+stale sidecar: the key and site are valid, so the source user is most likely
+missing its staff/site link on Mindbody's side. The fix is the site's own web
+sign-in as that same source user. It has happened four times (2026-11-15, 11-24,
+11-27, 12-02). Sign-in was used to recover it on 2026-11-27 and 2026-12-02; the
+2026-12-02 recovery is the one recorded in full in
+[`tests/live/README.md`](tests/live/README.md), which also documents the
+`DeniedAccess` variant. Sign-in is proven for `StaffMemberNotFound` only — the
+2026-11-24 `DeniedAccess` cleared through credential rotation — so a
+`DeniedAccess` that survives a sign-in goes to rotation or a report to Mindbody,
+not to a second unmodified attempt.
+
+```bash
+# sign the sandbox source user in, then prove the token issues again
+op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/mb-web-login.ts
+op run --env-file ~/.config/mindbody/sandbox.env -- ./scripts/mb-auth-check.sh --client-id 100015484
+```
+
+`bun run mb:web-login` is the same script via the shell's own `op://` references;
+it still refuses any site other than the sandbox (`-99`) unless `--site <id>`
+names it. [`scripts/mb-web-login.ts`](scripts/mb-web-login.ts) drives the
+installed Chrome through `playwright-core` (a dev dependency: it uses the local
+browser, it does not download one). It opens
+`https://clients.mindbodyonline.com/launch`, searches the site by
+`MINDBODY_SITE_ID` (`-99` on the sandbox), selects the only result, and submits
+`MINDBODY_SOURCE_NAME` / `MINDBODY_SOURCE_PASSWORD` on the sign-in page the site
+redirects to. It refuses to type the password unless the sign-in page's
+`subscriberId` equals `MINDBODY_SITE_ID` — which proves the launch search resolved
+to the site that was asked for — and that site is either `-99` or an explicit
+`--site`. A mistyped ID, or a stray production reference in the shell, therefore
+cannot sign the source user into the live site by accident. Exit `0` signed in,
+`1` flow failed (it prints the URL and the page's own words, with addresses and
+given values masked), `2` usage or missing variable.
+
+Two things to know before running it:
+
+- **The credentials never leave the child environment.** The script reads them
+  from the environment `op run` builds, types them into the page and prints
+  neither them nor the page text that could contain them. That is deliberate: a
+  browser **tool** call would put the password in the transcript, which the rules
+  above forbid. With browser tools, navigate the same flow by hand, but enter the
+  password through the script or a `handoff` to a person — never as a tool
+  argument, and never into an agent-visible page field.
+- **Run it headed (the default).** Mindbody refused the launch-page search from a
+  headless browser on 2026-12-02; `--headless` exists for a machine with no
+  display and may need a rerun. If the page asks for a verification code, the
+  script says so and waits for a person to finish it in the open window.
+
+The repair outlived the browser closing in both observed recoveries, so it looks
+server-side and no session has to be kept; the cause itself is unproven. On
+production the same flow is plausible but untested: sign in only on purpose, pass
+`--site <id>`, and ask the owner first. Do not "fix" a refusal by dropping the
+token — API-key-only reads answer a different data set (see
+`tests/auth-fail-closed.test.ts`).
 
 ## Spec Conformance: the rules that matter most
 

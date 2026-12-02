@@ -855,6 +855,19 @@ Mindbody takes and returns dates and times as the site's local time with no UTC 
 - Check location filters
 - Ensure teacher has scheduled classes
 
+**`403` from `POST /usertoken/issue` (`StaffMemberNotFound` or `DeniedAccess`)**
+- Run the web sign-in through the same 1Password environment as the probe
+  (`op run --env-file … -- bun run scripts/mb-web-login.ts`), then re-probe with
+  `./scripts/mb-auth-check.sh --client-id <id>`. A 403 while the API key and site
+  still answer 200 most likely means the source user is missing its staff/site link;
+  sign that user in through Mindbody's own web sign-in.
+- Sign-in is proven for `StaffMemberNotFound`. A `DeniedAccess` that survives it
+  needs credential rotation or a report to Mindbody.
+- Canonical steps, the safety guard and the headless caveat are in
+  [`AGENTS.md`](AGENTS.md), "Recovering a refused user token". Incident history:
+  [`tests/live/README.md`](tests/live/README.md).
+- Do not work around it by dropping the token or sending the API key alone.
+
 ## Configuration for Development
 
 ### Environment Setup

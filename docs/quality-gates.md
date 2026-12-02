@@ -52,8 +52,10 @@ of error. It does not cover `cmd.exe`.
 The hook file itself is committed at [`.githooks/pre-commit`](../.githooks/pre-commit),
 so it survives a fresh clone and needs no dependency install. It is wired with
 `core.hooksPath` rather than `husky` on purpose: husky would add a devDependency
-and a post-install step for a repo that deliberately has no tooling beyond
-Bun and TypeScript, and `core.hooksPath` is a single local `git config` line
+and a post-install step for a repo that keeps its install footprint to what its
+own gates and dev-only scripts need — Bun, TypeScript, oxlint, and one browser
+driver for the dev-only sign-in recovery — with no post-install step, and
+`core.hooksPath` is a single local `git config` line
 that needs no network access. Enforcement is local by design; the GitHub Actions
 workflow in `.github/workflows/ci.yml` is not the enforcement mechanism for
 these gates and is out of scope for this checklist.
@@ -623,7 +625,10 @@ and not needed" from "forgotten":
      `.mjs` or `.cjs` files under `src/` or `scripts/`, outside `src/api/`,
      `scripts/update-spec.ts` (fetches the public spec) and
      `scripts/mb-auth-check.ts` (a read-only diagnostic that sends each
-     credential on its own with raw axios). Allowed anywhere: a type-only import
+     credential on its own with raw axios). `scripts/mb-web-login.ts` uses neither
+     `axios` nor `fetch(` — it drives a browser for the dev-only sign-in recovery —
+     so this rule does not reach it. Allowed
+     anywhere: a type-only import
      (`import type { … } from 'axios'`, or `import { type X }` with every name
      `type`), and a call to a literal loopback `/health` URL (`127.0.0.1`,
      `localhost` or `[::1]`, optional numeric port, nothing after). A static

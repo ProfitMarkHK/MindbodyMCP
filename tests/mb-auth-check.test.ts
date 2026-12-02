@@ -117,6 +117,32 @@ describe('mb-auth-check probe', () => {
     expect(calls).not.toContain('GET /client/clientcompleteinfo');
   });
 
+  it('sends a 403 with a valid key and site to the web sign-in, not to a credential edit', async () => {
+    const { http, calls } = fakeMindbody({
+      ...allGood,
+      'POST /usertoken/issue': {
+        status: 403,
+        data: { Error: { Code: 'StaffMemberNotFound', Message: 'Staff user was not found for this site.' } },
+      },
+    });
+    const lines: string[] = [];
+    const code = await runProbe({
+      env,
+      clientId: '42',
+      http,
+      client: fakeServerClient([{ Id: 42 }]).client,
+      out: (line) => lines.push(line),
+    });
+    const text = lines.join('\n');
+
+    expect(code).toBe(1);
+    expect(text).toContain('FAIL  POST /usertoken/issue -> 403 StaffMemberNotFound: Staff user was not found for this site.');
+    expect(text).toContain('scripts/mb-web-login.ts');
+    expect(text).toContain('op run --env-file');
+    expect(text).not.toContain('this is MINDBODY_SOURCE_NAME or MINDBODY_SOURCE_PASSWORD');
+    expect(calls).not.toContain('GET /client/clientcompleteinfo');
+  });
+
   it('refuses a token that is accepted but does not unlock the client data', async () => {
     const { http } = fakeMindbody(allGood);
     const { client } = fakeServerClient([]);

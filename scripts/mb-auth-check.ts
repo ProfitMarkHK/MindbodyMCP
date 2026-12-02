@@ -71,6 +71,23 @@ function describe(answer: Answer): string {
   return [answer.status === 0 ? 'no response' : String(answer.status), detail].filter(Boolean).join(' ');
 }
 
+/**
+ * What to try when `POST /usertoken/issue` refuses and `GET /site/activationcode` answered 200.
+ * A 403 with a valid key and site is the known staff/site-link refusal, whose first fix is a web
+ * sign-in as the same source user — not a credential edit, which is the wrong hint for it.
+ */
+function tokenRefusalHint(issuedStatus: number, siteStatus: number): string | undefined {
+  if (siteStatus !== 200) return undefined;
+  if (issuedStatus === 403) {
+    return 'the API key and site are valid, so the source user most likely needs a web sign-in: ' +
+      'run scripts/mb-web-login.ts through the same 1Password environment as this probe ' +
+      '(`op run --env-file <refs> -- bun run scripts/mb-web-login.ts`), then re-run this probe. ' +
+      'If a DeniedAccess survives it, rotate the source credentials or report it to Mindbody.';
+  }
+  return 'the API key is fine, so this is MINDBODY_SOURCE_NAME or MINDBODY_SOURCE_PASSWORD. ' +
+    'Fix the 1Password item, then restart the sidecar: the values are read at launch.';
+}
+
 /** Runs one request and returns its answer. A refusal is an answer to report, never an exception. */
 async function send(run: () => Promise<{ status: number; data: unknown }>): Promise<Answer> {
   try {
@@ -146,12 +163,7 @@ export async function runProbe(options: ProbeOptions): Promise<number> {
   } else {
     failed = true;
     const reason = issued.status === 200 ? '200 with no AccessToken in the answer' : describe(issued);
-    fail(
-      `POST /usertoken/issue -> ${reason}`,
-      site.status === 200
-        ? 'the API key is fine, so this is MINDBODY_SOURCE_NAME or MINDBODY_SOURCE_PASSWORD. Fix the 1Password item, then restart the sidecar: the values are read at launch.'
-        : undefined
-    );
+    fail(`POST /usertoken/issue -> ${reason}`, tokenRefusalHint(issued.status, site.status));
   }
 
   // 4. The client. Both reads need --client-id; without it, or without a token, they are not run.
