@@ -110,8 +110,8 @@ fi
 #
 # Why it runs SECOND, immediately after Gate 8 and before the test suite: Gates 1
 # and 13 both reason against this file. tests/classManagement.test.ts validates
-# tool calls against it at runtime, and Gate 13's scanner classifies its GET
-# paths as paginated or not. If the spec had drifted, those two gates would be
+# tool calls against it at runtime, and Gate 13 generates its paged/single GET
+# path types from it. If the spec had drifted, those two gates would be
 # checking the WRONG document and their green result would be meaningless, so
 # settling the spec's identity first is the fail-fast order that actually buys
 # something. Gate 8 still runs before it: a committed credential outranks a stale
@@ -232,33 +232,36 @@ else
 fi
 
 # ── Gate 13: mandatory pagination ────────────────────────────────────────────
-# Also subsumed by Gate 1, for the same reason as Gate 2: the static check lives
-# in tests/pagination-gate.test.ts, a *.test.ts file the single `bun test` above
-# already ran. It scans src/ (.ts and .tsx) for every Mindbody GET call site and fails if any endpoint that docs/openapi.json paginates
-# (request.limit + request.offset) is called with a single GET instead of
-# fetchAllPages (src/api/client.ts). There is no allowlist.
+# Also subsumed by Gate 1, for the same reason as Gate 2: tests/pagination-gate.test.ts
+# is a *.test.ts file the single `bun test` above already ran. The type checker does
+# the enforcing (src/api/specPaths.ts types the client's paths, so a paged endpoint
+# compiles only through fetchAllPages); the suite proves that is in place: the path
+# list is fresh, the escape fixtures still fail to compile, the runtime net throws,
+# and no network client exists outside src/api/. There is no allowlist.
 #
-# The suite prints `GATE13_PAGINATION_RESULT sites=N violations=M` from its
-# afterAll hook, and only once its scan completed. Fail-closed on all three:
-#   - sentinel missing  => the suite did not run, or the scan crashed => FAIL;
-#   - sites == 0        => the scanner found nothing (vacuous)          => FAIL;
-#   - violations > 0    => at least one rule failed                     => FAIL.
+# The suite prints `GATE13_PAGINATION_CHECKS passed=N total=M` from its afterAll
+# hook. Fail-closed on all three:
+#   - sentinel missing         => the suite did not run                  => FAIL;
+#   - total < GATE13_MIN_CHECKS => checks were deleted (vacuous)          => FAIL;
+#   - passed != total          => at least one check failed or never ran => FAIL.
+# Raise GATE13_MIN_CHECKS when checks are added; lower it only with a reason.
+GATE13_MIN_CHECKS=17
 echo
 echo "=== Gate 13: mandatory pagination (derived from Gate 1's bun test run) ==="
-PAGINATION_RESULT=$(grep -E '^GATE13_PAGINATION_RESULT sites=[0-9]+ violations=[0-9]+$' "$TEST_LOG" | tail -1)
+PAGINATION_RESULT=$(grep -E '^GATE13_PAGINATION_CHECKS passed=[0-9]+ total=[0-9]+$' "$TEST_LOG" | tail -1)
 
 if [ -z "$PAGINATION_RESULT" ]; then
-  fail "Gate 13 mandatory pagination did not run (no GATE13_PAGINATION_RESULT from tests/pagination-gate.test.ts)"
+  fail "Gate 13 mandatory pagination did not run (no GATE13_PAGINATION_CHECKS from tests/pagination-gate.test.ts)"
 else
-  PAGINATION_SITES=$(printf '%s\n' "$PAGINATION_RESULT" | sed -n 's/^GATE13_PAGINATION_RESULT sites=\([0-9][0-9]*\).*/\1/p')
-  PAGINATION_VIOLATIONS=$(printf '%s\n' "$PAGINATION_RESULT" | sed -n 's/.* violations=\([0-9][0-9]*\)$/\1/p')
+  PAGINATION_PASSED=$(printf '%s\n' "$PAGINATION_RESULT" | sed -n 's/^GATE13_PAGINATION_CHECKS passed=\([0-9][0-9]*\).*/\1/p')
+  PAGINATION_TOTAL=$(printf '%s\n' "$PAGINATION_RESULT" | sed -n 's/.* total=\([0-9][0-9]*\)$/\1/p')
 
-  if [ "$PAGINATION_SITES" -eq 0 ]; then
-    fail "Gate 13 mandatory pagination scanned 0 API GET call sites (scanner found nothing)"
-  elif [ "$PAGINATION_VIOLATIONS" -gt 0 ]; then
-    fail "Gate 13 mandatory pagination (${PAGINATION_VIOLATIONS} violation(s) across ${PAGINATION_SITES} call sites; see tests/pagination-gate.test.ts output above)"
+  if [ "$PAGINATION_TOTAL" -lt "$GATE13_MIN_CHECKS" ]; then
+    fail "Gate 13 mandatory pagination ran ${PAGINATION_TOTAL} checks, below its floor of ${GATE13_MIN_CHECKS}"
+  elif [ "$PAGINATION_PASSED" -ne "$PAGINATION_TOTAL" ]; then
+    fail "Gate 13 mandatory pagination (${PAGINATION_PASSED} of ${PAGINATION_TOTAL} checks passed; see tests/pagination-gate.test.ts output above)"
   else
-    pass "Gate 13 mandatory pagination (${PAGINATION_SITES} API GET call sites across src/ and scripts/; every paginated endpoint goes through fetchAllPages)"
+    pass "Gate 13 mandatory pagination (${PAGINATION_TOTAL} checks; paged endpoints are typed to go through fetchAllPages)"
   fi
 fi
 

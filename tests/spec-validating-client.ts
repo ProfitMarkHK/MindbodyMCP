@@ -1,5 +1,5 @@
 import type { AxiosRequestConfig } from "axios";
-import type { IMindbodyClient } from "../src/api/client.js";
+import { assertPagedGet, type IMindbodyClient } from "../src/api/client.js";
 
 interface OpenApiParameter {
   name: string;
@@ -88,6 +88,9 @@ export class SpecValidatingClient implements IMindbodyClient {
     if (method === "get" && params) {
       this.validateQueryParams(toolPath, operation, params);
     }
+
+    // Gate 13's runtime net, after the parameter checks so a bad name is reported first: a paged GET without Limit/Offset would return one page only.
+    assertPagedGet(method, toolPath, params);
   }
 
   private validateQueryParams(

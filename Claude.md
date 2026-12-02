@@ -99,11 +99,14 @@ bun run test:sse
 # Run performance benchmarks
 bun run benchmark
 
-# Report which docs/openapi.json paths the tools call (offline, informational)
+# Report which docs/openapi.json paths src/ calls (offline, informational)
 bun run spec:coverage            # add -- --min <percent> to exit 1 below a floor
+
+# Regenerate src/api/specPaths.ts (the client's path types) from docs/openapi.json
+bun run spec:paths
 ```
 
-`spec:coverage` reuses Gate 13's scanner (`tests/support/api-call-scanner.ts`) and maps each tool registered in `src/index.ts` to the spec paths it reaches. It is not part of `bun run check`. See [docs/quality-gates.md](docs/quality-gates.md).
+`spec:coverage` (`scripts/spec-coverage.ts`) counts a spec path covered when a string literal in `src/` names it; the client's types make every call use one. It is not part of `bun run check`. See [docs/quality-gates.md](docs/quality-gates.md).
 
 Local 1Password service account token (SAT) tooling lives in `scripts/op-sat.ts`, `scripts/mcp-launch.ts` (`launch:sandbox` / `launch:prod`) and `scripts/seed-platform-secrets.ts` (local admin only). Hosted production uses `start:platform` with plain injected `MINDBODY_*` variables and no `op`. See [docs/SECRETS.md](docs/SECRETS.md).
 
@@ -697,7 +700,7 @@ All-or-nothing: if any ID fails a guard, nothing is cancelled and `rejected` giv
 ### Pagination
 Every Mindbody GET that accepts `Limit`/`Offset` in `docs/openapi.json` is read through `fetchAllPages` (`src/api/client.ts`). It asks for 200 rows per page (`DEFAULT_PAGE_SIZE`; callers may pass another page size), advances `Offset` by the rows actually received, and, when the server reports `TotalResults`, keeps going until that many rows are collected. It never returns a silently truncated list: it throws after `MAX_PAGES` (100) pages, or when the server ignores `Offset` and repeats a page.
 
-Gate 13 (`tests/pagination-gate.test.ts`, run by `bun run check`) enforces this statically. A paginated endpoint called with a single `.get()`, a path the spec does not define, or a call the scanner cannot resolve to a literal path fails the build. There is no allowlist, so fix a violation by paging the call, never by exempting it. When you add an endpoint that the spec paginates, call it through `fetchAllPages`. See [docs/quality-gates.md](docs/quality-gates.md).
+Gate 13 enforces this with the type checker. `src/api/specPaths.ts`, generated from the spec (`bun run spec:paths`), types the client's paths: a paged path compiles only through `fetchAllPages`, and a path the spec does not define, or one typed `string`, does not compile. A runtime guard in `MindbodyApiClient` also throws on a paged GET sent without `Limit`/`Offset`, and no `axios` or `fetch(` may appear outside `src/api/`. `tests/pagination-gate.test.ts` (run by `bun run check`) checks all of this is in place. There is no allowlist, so fix a violation by paging the call, never by exempting it. When you add an endpoint that the spec paginates, call it through `fetchAllPages`. See [docs/quality-gates.md](docs/quality-gates.md).
 
 ### Authentication
 - OAuth 2.0 with automatic token refresh

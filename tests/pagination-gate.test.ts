@@ -1,116 +1,101 @@
 /**
- * Gate 13 — mandatory pagination (static, deterministic, no network).
+ * Gate 13: mandatory pagination. Every Mindbody GET that docs/openapi.json pages
+ * (request.limit + request.offset) is read through `fetchAllPages`, so no list is
+ * silently cut to its first page. There is no allowlist.
  *
- * Policy: every Mindbody GET endpoint that accepts `request.limit` AND
- * `request.offset` in docs/openapi.json MUST be called through `fetchAllPages`
- * (src/api/client.ts). A paginated endpoint called with a single GET is a
- * failure. There is no allowlist.
+ * The type checker enforces it; this suite proves the enforcement is in place:
  *
- * How it works: docs/openapi.json is loaded and every GET path is classified as
- * paginated or not. Every TypeScript file (.ts and .tsx) under each scan root is
- * then parsed with the TypeScript compiler (one Program per root, using that
- * root's own tsconfig so `@/` imports resolve) and every call is classified by
- * the TYPE of its receiver, not by the identifier it happens to be bound to:
+ *   1. src/api/specPaths.ts is fresh: regenerated from docs/openapi.json it is
+ *      byte-identical (`bun run spec:paths` rewrites it).
+ *   2. The client takes those paths as types (src/api/client.ts): a paged path
+ *      compiles only with a `Limit`/`Offset` config, i.e. through `fetchAllPages`;
+ *      `fetchAllPages` takes only paged paths; a path the spec lacks, or one typed
+ *      `string`, does not compile. tests/fixtures/gate13/ holds each escape the old
+ *      scanner had to chase as a `// @ts-expect-error` line, compiled here with
+ *      src/'s options: a directive that stops erroring fails the compile.
+ *   3. A runtime net for what types cannot see (a cast, an `any` receiver):
+ *      `MindbodyApiClient` and the tests' `SpecValidatingClient` throw on a paged
+ *      GET without `Limit` and `Offset`, before anything is sent.
+ *   4. No other way out: no `axios` or `fetch(` in src/ or scripts/ outside
+ *      src/api/, scripts/update-spec.ts and scripts/mb-auth-check.ts (a read-only
+ *      diagnostic that sends each credential on its own). Allowed anywhere: a
+ *      type-only axios import, and a call to a literal loopback `/health` URL
+ *      (the spec has no `/health`, so no Mindbody read can ride it).
+ *   5. Rule 6: shell and PowerShell scripts carry no network client, except the
+ *      sidecars' own loopback lines (`LOOPBACK_LINES`).
  *
- *   - `fetchAllPages(<client>, <path>, …)`, however it is imported or aliased
- *     (`import { fetchAllPages as pageAll }`, `paging.fetchAllPages(…)`);
- *   - `<receiver>.get(<path>, …)`, `<receiver>?.get(…)`, `<receiver>['get'](…)`
- *     and `(<receiver>.get as any)(…)`, on any receiver whose type is not a
- *     known benign one. The path is resolved by type, so a hoisted
- *     `const PATH = '/class/classes'` counts as the literal it is;
- *   - the global `fetch(<url>)` (scripts) and a bare `axios(…)`: a Mindbody URL
- *     or '/…' path is a call site like a `.get`; the public spec document
- *     (`/swagger/doc`) is not a site read; a URL that is not a literal fails;
- *   - when the path does not resolve to a literal starting with '/', the call
- *     cannot be classified, so it fails rule 5 rather than escape the scan; the
- *     same goes for any `.request(…)` and for `.get` / `.request` / `fetchAllPages`
- *     taken as a value (`const g = client.get`, `client.get.bind(client)`).
+ * Known accepted escapes: hand-rolled paging that passes `Limit` and `Offset`
+ * itself; a receiver typed `any` (caught by the runtime net only on lines that run).
  *
- * The scanner itself lives in tests/support/api-call-scanner.ts, shared with
- * `bun run spec:coverage`; the rules below are this gate's own.
- *
- * Benign receivers (BENIGN_RECEIVER_TYPES in that module) are the types whose `.get` is a keyed
- * lookup, never an HTTP read: `Map`, `URLSearchParams`, `Headers` and this repo's
- * own TTL caches. Fail-closed: a receiver typed `any`, an axios object, or any
- * type not on that list is treated as a possible Mindbody client. So a path-keyed
- * `routeTable.get('/class/classes')` on a `Map` is ignored on purpose, while the
- * same call on a renamed client, an aliased import or `this.mindbody` is not.
- * Two structural exemptions, both located by parsing rather than by line number:
- * the request issued inside the body of `fetchAllPages` itself, and the
- * forwarding calls inside the body of `class MindbodyApiClient` (the HTTP wrapper
- * whose `.get()` hands the path to axios; its own call sites are what the scan
- * checks).
- *
- * Code outside the TypeScript roots cannot be parsed: rule 6 holds shell and
- * PowerShell scripts under scripts/ to "no network client or absolute URL on a
- * non-comment line", except for the sidecars' own loopback lines (`LOOPBACK_LINES`).
- *
- * Every rule is its own test, and its failure message lists every offender as
- * `file:line → path`. The suite prints `GATE13_PAGINATION_RESULT sites=N
- * violations=M` from afterAll, consumed by scripts/check-gates.sh. The line is
- * printed only when the scan itself completed, so a crash is fail-closed.
- *
- * The scanner self-test runs the same scanner over tests/fixtures/gate13/, which
- * sits outside every scan root: one fixture per known escape asserts the gate
- * goes red on it.
+ * Every check is registered through `check()`. afterAll prints
+ * `GATE13_PAGINATION_CHECKS passed=N total=M`, which scripts/check-gates.sh
+ * requires, with passed == total and total at its floor, so the gate fails if
+ * these checks stop running or are deleted.
  */
 import { afterAll, describe, expect, it } from "bun:test";
-import { readFileSync } from "fs";
-import { join } from "path";
-import {
-  type CallSite,
-  type SpecGet,
-  type Unresolved,
-  createProgram,
-  listFiles,
-  listSourceFiles,
-  loadSpecGets,
-  normalisePath,
-  relPosix,
-  ROOT,
-  scanFile,
-  scanFiles,
-} from "./support/api-call-scanner.js";
+import { spawnSync } from "child_process";
+import { readdirSync, readFileSync } from "fs";
+import { join, relative, resolve, sep } from "path";
+import { fetchAllPages, MindbodyApiClient } from "../src/api/client.js";
+import { PAGED_GET_PATHS, POST_PATHS, SINGLE_GET_PATHS } from "../src/api/specPaths.js";
+import { renderSpecPaths, SPEC_PATHS_FILE } from "../scripts/update-spec.js";
+import { SpecValidatingClient } from "./spec-validating-client.js";
 
-/**
- * Every directory the scan covers, with the tsconfig its imports resolve under
- * and `minSites`, the number of API GET call sites it holds today. Add a root
- * here, never an exemption.
- *
- * `minSites` is a per-root floor, not an exact count: adding endpoints raises the
- * real number freely, but a broken scanner that finds nothing (or a fraction, or
- * loses one root) cannot pass vacuously, and a call site that is deleted or
- * turned into a read the scanner cannot see drops a root below its floor.
- *
- * How the numbers were obtained: run `bun test tests/pagination-gate.test.ts` and
- * read the `GATE13_PAGINATION_ROOTS` line it prints (found/floor per root), 2026-11-15:
- *
- *   src/            45 — 42 `fetchAllPages` calls + 3 single GETs to the
- *                        non-paginated /class/classvisits, /site/activationcode
- *                        and /client/clientcompleteinfo. (46 until issue #20
- *                        folded the two /client/clientschedule reads in
- *                        enrollmentManagement.ts into one `fetchClientSchedule`.)
- *   scripts/         0 — holds no Mindbody read; rule 4 still requires it to be scanned
- *
- * Revisit when the line shows found != floor: lower a floor only when call sites
- * are genuinely removed. The floor going stale is itself a failure (rule 4,
- * ROOT_FLOOR_SLACK), so it cannot quietly drift 10 sites behind, as 58 did.
- */
-const SCAN_ROOTS = [
-  { dir: join(ROOT, "src"), tsconfig: join(ROOT, "tsconfig.json"), minSites: 45 },
-  { dir: join(ROOT, "scripts"), tsconfig: join(ROOT, "tsconfig.json"), minSites: 0 }, // .ts only; .sh is rule 6
-];
-/** How far above its floor a root may sit before the floor counts as stale and must be raised. */
-const ROOT_FLOOR_SLACK = 5;
+const ROOT = resolve(import.meta.dir, "..");
 const FIXTURE_DIR = join(ROOT, "tests/fixtures/gate13");
+const spec = JSON.parse(readFileSync(join(ROOT, "docs/openapi.json"), "utf-8"));
+const GUARD = /without Limit and Offset/;
 
-/**
- * Code outside the TypeScript roots that the scanner cannot parse: shell and PowerShell
- * scripts under scripts/. Rule 6 holds them to "no network client", the explicit counterpart of the roots.
- */
-function listUnparsedCode(root: string): string[] {
-  return listFiles(join(root, "scripts"), (name) => name.endsWith(".sh") || name.endsWith(".ps1"));
+let registered = 0;
+let passed = 0;
+/** `it`, counted: the sentinel tells the gate runner how many checks ran and passed. */
+function check(name: string, fn: () => unknown | Promise<unknown>, timeout?: number) {
+  registered += 1;
+  it(name, async () => {
+    await fn();
+    passed += 1;
+  }, timeout);
 }
+
+/** Files under `dir` (recursive), as repo-relative POSIX paths, filtered by name. */
+function listFiles(dir: string, keep: (name: string) => boolean): string[] {
+  return readdirSync(join(ROOT, dir), { recursive: true, encoding: "utf-8" })
+    .map((f) => `${dir}/${f.split("\\").join("/")}`)
+    .filter((f) => keep(f) && !f.includes("/node_modules/"))
+    .sort();
+}
+
+// ── Rule 4: no network client in TypeScript outside the transport ─────────────
+
+const CODE_FILE = /\.(?:ts|tsx|js|mjs|cjs)$/;
+/** Where a network client is allowed: the transport, the spec fetcher and the per-credential auth probe. */
+const isExempt = (rel: string) => rel.startsWith("src/api/") || rel === "scripts/update-spec.ts" || rel === "scripts/mb-auth-check.ts";
+const NETWORK_CALL = /\baxios\b|\bfetch\s*\(/;
+/** `import type { … } from 'axios'`, or `import { type A, type B } from 'axios'`: erased at compile time. */
+const AXIOS_NAMED_IMPORT = /\bimport\s+(type\s+)?\{([^}]*)\}\s*from\s*(['"])axios\3\s*;?/g;
+/** A call to a literal loopback `/health` URL: host 127.0.0.1, localhost or [::1], optional numeric port, nothing after. */
+const LOOPBACK_HEALTH_CALL =
+  /\b(?:fetch|axios(?:\.(?:get|head|request))?)\s*\(\s*(['"`])https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/health\1\s*(?=[,)])/g;
+
+/** Blank a matched span but keep its newlines, so line numbers still point at the source. */
+const blank = (span: string) => span.replace(/[^\n]/g, "");
+
+/** `rel:line → text` for every network client in a TypeScript or JavaScript file. */
+export function codeNetworkOffenders(rel: string, text: string): string[] {
+  if (isExempt(rel)) return [];
+  const live = text
+    .replace(/\/\*[\s\S]*?\*\//g, blank)
+    .replace(/^\s*\/\/.*$/gm, "")
+    .replace(AXIOS_NAMED_IMPORT, (m, typeKw: string | undefined, names: string) =>
+      typeKw || names.split(",").every((n) => n.trim() === "" || /^type\s/.test(n.trim())) ? blank(m) : m
+    )
+    .replace(LOOPBACK_HEALTH_CALL, blank);
+  return live.split("\n").flatMap((line, i) => (NETWORK_CALL.test(line) ? [`${rel}:${i + 1} → ${line.trim()}`] : []));
+}
+
+const codeFiles = [...listFiles("src", (f) => CODE_FILE.test(f)), ...listFiles("scripts", (f) => CODE_FILE.test(f))];
+
+// ── Rule 5: shell and PowerShell scripts ──────────────────────────────────────
 
 /** A network client or an absolute URL on any non-comment line. A comment cannot run, so full-line comments are skipped. */
 const NETWORK_CLIENT =
@@ -146,197 +131,140 @@ function networkOffenders(files: string[]): string[] {
   return out;
 }
 
-function scan() {
-  const specGets = loadSpecGets();
-  const sites: CallSite[] = [];
-  const unresolved: Unresolved[] = [];
-  const fileCounts: number[] = [];
-  for (const root of SCAN_ROOTS) {
-    const files = listSourceFiles(root.dir);
-    const found = scanFiles(files, root.tsconfig);
-    fileCounts.push(files.length);
-    sites.push(...found.sites);
-    unresolved.push(...found.unresolved);
+/** Shell and PowerShell scripts under scripts/, which `tsc` cannot read. */
+const listUnparsedCode = () => listFiles("scripts", (f) => f.endsWith(".sh") || f.endsWith(".ps1")).map((f) => join(ROOT, f));
+const relPosix = (from: string, to: string) => relative(from, to).split(sep).join("/");
+
+describe("Gate 13: spec paths are generated", () => {
+  check("src/api/specPaths.ts matches docs/openapi.json (run `bun run spec:paths` if not)", () => {
+    expect(readFileSync(SPEC_PATHS_FILE, "utf-8")).toBe(renderSpecPaths(spec));
+  });
+
+  check("classifies paging from request.limit + request.offset, and lowercases every path", () => {
+    expect(PAGED_GET_PATHS).toContain("/class/classes");
+    expect(PAGED_GET_PATHS).toContain("/class/courses"); // getCoursesRequest.limit/offset
+    expect(SINGLE_GET_PATHS).toContain("/class/classvisits");
+    expect(SINGLE_GET_PATHS).toContain("/site/activationcode");
+    expect(POST_PATHS).toContain("/crosssite/copycreditcard"); // /crossSite/ in the spec
+    expect(PAGED_GET_PATHS.length).toBeGreaterThan(40);
+    for (const p of [...PAGED_GET_PATHS, ...SINGLE_GET_PATHS, ...POST_PATHS]) expect(p).toBe(p.toLowerCase());
+  });
+});
+
+describe("Gate 13: the type checker refuses every escape", () => {
+  /** Escapes the types cannot see; each has its own named check below instead. */
+  const notTyped = ["escape-cast-call.ts", "escape-fetch-dynamic.ts", "escape-fetch-mindbody.ts"];
+
+  check("tests/fixtures/gate13 compiles under src/'s options, every @ts-expect-error used", () => {
+    const tsc = spawnSync(join(ROOT, "node_modules/.bin/tsc"), ["-p", join(FIXTURE_DIR, "tsconfig.json")], { cwd: ROOT, encoding: "utf-8" });
+    expect(tsc.stdout + tsc.stderr).toBe("");
+    expect(tsc.status).toBe(0);
+  }, 60_000);
+
+  check("each typed escape fixture carries a @ts-expect-error, so the compile above is not vacuous", () => {
+    const typed = readdirSync(FIXTURE_DIR).filter((f) => /^(escape-|still-caught)/.test(f) && !notTyped.includes(f));
+    expect(typed.length).toBeGreaterThanOrEqual(8);
+    for (const f of typed) expect(readFileSync(join(FIXTURE_DIR, f), "utf-8"), f).toContain("// @ts-expect-error");
+    expect(readFileSync(join(FIXTURE_DIR, "still-caught.ts"), "utf-8").match(/@ts-expect-error/g)!.length).toBeGreaterThanOrEqual(7);
+  });
+});
+
+describe("Gate 13: runtime net", () => {
+  const client = new MindbodyApiClient({ apiUrl: "http://127.0.0.1:1", retryDelayMs: 1 });
+  const untypedGet = (c: { get: unknown }, url: string, config?: unknown) => (c.get as any).call(c, url, config);
+
+  check("MindbodyApiClient refuses a paged GET without Limit and Offset, before sending", async () => {
+    await expect(untypedGet(client, "/class/classes")).rejects.toThrow(GUARD);
+    await expect(untypedGet(client, "/Class/Classes/")).rejects.toThrow(GUARD);
+    await expect(untypedGet(client, "/class/classes", { params: { Limit: 200 } })).rejects.toThrow(GUARD);
+  });
+
+  check("MindbodyApiClient lets fetchAllPages and non-paged GETs through the net", async () => {
+    // No credentials and no server: these fail later, at auth or the socket, never at the guard.
+    const paged = await fetchAllPages(client, "/class/classes", {}, "Classes").catch((e: Error) => e);
+    const single = await client.get("/class/classvisits").catch((e: Error) => e);
+    for (const outcome of [paged, single]) expect(String(outcome)).not.toMatch(GUARD);
+  });
+
+  check("SpecValidatingClient refuses the same GET, and serves fetchAllPages", async () => {
+    const validator = new SpecValidatingClient(spec, { Classes: [{ Id: 1 }] });
+    await expect(untypedGet(validator, "/class/classes")).rejects.toThrow(GUARD);
+    expect((await fetchAllPages(validator, "/class/classes", {}, "Classes")).items).toEqual([{ Id: 1 }]);
+  });
+
+  check("goes red on escape-cast-call.ts: (client.get as any)('/class/classes')", async () => {
+    const { readClasses } = await import("./fixtures/gate13/escape-cast-call.js");
+    await expect(readClasses()).rejects.toThrow(GUARD);
+  });
+});
+
+describe("Gate 13: no network client outside the transport", () => {
+  check("src/ and scripts/ carry none", () => {
+    // Not vacuous: both roots are read, including the exempt files.
+    expect(codeFiles).toEqual(expect.arrayContaining(["src/tools/cancelBooking.ts", "src/api/client.ts", "scripts/update-spec.ts", "scripts/check.ts"]));
+    expect(codeFiles.flatMap((f) => codeNetworkOffenders(f, readFileSync(join(ROOT, f), "utf-8")))).toEqual([]);
+  });
+
+  check("flags axios and fetch in src/tools/, and allows them in the transport and the two exempt scripts", () => {
+    const lines = ["import axios from 'axios';", "await fetch('https://api.mindbodyonline.com/public/v6/class/classes');"];
+    for (const line of lines) {
+      expect(codeNetworkOffenders("src/tools/x.ts", line)).toHaveLength(1);
+      expect(codeNetworkOffenders("scripts/x.ts", line)).toHaveLength(1);
+      for (const exempt of ["src/api/x.ts", "scripts/update-spec.ts", "scripts/mb-auth-check.ts"]) expect(codeNetworkOffenders(exempt, line)).toEqual([]);
+    }
+  });
+
+  check("allows a literal loopback /health call, nothing else on loopback or built at runtime", () => {
+    const ok = [
+      'await fetch("http://127.0.0.1:8080/health");',
+      "await fetch('http://localhost/health', { method: 'GET' });",
+      "await fetch(`http://[::1]:3000/health`);",
+      'await axios.get("http://127.0.0.1:8080/health");',
+    ];
+    const refused = [
+      'await fetch("http://127.0.0.1:8080/mcp");',
+      'await fetch("http://127.0.0.1.evil.test/health");',
+      'await fetch("http://127.0.0.1@evil.test/health");',
+      'await fetch("http://127.0.0.1:8080/health/x");',
+      "await fetch(`http://127.0.0.1:${port}/health`);",
+      "await fetch(url);",
+      'await fetch("http://127.0.0.1:8080/health"); await fetch(url);',
+    ];
+    for (const line of ok) expect(codeNetworkOffenders("src/x.ts", line), line).toEqual([]);
+    for (const line of refused) expect(codeNetworkOffenders("src/x.ts", line), line).toHaveLength(1);
+  });
+
+  check("allows a type-only axios import, refuses any import that brings a value", () => {
+    const ok = [
+      "import type { AxiosRequestConfig } from 'axios';",
+      "import { type AxiosRequestConfig } from 'axios';",
+      'import type {\n  AxiosInstance,\n  AxiosRequestConfig,\n} from "axios";',
+      "// axios in a comment\n/* fetch(url) */",
+    ];
+    const refused = ["import axios from 'axios';", "import { create } from 'axios';", "import { type AxiosInstance, create } from 'axios';", "const a = await import('axios');"];
+    for (const text of ok) expect(codeNetworkOffenders("src/tools/x.ts", text), text).toEqual([]);
+    for (const text of refused) expect(codeNetworkOffenders("src/tools/x.ts", text), text).toHaveLength(1);
+    expect(codeNetworkOffenders("src/tools/x.ts", "const a = 1;\nimport { create } from 'axios';")[0]).toStartWith("src/tools/x.ts:2 ");
+  });
+
+  for (const fixture of ["escape-fetch-mindbody.ts", "escape-fetch-dynamic.ts"]) {
+    check(`goes red on ${fixture} placed in src/tools/`, () => {
+      expect(codeNetworkOffenders(`src/tools/${fixture}`, readFileSync(join(FIXTURE_DIR, fixture), "utf-8")).length).toBeGreaterThan(0);
+    });
   }
-  return { specGets, sites, unresolved, fileCounts };
-}
-
-const describeSite = (site: CallSite) => `${site.file}:${site.line} → ${site.path} (${site.kind})`;
-
-/** Rules 1, 2, 3 and 5 for a set of scan results (rule 4 is about the real roots only). */
-function classify(specGets: Map<string, SpecGet>, sites: CallSite[], unresolved: Unresolved[]) {
-  return {
-    singleGetOnPaginated: sites.filter((s) => s.kind === "get" && specGets.get(normalisePath(s.path))?.paginated === true),
-    unknownPaths: sites.filter((s) => !specGets.has(normalisePath(s.path))),
-    pagingNonPaginated: sites.filter((s) => s.kind === "fetchAllPages" && specGets.get(normalisePath(s.path))?.paginated === false),
-    unresolved,
-  };
-}
-
-const { specGets, sites, unresolved, fileCounts } = scan();
-const unparsedOffenders = networkOffenders(listUnparsedCode(ROOT));
-
-const { singleGetOnPaginated, unknownPaths, pagingNonPaginated } = classify(specGets, sites, unresolved);
-const rootCounts = SCAN_ROOTS.map((root) => {
-  const prefix = `${relPosix(ROOT, root.dir)}/`;
-  return { prefix, floor: root.minSites, found: sites.filter((site) => site.file.startsWith(prefix)).length };
-});
-const rootsBelowFloor = rootCounts.filter((r) => r.found < r.floor);
-const emptyRoots = rootCounts.filter((_, i) => fileCounts[i] === 0);
-const rootsWithStaleFloor = rootCounts.filter((r) => r.found > r.floor + ROOT_FLOOR_SLACK);
-const violations =
-  singleGetOnPaginated.length +
-  unknownPaths.length +
-  pagingNonPaginated.length +
-  unresolved.length +
-  rootsBelowFloor.length +
-  rootsWithStaleFloor.length +
-  emptyRoots.length +
-  unparsedOffenders.length;
-const describeRoots = () => rootCounts.map((r) => `${r.prefix} found ${r.found}, floor ${r.floor}`).join("; ");
-
-function report(title: string, offenders: string[]): string {
-  return offenders.length === 0 ? "" : `${title}:\n  ${offenders.join("\n  ")}`;
-}
-
-describe("Gate 13 — mandatory pagination", () => {
-  it("rule 1: no paginated endpoint is called with a single .get() (must use fetchAllPages)", () => {
-    expect(
-      report(
-        "Paginated in docs/openapi.json but called with a single GET — use fetchAllPages",
-        singleGetOnPaginated.map(describeSite)
-      )
-    ).toBe("");
-  });
-
-  it("rule 2: every GET path used in src/ exists as a GET in docs/openapi.json", () => {
-    expect(report("GET path not found in docs/openapi.json", unknownPaths.map(describeSite))).toBe("");
-  });
-
-  it("rule 3: fetchAllPages is only used on endpoints the spec paginates", () => {
-    expect(
-      report(
-        "fetchAllPages used on an endpoint with no request.limit/request.offset in docs/openapi.json",
-        pagingNonPaginated.map(describeSite)
-      )
-    ).toBe("");
-  });
-
-  it("rule 4: every scan root holds at least its floor of API GET call sites (no vacuous pass)", () => {
-    expect(specGets.size).toBeGreaterThan(50);
-    expect(sites.some((site) => site.kind === "fetchAllPages")).toBe(true);
-    expect(sites.some((site) => site.kind === "get")).toBe(true);
-    // Checked per root, independently of the total: a root silently dropped
-    // (renamed, moved, filtered out by the file-extension test) or a call site
-    // deleted or turned into an unscannable read must not pass.
-    expect(
-      report("Scan root below its floor", rootsBelowFloor.map((r) => `${r.prefix} found ${r.found}, floor ${r.floor}`)),
-      describeRoots()
-    ).toBe("");
-    // A root with no files to parse (directory renamed, extension filter wrong) is a root not scanned, whatever its floor.
-    expect(report("Scan root with no source files", emptyRoots.map((r) => r.prefix))).toBe("");
-  });
-
-  it(`rule 4: no floor is stale (a root more than ${ROOT_FLOOR_SLACK} sites above its floor needs the floor raised)`, () => {
-    expect(
-      report(
-        "Floor is stale — raise minSites in SCAN_ROOTS to the found count",
-        rootsWithStaleFloor.map((r) => `${r.prefix} found ${r.found}, floor ${r.floor}`)
-      )
-    ).toBe("");
-  });
-
-  it("rule 5: every Mindbody GET call site resolves to a literal path the scanner can check", () => {
-    expect(
-      report("Unresolvable API call site", unresolved.map((u) => `${u.file}:${u.line} → ${u.reason}`))
-    ).toBe("");
-  });
 });
 
-describe("Gate 13 — code outside the scan roots", () => {
-  it("rule 6: shell and PowerShell scripts carry no network client", () => {
-    const files = listUnparsedCode(ROOT);
+describe("Gate 13: shell and PowerShell scripts (rule 6)", () => {
+  check("rule 6: shell and PowerShell scripts carry no network client", () => {
+    const files = listUnparsedCode();
     // Not vacuous: the runner, the live-tier launcher and a PowerShell script are in the list.
     expect(files.map((f) => relPosix(ROOT, f))).toEqual(
       expect.arrayContaining(["scripts/check-gates.sh", "scripts/live-e2e.sh", "scripts/mcp-sidecar.ps1"])
     );
-    expect(report("Network client outside the scan roots", unparsedOffenders)).toBe("");
-  });
-});
-
-describe("Gate 13 — scanner self-test", () => {
-  // The scanner run over tests/fixtures/gate13/ (outside every scan root, so the
-  // real gate never sees them). A regression in the scanner shows up here, not
-  // only as a silently lower site count.
-  const fixtureProgram = createProgram(listSourceFiles(FIXTURE_DIR), join(ROOT, "tsconfig.json"));
-  const scanFixture = (name: string) => {
-    const found: CallSite[] = [];
-    const bad: Unresolved[] = [];
-    scanFile(fixtureProgram, join(FIXTURE_DIR, name), found, bad);
-    return { found, bad, tally: classify(specGets, found, bad) };
-  };
-  const lines = (items: { line: number }[]) => items.map((i) => i.line).sort((a, b) => a - b);
-
-  // One fixture per way a Mindbody read used to slip past the scanner: each must fail the gate.
-  const escapes: Array<[fixture: string, rule: "rule 1" | "rule 5"]> = [
-    ["escape-renamed-receiver.ts", "rule 1"], // api.get(HOISTED_PATH) on a renamed parameter
-    ["escape-renamed-receiver-dynamic.ts", "rule 5"], // c.get(`/class/${id}`)
-    ["escape-aliased-import.ts", "rule 1"], // import { mindbodyClient as mb }
-    ["escape-this-mindbody.ts", "rule 5"], // this.mindbody.get(path)
-    ["escape-computed-member.ts", "rule 1"], // client['get']('/class/classes')
-    ["escape-cast-call.ts", "rule 1"], // (client.get as any)('/class/classes')
-    ["escape-method-reference.ts", "rule 5"], // client.get.bind(client)
-    ["escape-pager-as-value.ts", "rule 5"], // const page = fetchAllPages
-    ["escape-fetch-mindbody.ts", "rule 1"], // fetch(HOISTED_MINDBODY_URL), as a script would
-    ["escape-fetch-dynamic.ts", "rule 5"], // fetch(url)
-  ];
-  for (const [fixture, rule] of escapes) {
-    it(`goes red on ${fixture} (${rule})`, () => {
-      const { tally } = scanFixture(fixture);
-      const offenders = rule === "rule 1" ? tally.singleGetOnPaginated : tally.unresolved;
-      expect(offenders.length, `${fixture} must be flagged under ${rule}`).toBeGreaterThan(0);
-    });
-  }
-
-  it("keeps catching the forms it always caught", () => {
-    const { found, bad, tally } = scanFixture("still-caught.ts");
-    // axios.get, client?.get, and a receiver-newline-then-.get on a paginated path.
-    expect(lines(tally.singleGetOnPaginated)).toEqual([5, 6, 8]);
-    // fetchAllPages imported as `pageAll`, on a path the spec does not paginate.
-    expect(lines(tally.pagingNonPaginated)).toEqual([9]);
-    // client.get(dynamicPath)
-    expect(lines(bad)).toEqual([10]);
-    expect(found).toHaveLength(4);
+    expect(report("Network client outside the scan roots", networkOffenders(files))).toBe("");
   });
 
-  it("finds multi-line, generic and chained calls and ignores comments", () => {
-    const { found, bad } = scanFixture("ok-forms.ts");
-    expect(found.map((s) => [s.kind, s.line, s.path])).toEqual([
-      ["fetchAllPages", 5, "/site/locations"],
-      ["get", 11, "/class/classvisits"],
-      ["get", 13, "/site/activationcode"],
-      ["get", 14, "/site/sites"],
-    ]);
-    expect(bad).toEqual([]);
-  });
-
-  it("ignores path-keyed lookups on a Map or a cache (the routeTable.get('/class/classes') false positive)", () => {
-    const { found, bad } = scanFixture("ok-route-table.ts");
-    expect([found, bad]).toEqual([[], []]);
-  });
-
-  it("exempts the transport: the body of fetchAllPages and of class MindbodyApiClient, found by parsing", () => {
-    const { found, bad } = scanFixture("ok-exempt-wrapper.ts");
-    expect(found.map((s) => [s.kind, s.path])).toEqual([["get", "/site/activationcode"]]); // the wrapper's caller is still scanned
-    expect(bad).toEqual([]);
-  });
-
-  it("does not treat fetching the public spec document as a site read", () => {
-    const { found, bad } = scanFixture("ok-fetch-swagger.ts");
-    expect([found, bad]).toEqual([[], []]);
-  });
-
-  it("rule 6 detector: flags a network client on a live line, ignores comments", () => {
+  check("rule 6 detector: flags a network client on a live line, ignores comments", () => {
     const dir = require("fs").mkdtempSync(join(require("os").tmpdir(), "gate13-sh-"));
     const quiet = join(dir, "quiet.sh");
     const loud = join(dir, "loud.sh");
@@ -350,7 +278,7 @@ describe("Gate 13 — scanner self-test", () => {
     }
   });
 
-  it("rule 6 detector: allows only the sidecars' loopback lines, refuses everything else", () => {
+  check("rule 6 detector: allows only the sidecars' loopback lines, refuses everything else", () => {
     const dir = require("fs").mkdtempSync(join(require("os").tmpdir(), "gate13-loop-"));
     const allowed = join(dir, "allowed.sh");
     const refused = join(dir, "refused.sh");
@@ -387,33 +315,13 @@ describe("Gate 13 — scanner self-test", () => {
       require("fs").rmSync(dir, { recursive: true, force: true });
     }
   });
-
-  it("scans .tsx files too", () => {
-    const dir = require("fs").mkdtempSync(join(require("os").tmpdir(), "gate13-tsx-"));
-    const tmp = join(dir, "page.tsx");
-    require("fs").writeFileSync(tmp, "declare const client: any;\nexport const x = async () => client.get<any>('/class/classes');\n");
-    require("fs").writeFileSync(join(dir, "types.d.ts"), "declare const y: number;\n");
-    try {
-      expect(listSourceFiles(dir)).toEqual([tmp]); // .tsx is listed, .d.ts is not
-      const { sites: found } = scanFiles([tmp], join(ROOT, "tsconfig.json"));
-      expect(found.map((s) => s.path)).toEqual(["/class/classes"]);
-    } finally {
-      require("fs").rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("classifies spec pagination from request.limit + request.offset", () => {
-    expect(specGets.get("/class/classes")?.paginated).toBe(true);
-    expect(specGets.get("/class/courses")?.paginated).toBe(true); // getCoursesRequest.limit/offset
-    expect(specGets.get("/class/classvisits")?.paginated).toBe(false);
-    expect(specGets.get("/site/activationcode")?.paginated).toBe(false);
-    expect(specGets.has("/client/clientenrollments")).toBe(false);
-  });
 });
+
+function report(title: string, offenders: string[]): string {
+  return offenders.length === 0 ? "" : `${title}:\n  ${offenders.join("\n  ")}`;
+}
 
 afterAll(() => {
   // Consumed by scripts/check-gates.sh (Gate 13). Keep the two in step.
-  console.log(`GATE13_PAGINATION_RESULT sites=${sites.length} violations=${violations}`);
-  // Informational, for recounting the floors (not parsed by the runner).
-  console.log(`GATE13_PAGINATION_ROOTS ${rootCounts.map((r) => `${r.prefix}=${r.found}/${r.floor}`).join(" ")} (found/floor)`);
+  console.log(`GATE13_PAGINATION_CHECKS passed=${passed} total=${registered}`);
 });

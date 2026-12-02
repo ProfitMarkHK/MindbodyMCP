@@ -78,6 +78,7 @@
     "prepublishOnly": "npm run build",
     "prepare": "node -e \"if(require('fs').existsSync('.git'))require('child_process').spawnSync('git',['config','core.hooksPath','.githooks'],{stdio:'inherit'})\"",
     "spec:update": "bun run scripts/update-spec.ts",
+    "spec:paths": "bun run scripts/update-spec.ts --paths-only",
     "spec:coverage": "bun run scripts/spec-coverage.ts"
   },
   "dependencies": {
