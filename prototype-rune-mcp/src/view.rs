@@ -136,7 +136,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                  pick: fn(&mut State) -> &mut rune::TextEdit,
                  secure: bool,
                  icon_ref: &'static rune::Icon| {
-        let mut input = text_input(value, style).on_edit(pick).label(label);
+        // `text_input` draws in white unless a colour is set, and the card surface follows the
+        // theme: without `ink` the typed text is white-on-white in light mode and invisible.
+        let mut input = text_input(value, style)
+            .on_edit(pick)
+            .label(label)
+            .color(ink);
         if secure {
             input = input.secure();
         }
@@ -475,4 +480,48 @@ fn kit_switch(
         .hover(oklch(1.0, 0.0, 0.0).alpha(0.08)) // smooth hover overlay + spring
         .on_press(on_press)
         .child(knob)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::view;
+    use crate::State;
+    use rune::{Color, Env, Runtime};
+
+    fn textbox_inks(dark: bool) -> Vec<Color> {
+        let mut rt = Runtime::new(
+            State::new(false),
+            view,
+            (560.0, 1400.0),
+            Env::new(dark, 1.0),
+        );
+        rt.frame(0.0);
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.role == "textbox")
+            .map(|e| e.text_color.expect("a text input draws with a colour"))
+            .collect()
+    }
+
+    /// #140: `text_input` defaults to white, so on the light theme's near-white card the typed
+    /// text was invisible. Every field must draw in the theme's ink instead.
+    #[test]
+    fn text_inputs_draw_in_the_theme_ink() {
+        let light = textbox_inks(false);
+        assert_eq!(light.len(), 4, "four credential fields");
+        for c in light {
+            assert!(
+                c.r < 0.5 && c.g < 0.5 && c.b < 0.5,
+                "light-theme ink is dark: {c:?}"
+            );
+        }
+        let dark = textbox_inks(true);
+        assert_eq!(dark.len(), 4, "four credential fields");
+        for c in dark {
+            assert!(
+                c.r > 0.5 && c.g > 0.5 && c.b > 0.5,
+                "dark-theme ink is light: {c:?}"
+            );
+        }
+    }
 }
