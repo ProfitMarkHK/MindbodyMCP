@@ -1,26 +1,3 @@
-/**
- * Site-catalogue tools driven through docs/openapi.json.
- *
- * Every fixture here is SHAPED LIKE THE SPEC: each row carries only property
- * names the matching definition actually declares (`Site`, `Location`,
- * `SessionType`, `Staff`), with no field the API does not have — no `ESI`, no
- * `TotalLocations`, no `BusinessHours`, no `DefaultTimeLengthType`, no
- * `isMale`. A tool that reaches for one of those now reads `undefined` and the
- * field-by-field assertions below fail, which is the point: the phantom fields
- * used to be mapped as if they existed, so nothing here looked wrong.
- *
- * All requests go through `SpecValidatingClient`, which rejects any query
- * parameter docs/openapi.json does not define for that path. That is what proves
- * the request shapes below (plural `SessionTypeIds`/`LocationIds`, the singular
- * `SessionTypeId`/`LocationId`, and the fact that `getStaff` sends no
- * `IncludeInactive`) rather than the assertions on
- * the recorded params proving them twice over.
- *
- * One fixture carries every list key a tool here can read (`Sites`, `Locations`,
- * `SessionTypes`, `StaffMembers`, `Programs`, `Resources`) because several of
- * these tools make more than one call — `getSitesTool` reads `/site/sites` and
- * then `/site/locations` — and `fetchAllPages` picks one list key per path.
- */
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "fs";
 import { resolve } from "path";
@@ -46,9 +23,6 @@ function emptyCache() {
   return new SimpleCache(5);
 }
 
-// ── Spec-shaped fixtures ──────────────────────────────────────────────────────
-
-/** `Site`, exactly the properties `Mindbody.PublicApi.Dto.Models.V6.Site` declares. */
 const SITE = {
   Id: -99,
   Name: "Sandbox Studio",
@@ -75,7 +49,6 @@ const SITE = {
   PerStaffPricing: false,
 };
 
-/** `Location`: `AdditionalImageURLs` is string[], `Amenities` is {Id, Name}. */
 const LOCATION = {
   Id: 1,
   Name: "Main Studio",
@@ -105,7 +78,6 @@ const LOCATION = {
 
 const SECOND_LOCATION = { ...LOCATION, Id: 2, Name: "Annex", AdditionalImageURLs: [], Amenities: [] };
 
-/** `SessionType`: the fourteen documented properties, no `DefaultTimeLengthType`. */
 const SESSION_TYPE = {
   Id: 9,
   Name: "Personal Training",
@@ -123,7 +95,6 @@ const SESSION_TYPE = {
   Type: "Appointment",
 };
 
-/** `Staff`: `IsMale`, capitalised. */
 const STAFF = {
   Id: 4,
   FirstName: "Ada",
@@ -163,8 +134,7 @@ const PROGRAM = {
 
 const RESOURCE = { Id: 77, Name: "Studio A" };
 
-/** Every list key a tool in this file reads, with a matching TotalResults. */
-function fixture(overrides: Record<string, unknown[]> = {}) {
+function fixtureWithEveryListKey(overrides: Record<string, unknown[]> = {}) {
   const lists: Record<string, unknown[]> = {
     Sites: [SITE],
     Locations: [LOCATION],
@@ -190,21 +160,13 @@ const LIST_KEY_BY_URL: Record<string, string> = {
   "/site/resources": "Resources",
 };
 
-/**
- * Records every request, still validating each one against the spec.
- *
- * `pageCap` makes this client behave like a server that silently serves fewer
- * rows than the requested `Limit` while still reporting the full `TotalResults`,
- * which is how a paged read proves it kept paging. Parameters left `undefined`
- * are dropped from the record, because that is what axios puts on the wire.
- */
-class RecordingClient implements IMindbodyClient {
+class WireRecordingClient implements IMindbodyClient {
   readonly calls: Array<{ url: string; params: Record<string, unknown> | undefined }> = [];
 
   constructor(
     private readonly inner: SpecValidatingClient,
     private readonly failUrl?: string,
-    private readonly pageCap = Number.POSITIVE_INFINITY,
+    private readonly silentServerPageCap = Number.POSITIVE_INFINITY,
     private readonly fixtureValue: Record<string, unknown> = {}
   ) {}
 
@@ -217,16 +179,14 @@ class RecordingClient implements IMindbodyClient {
     this.record(url, config?.params as Record<string, unknown> | undefined);
     if (url === this.failUrl) throw new Error(`stubbed failure: GET ${url}`);
     let page = await this.inner.get<any>(url, config);
-    // One shared body serves every endpoint, so its TotalResults can only be right
-    // for the longest list. Report each endpoint's own count, as Mindbody does.
-    const ownRows = this.fixtureValue[LIST_KEY_BY_URL[url] ?? ""];
-    if (Array.isArray(ownRows) && page?.PaginationResponse) {
-      page = { ...page, PaginationResponse: { ...page.PaginationResponse, TotalResults: ownRows.length } };
+    const thisEndpointsOwnRows = this.fixtureValue[LIST_KEY_BY_URL[url] ?? ""];
+    if (Array.isArray(thisEndpointsOwnRows) && page?.PaginationResponse) {
+      page = { ...page, PaginationResponse: { ...page.PaginationResponse, TotalResults: thisEndpointsOwnRows.length } };
     }
-    if (page === null || typeof page !== "object" || !Number.isFinite(this.pageCap)) return page as T;
+    if (page === null || typeof page !== "object" || !Number.isFinite(this.silentServerPageCap)) return page as T;
     const capped: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(page)) {
-      capped[key] = Array.isArray(value) ? value.slice(0, this.pageCap) : value;
+      capped[key] = Array.isArray(value) ? value.slice(0, this.silentServerPageCap) : value;
     }
     return capped as T;
   }
@@ -244,7 +204,6 @@ class RecordingClient implements IMindbodyClient {
     this.calls.push({ url, params: onTheWire });
   }
 
-  /** Query parameters of the n-th request to `url` (default: the first). */
   paramsFor(url: string, index = 0): Record<string, unknown> | undefined {
     return this.calls.filter((call) => call.url === url)[index]?.params;
   }
@@ -254,15 +213,13 @@ class RecordingClient implements IMindbodyClient {
   }
 }
 
-function recording(fixtureValue: unknown = fixture(), failUrl?: string, pageCap?: number): RecordingClient {
-  return new RecordingClient(makeClient(fixtureValue), failUrl, pageCap, fixtureValue as Record<string, unknown>);
+function recording(fixtureValue: unknown = fixtureWithEveryListKey(), failUrl?: string, silentServerPageCap?: number): WireRecordingClient {
+  return new WireRecordingClient(makeClient(fixtureValue), failUrl, silentServerPageCap, fixtureValue as Record<string, unknown>);
 }
 
-// ── C-26 · getSitesTool ───────────────────────────────────────────────────────
-
-describe("getSitesTool — reads only fields the Site model has", () => {
+describe("getSitesTool (C-26) — reads only fields the Site model has", () => {
   it("maps every documented Site property and derives totalLocations from the locations list", async () => {
-    const client = recording(fixture({ Locations: [LOCATION, SECOND_LOCATION] }));
+    const client = recording(fixtureWithEveryListKey({ Locations: [LOCATION, SECOND_LOCATION] }));
 
     const result = await getSitesTool("-99", client, emptyCache());
 
@@ -282,10 +239,10 @@ describe("getSitesTool — reads only fields the Site model has", () => {
       acceptsAmex: true,
       contactEmail: "studio@example.invalid",
       taxInclusivePrices: false,
-      currency: "USD", // Site.CurrencyIsoCode, not a `Currency` property
+      currency: "USD",
       countryCode: "US",
       timeZone: "America/Los_Angeles",
-      totalLocations: 2, // counted from GET /site/locations, not read from Site
+      totalLocations: 2,
     });
   });
 
@@ -306,29 +263,25 @@ describe("getSitesTool — reads only fields the Site model has", () => {
 
     expect(client.countFor("/site/sites")).toBeGreaterThan(0);
     expect(client.countFor("/site/locations")).toBe(1);
-    // One cache, one entry: the count the site record reports is the very same
-    // 'locations' entry getLocationsTool reads, so calling it next costs no request.
     const locations = await getLocationsTool(client, cache);
-    expect(client.countFor("/site/locations")).toBe(1);
+    expect(client.countFor("/site/locations"), "the site record's count and getLocationsTool share one cache entry, so the second read costs no request").toBe(1);
     expect(locations.totalLocations).toBe(1);
   });
 
   it("leaves totalLocations undefined (never 0) when the locations read fails", async () => {
-    const client = recording(fixture(), "/site/locations");
+    const client = recording(fixtureWithEveryListKey(), "/site/locations");
 
     const result = await getSitesTool("-99", client, emptyCache());
 
     expect(client.countFor("/site/locations")).toBe(1);
-    // Fails open: the rest of the site record still comes back …
-    expect(result.site?.currency).toBe("USD");
+    expect(result.site?.currency, "fails open: the rest of the site record still comes back").toBe("USD");
     expect(result.site?.timeZone).toBe("America/Los_Angeles");
-    // … and a count we could not read is absent, because 0 would be a false claim.
     expect(result.site?.totalLocations).toBeUndefined();
     expect(result.site?.totalLocations).not.toBe(0);
   });
 
   it("still refuses an ambiguous multi-site key instead of guessing", async () => {
-    const client = new RecordingClient(makeClient({
+    const client = new WireRecordingClient(makeClient({
       Sites: [SITE, { ...SITE, Id: 12345, Name: "Second Studio" }],
       PaginationResponse: { RequestedLimit: 200, RequestedOffset: 0, PageSize: 2, TotalResults: 2 },
     }));
@@ -339,8 +292,7 @@ describe("getSitesTool — reads only fields the Site model has", () => {
       const result = await getSitesTool(undefined, client, emptyCache());
       expect(result.site).toBeUndefined();
       expect(result.availableSites?.map((s) => s.id)).toEqual([-99, 12345]);
-      // No site chosen, so no locations read was attempted either.
-      expect(client.countFor("/site/locations")).toBe(0);
+      expect(client.countFor("/site/locations"), "no site chosen, so no locations read was attempted either").toBe(0);
     } finally {
       if (saved === undefined) delete process.env.MINDBODY_SITE_ID;
       else process.env.MINDBODY_SITE_ID = saved;
@@ -348,9 +300,7 @@ describe("getSitesTool — reads only fields the Site model has", () => {
   });
 });
 
-// ── C-27 · getLocationsTool ───────────────────────────────────────────────────
-
-describe("getLocationsTool — image URLs are strings, and a location has no hours", () => {
+describe("getLocationsTool (C-27) — image URLs are strings, and a location has no hours", () => {
   it("maps AdditionalImageURLs onto imageUrls and drops facilities and businessHours", async () => {
     const client = recording();
 
@@ -366,7 +316,7 @@ describe("getLocationsTool — image URLs are strings, and a location has no hou
       address: "1 Loopback Lane",
       address2: "Suite 2",
       city: "Localhost",
-      state: "CA", // Location.StateProvCode
+      state: "CA",
       postalCode: "90000",
       latitude: 34.1,
       longitude: -118.2,
@@ -384,7 +334,7 @@ describe("getLocationsTool — image URLs are strings, and a location has no hou
   });
 
   it("reports an empty image list as an empty list, not as {id: undefined, name: undefined}", async () => {
-    const client = recording(fixture({ Locations: [SECOND_LOCATION] }));
+    const client = recording(fixtureWithEveryListKey({ Locations: [SECOND_LOCATION] }));
 
     const [location] = (await getLocationsTool(client, emptyCache())).locations;
 
@@ -392,10 +342,8 @@ describe("getLocationsTool — image URLs are strings, and a location has no hou
     expect(location.amenities).toEqual([]);
   });
 
-  it("pages the locations list rather than reading page one", async () => {
-    // The server caps every page at one row while still reporting the full
-    // TotalResults, so a caller that stops after the first page is caught.
-    const client = recording(fixture({ Locations: [LOCATION, SECOND_LOCATION] }), undefined, 1);
+  it("pages the locations list rather than reading page one (the server caps each page at one row but reports the full TotalResults)", async () => {
+    const client = recording(fixtureWithEveryListKey({ Locations: [LOCATION, SECOND_LOCATION] }), undefined, 1);
 
     const result = await getLocationsTool(client, emptyCache());
 
@@ -423,9 +371,7 @@ describe("getLocationsTool — image URLs are strings, and a location has no hou
   });
 });
 
-// ── C-28 + D-2 · getResourcesTool ─────────────────────────────────────────────
-
-describe("getResourcesTool — sends only the parameters the path defines", () => {
+describe("getResourcesTool (C-28, D-2) — sends only the parameters the path defines", () => {
   it("maps the observed {Id, Name} rows and sends the documented filters", async () => {
     const client = recording();
 
@@ -450,21 +396,19 @@ describe("getResourcesTool — sends only the parameters the path defines", () =
     await getResourcesTool([1], undefined, undefined, undefined, undefined, client);
 
     const params = client.paramsFor("/site/resources") as Record<string, unknown>;
-    // SessionTypeIds is the one that answers HTTP 500 in the sandbox (D-2).
-    expect("SessionTypeIds" in params).toBe(false);
+    expect("SessionTypeIds" in params, "SessionTypeIds answers HTTP 500 in the sandbox (D-2)").toBe(false);
     expect("LocationId" in params).toBe(false);
     expect("StartDateTime" in params).toBe(false);
     expect("EndDateTime" in params).toBe(false);
-    // A real filter, and an unset one the tool must leave off entirely.
     expect(params.LocationIds).toEqual([1]);
-    expect("ProgramIds" in params).toBe(false);
+    expect("ProgramIds" in params, "an unset filter is left off entirely").toBe(false);
     expect("ResourceIds" in params).toBe(false);
     expect("ScheduleTypes" in params).toBe(false);
     expect("IncludeInactive" in params).toBe(false);
   });
 
   it("D-2: rejects the undocumented SessionTypeIds through spec validation", async () => {
-    const client = makeClient(fixture());
+    const client = makeClient(fixtureWithEveryListKey());
 
     await expect(
       client.get("/site/resources", { params: { SessionTypeIds: [999], Limit: 200, Offset: 0 } })
@@ -473,9 +417,7 @@ describe("getResourcesTool — sends only the parameters the path defines", () =
 
 });
 
-// ── C-29 · getSessionTypesTool ────────────────────────────────────────────────
-
-describe("getSessionTypesTool — drops defaultDurationType, keeps the real fields", () => {
+describe("getSessionTypesTool (C-29) — drops defaultDurationType, keeps the real fields", () => {
   it("maps the fourteen documented SessionType properties", async () => {
     const client = recording();
 
@@ -485,9 +427,9 @@ describe("getSessionTypesTool — drops defaultDurationType, keeps the real fiel
     expect(result.sessionTypes[0]).toEqual({
       id: 9,
       name: "Personal Training",
-      defaultDuration: 60, // DefaultTimeLength
-      staffTimeLength: 75, // StaffTimeLength
-      resourceRequired: true, // ResourceRequired
+      defaultDuration: 60,
+      staffTimeLength: 75,
+      resourceRequired: true,
       numDeducted: 1,
       programId: 3,
       category: "Appointment",
@@ -510,17 +452,14 @@ describe("getSessionTypesTool — drops defaultDurationType, keeps the real fiel
 
     await getSessionTypesTool([3, 4], true, client);
 
-    // Case-insensitive on the wire: `ProgramIds` satisfies `request.programIDs`.
-    expect(client.paramsFor("/site/sessiontypes")).toMatchObject({
+    expect(client.paramsFor("/site/sessiontypes"), "case-insensitive on the wire: ProgramIds satisfies request.programIDs").toMatchObject({
       ProgramIds: [3, 4],
       OnlineOnly: true,
     });
   });
 });
 
-// ── C-30 · getStaffTool ───────────────────────────────────────────────────────
-
-describe("getStaffTool — singular filters, and IsMale capitalised", () => {
+describe("getStaffTool (C-30) — singular filters, and IsMale capitalised", () => {
   it("maps every documented Staff property the tool reads", async () => {
     const client = recording();
 
@@ -543,7 +482,7 @@ describe("getStaffTool — singular filters, and IsMale capitalised", () => {
       country: "GB",
       imageUrl: "https://example.invalid/ada.png",
       bio: "<p>Analytical engine enthusiast</p>",
-      isMale: false, // Staff.IsMale
+      isMale: false,
       appointmentInstructor: true,
       alwaysAllowDoubleBooking: false,
       independentContractor: true,
@@ -560,7 +499,7 @@ describe("getStaffTool — singular filters, and IsMale capitalised", () => {
     expect(client.paramsFor("/staff/staff")).toEqual({
       StaffIds: [4],
       Filters: ["Active"],
-      SessionTypeId: 9, // singular: the API has no plural form and drops it
+      SessionTypeId: 9,
       LocationId: 1,
       StartDateTime: "2026-10-01T09:00:00",
       Limit: 200,
@@ -568,14 +507,11 @@ describe("getStaffTool — singular filters, and IsMale capitalised", () => {
     });
   });
 
-  it("sends no IncludeInactive, because this tool does not expose it", async () => {
+  it("sends no IncludeInactive: /staff/staff documents it, but this tool does not expose it", async () => {
     const client = recording();
 
     await getStaffTool(undefined, undefined, undefined, undefined, undefined, client);
 
-    // `/staff/staff` does document `request.includeInactive`, but exposing it is
-    // outside this tool's remit; what is pinned here is that nothing undocumented
-    // and nothing unintended reaches the wire.
     expect("IncludeInactive" in (client.paramsFor("/staff/staff") as Record<string, unknown>)).toBe(false);
   });
 
@@ -592,7 +528,7 @@ describe("getStaffTool — singular filters, and IsMale capitalised", () => {
   });
 
   it("rejects the plural SessionTypeIds and LocationIds through spec validation", async () => {
-    const client = makeClient(fixture());
+    const client = makeClient(fixtureWithEveryListKey());
 
     await expect(
       client.get("/staff/staff", { params: { SessionTypeIds: [999], Limit: 200, Offset: 0 } })
@@ -603,11 +539,8 @@ describe("getStaffTool — singular filters, and IsMale capitalised", () => {
   });
 });
 
-// ── No phantom reads survive in the tool source ───────────────────────────────
-
 describe("src/tools/siteManagement.ts — no reads of fields that do not exist", () => {
-  /** Code only: comments name the dropped fields on purpose. */
-  const code = readFileSync(resolve(__dirname, "../src/tools/siteManagement.ts"), "utf-8")
+  const sourceWithoutComments = readFileSync(resolve(__dirname, "../src/tools/siteManagement.ts"), "utf-8")
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/\/\/.*$/gm, "");
 
@@ -621,12 +554,12 @@ describe("src/tools/siteManagement.ts — no reads of fields that do not exist",
     "SessionTypeIds",
   ]) {
     it(`never reads ${phantom}`, () => {
-      expect(code).not.toContain(phantom);
+      expect(sourceWithoutComments).not.toContain(phantom);
     });
   }
 
   it("reads IsMale, not the lower-cased isMale the API never sends", () => {
-    expect(code).toContain("member.IsMale");
-    expect(code).not.toContain("member.isMale");
+    expect(sourceWithoutComments).toContain("member.IsMale");
+    expect(sourceWithoutComments).not.toContain("member.isMale");
   });
 });

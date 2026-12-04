@@ -30,12 +30,6 @@ function emptyCache() {
   return new SimpleCache(5);
 }
 
-// ── Spec-shaped fixtures ─────────────────────────────────────────────────────
-// Every field below is a field docs/openapi.json actually defines on the model
-// in question; no phantom keys. Catalogue keys are present so the id→name
-// lookups in src/tools/lookups.ts resolve.
-
-// C-6: `Class.Substitute`, never `IsSubstitute`.
 const classFixture = {
   Classes: [
     {
@@ -55,7 +49,6 @@ const classFixture = {
   ],
 };
 
-// C-7: `ClassDescription.ImageURL`, never `ImageUrl`.
 const classDescriptionFixture = {
   ClassDescriptions: [
     {
@@ -69,13 +62,10 @@ const classDescriptionFixture = {
   ],
 };
 
-// C-8: `AddClientToClassResponse` has only `Visit`.
 const addClientToClassFixture = {
   Visit: { Id: 9001, ClassId: 1, ClientId: "c1", ServiceId: null },
 };
 
-// C-9: the real `WaitlistEntry` shape — nested `Client` and `ClassSchedule`,
-// `RequestDateTime`/`EnrollmentDateForward`, and no position field.
 const waitlistFixture = {
   WaitlistEntries: [
     {
@@ -92,8 +82,6 @@ const waitlistFixture = {
   ],
 };
 
-// C-11: `SubstituteTeacherClass` has `Staff` and a boolean `Substitute`; no
-// `SubstituteTeacher` object.
 const substituteFixture = {
   Class: {
     Id: 1,
@@ -104,7 +92,6 @@ const substituteFixture = {
   },
 };
 
-// C-12: seven `Day*` booleans and `IsAvailable`.
 const classScheduleFixture = {
   ClassSchedules: [
     {
@@ -128,7 +115,6 @@ const classScheduleFixture = {
   ],
 };
 
-// C-13: a `Visit` carries ids only. `Locations` backs the name lookup.
 const classVisitsFixture = {
   Locations: [{ Id: 1, Name: "Uptown" }],
   Class: {
@@ -158,8 +144,6 @@ const classVisitsFixture = {
     ],
   },
 };
-
-// ── C-6: getClasses ──────────────────────────────────────────────────────────
 
 describe("getClassesTool — C-6 Substitute field", () => {
   it("maps Class.Substitute onto `substitute`, not `isSubstitute`", async () => {
@@ -197,8 +181,6 @@ describe("getClassesTool — C-6 Substitute field", () => {
   });
 });
 
-// ── C-7: getClassDescriptions ────────────────────────────────────────────────
-
 describe("getClassDescriptionsTool — C-7 ImageURL field", () => {
   it("reads ImageURL (not ImageUrl) into imageUrl", async () => {
     const result = await getClassDescriptionsTool(makeClient(classDescriptionFixture), emptyCache());
@@ -207,8 +189,6 @@ describe("getClassDescriptionsTool — C-7 ImageURL field", () => {
   });
 });
 
-// ── C-8: addClientToClass ────────────────────────────────────────────────────
-
 describe("addClientToClassTool — C-8 response carries only Visit", () => {
   it("returns visitId and serviceId and drops the phantom payment fields", async () => {
     const result = await addClientToClassTool(
@@ -216,9 +196,7 @@ describe("addClientToClassTool — C-8 response carries only Visit", () => {
     );
     expect(result.success).toBe(true);
     expect(result.visitId).toBe(9001);
-    // `ServiceId: null` on the Visit is the "no service was charged" signal; the
-    // tool normalises null to undefined so the field is simply absent.
-    expect(result.serviceId).toBeUndefined();
+    expect(result.serviceId, "ServiceId: null (no service charged) is normalised to absent").toBeUndefined();
     expect("requiresPayment" in result).toBe(false);
     expect("amountDue" in result).toBe(false);
   });
@@ -287,8 +265,6 @@ describe("addClientToClassTool — C-8 response carries only Visit", () => {
   });
 });
 
-// ── C-9 and C-10: getWaitlistEntries ─────────────────────────────────────────
-
 describe("getWaitlistEntriesTool — C-9 nested shape, C-10 filter required", () => {
   it("maps the nested ClassSchedule/Client shape onto className/clientId/clientName", async () => {
     const result = await getWaitlistEntriesTool([7001], undefined, undefined, makeClient(waitlistFixture));
@@ -326,8 +302,6 @@ describe("getWaitlistEntriesTool — C-9 nested shape, C-10 filter required", ()
   });
 });
 
-// ── C-11: substituteClassTeacher ─────────────────────────────────────────────
-
 describe("substituteClassTeacherTool — C-11 request body and response shape", () => {
   it("maps Staff and the Substitute boolean; no SubstituteTeacher object", async () => {
     const result = await substituteClassTeacherTool(1, 301, makeClient(substituteFixture), emptyCache());
@@ -338,8 +312,6 @@ describe("substituteClassTeacherTool — C-11 request body and response shape", 
     expect("originalTeacher" in (result.updatedClass ?? {})).toBe(false);
   });
 });
-
-// ── C-12: getClassSchedules ──────────────────────────────────────────────────
 
 describe("getClassSchedulesTool — C-12 day flags and IsAvailable", () => {
   it("builds days[] from the seven booleans and maps IsAvailable", async () => {
@@ -360,14 +332,12 @@ describe("getClassSchedulesTool — C-12 day flags and IsAvailable", () => {
     await expect(
       makeClient(classScheduleFixture).get("/class/classschedules", { params: { ClassDescriptionIds: [10] } })
     ).rejects.toThrow(SpecValidationError);
-    // The documented SessionTypeIds form passes.
     await expect(
-      makeClient(classScheduleFixture).get("/class/classschedules", { params: { SessionTypeIds: [10], Limit: 200, Offset: 0 } })
+      makeClient(classScheduleFixture).get("/class/classschedules", { params: { SessionTypeIds: [10], Limit: 200, Offset: 0 } }),
+      "the documented SessionTypeIds form passes"
     ).resolves.toBeDefined();
   });
 });
-
-// ── C-13: getClassVisits ─────────────────────────────────────────────────────
 
 describe("getClassVisitsTool — C-13 ids only, no client object", () => {
   it("returns client ids, resolves locationName, and drops name fields", async () => {
@@ -407,19 +377,16 @@ describe("getClassVisitsTool — C-13 ids only, no client object", () => {
     expect(result.summary.totalLateCancels).toBe(0);
   });
 });
-// ── removeClientFromClass: lateCancel is bounded to the site window ──────────
 
 const SITE_TZ = "America/Los_Angeles";
 const HOUR_MS = 3_600_000;
 
-/** Records every call and validates GET params against docs/openapi.json. */
 class RecordingClient implements IMindbodyClient {
   readonly gets: Array<{ url: string; params: Record<string, unknown> }> = [];
   readonly posts: Array<{ url: string; data: any }> = [];
   readonly cache = new SimpleCache(5);
   siteZone: string | null = SITE_TZ;
   classes: any[] = [];
-  /** Rows for GET /client/clientschedule: every cancel reads it for the client's seat. */
   visits: any[] = [];
   failClasses = false;
   failSchedule = false;
@@ -460,7 +427,6 @@ function classStartingIn(hours: number, id = 501) {
   return { Id: id, StartDateTime: epochMsToSiteLocal(Date.now() + hours * HOUR_MS, SITE_TZ) };
 }
 
-/** A booked VisitWithWaitlistInfo row for client c1 in class 501. */
 function bookedVisit(overrides: Record<string, unknown> = {}) {
   return {
     Id: 9001,
@@ -473,8 +439,7 @@ function bookedVisit(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** A client whose class 501 starts in 72 hours and holds one booked visit in it. */
-function bookedSeatClient() {
+function clientWithBookedSeatInClassStartingIn72h() {
   const client = new RecordingClient();
   client.classes = [classStartingIn(72)];
   client.visits = [bookedVisit()];
@@ -555,7 +520,7 @@ describe("removeClientFromClassTool — lateCancel window", () => {
   });
 
   it("sends LateCancel: false for a booked future seat when lateCancel is off", async () => {
-    const client = bookedSeatClient();
+    const client = clientWithBookedSeatInClassStartingIn72h();
     const result = await removeClientFromClassTool("c1", 501, false, client, client.cache);
     expect(result.success).toBe(true);
     expect(client.posts).toEqual([
@@ -689,10 +654,8 @@ describe("removeClientFromClassTool — sendEmail", () => {
   });
   afterEach(() => delete process.env[LATE_CANCEL_WINDOW_ENV]);
 
-  it("sends SendEmail: true in exactly one spec-valid POST", async () => {
-    // RecordingClient.post runs SpecValidatingClient, so an undocumented
-    // body field would throw here rather than pass silently.
-    const client = bookedSeatClient();
+  it("sends SendEmail: true in exactly one spec-valid POST (the recorder validates the POST, so an undocumented field would throw)", async () => {
+    const client = clientWithBookedSeatInClassStartingIn72h();
     const result = await removeClientFromClassTool("c1", 501, false, client, client.cache, true);
     expect(result.success).toBe(true);
     expect(client.posts).toEqual([
@@ -701,7 +664,7 @@ describe("removeClientFromClassTool — sendEmail", () => {
   });
 
   it("defaults SendEmail to false when omitted", async () => {
-    const client = bookedSeatClient();
+    const client = clientWithBookedSeatInClassStartingIn72h();
     await removeClientFromClassTool("c1", 501, false, client, client.cache);
     expect(client.posts.map((post) => post.data.SendEmail)).toEqual([false]);
   });
@@ -733,7 +696,7 @@ describe("removeClientFromClassTool — normal cancel guards (issue #102)", () =
   };
 
   it("reads the class by id, then the client's schedule for the class's day, then posts the unchanged body and clears the cache", async () => {
-    const client = bookedSeatClient();
+    const client = clientWithBookedSeatInClassStartingIn72h();
     client.cache.set("sentinel", 1);
     const result = await removeClientFromClassTool("c1", 501, false, client, client.cache);
     expect(result).toEqual({ success: true, message: "Successfully cancelled class booking" });
@@ -748,61 +711,61 @@ describe("removeClientFromClassTool — normal cancel guards (issue #102)", () =
   });
 
   it("refuses a class that has already started, with no POST", async () => {
-    const client = bookedSeatClient();
+    const client = clientWithBookedSeatInClassStartingIn72h();
     client.classes = [classStartingIn(-2)];
     await refusedWithNoPost(client, "has already started");
   });
 
   it("refuses a class the lookup does not return as upcoming, or returns twice, with no POST", async () => {
-    const missing = bookedSeatClient();
+    const missing = clientWithBookedSeatInClassStartingIn72h();
     missing.classes = [];
     await refusedWithNoPost(missing, "not found as an upcoming class");
-    const twice = bookedSeatClient();
+    const twice = clientWithBookedSeatInClassStartingIn72h();
     twice.classes = [classStartingIn(72), classStartingIn(72)];
     await refusedWithNoPost(twice, "more than once");
   });
 
   it("refuses a signed-in visit, naming sign-in, with no POST", async () => {
-    const client = bookedSeatClient();
+    const client = clientWithBookedSeatInClassStartingIn72h();
     client.visits = [bookedVisit({ SignedIn: true })];
     await refusedWithNoPost(client, "already signed in");
   });
 
   it("refuses an already late-cancelled visit with no POST", async () => {
-    const client = bookedSeatClient();
+    const client = clientWithBookedSeatInClassStartingIn72h();
     client.visits = [bookedVisit({ LateCancelled: true })];
     await refusedWithNoPost(client, "already late-cancelled");
   });
 
   it("refuses a waitlist entry, pointing at waitlist removal, with no POST", async () => {
-    const client = bookedSeatClient();
+    const client = clientWithBookedSeatInClassStartingIn72h();
     client.visits = [bookedVisit({ WaitlistInfo: { WaitlistId: 61, WaitlistOrderNumber: 1 } })];
     await refusedWithNoPost(client, "remove it from the waitlist instead");
   });
 
   it("refuses as not found for this client when the schedule has no visit for the class, or only another client's", async () => {
-    const none = bookedSeatClient();
+    const none = clientWithBookedSeatInClassStartingIn72h();
     none.visits = [bookedVisit({ ClassId: 502 })];
     await refusedWithNoPost(none, "not found for this client");
-    const foreign = bookedSeatClient();
+    const foreign = clientWithBookedSeatInClassStartingIn72h();
     foreign.visits = [bookedVisit({ ClientId: "c2" })];
     await refusedWithNoPost(foreign, "not found for this client");
   });
 
   it("refuses two visits for the same class as ambiguous, with no POST", async () => {
-    const client = bookedSeatClient();
+    const client = clientWithBookedSeatInClassStartingIn72h();
     client.visits = [bookedVisit(), bookedVisit({ Id: 9002 })];
     await refusedWithNoPost(client, "more than one visit");
   });
 
   it("refuses with no POST when the class lookup, the schedule lookup or the site timezone fails", async () => {
-    const classes = bookedSeatClient();
+    const classes = clientWithBookedSeatInClassStartingIn72h();
     classes.failClasses = true;
     await refusedWithNoPost(classes, "class lookup failed");
-    const schedule = bookedSeatClient();
+    const schedule = clientWithBookedSeatInClassStartingIn72h();
     schedule.failSchedule = true;
     await refusedWithNoPost(schedule, "client schedule lookup failed");
-    const zone = bookedSeatClient();
+    const zone = clientWithBookedSeatInClassStartingIn72h();
     zone.siteZone = null;
     await refusedWithNoPost(zone, "site timezone unavailable");
     expect(zone.gets.some((get) => get.url === "/class/classes")).toBe(false);
