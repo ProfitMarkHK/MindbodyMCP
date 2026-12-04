@@ -19,7 +19,7 @@ attribution of writes to the signed-in person, and renewal (no refresh token on 
 See "Staff flow (verified 2026-12-02)".
 
 This investigation gathers the evidence that
-[ADR 0003](adr/0003-beta-deployment-model.md#when-this-changes) names as the condition for a hosted,
+the [beta deployment model](beta-smoke.md#beta-deployment-model) names as the condition for a hosted,
 multi-user channel: Mindbody issuing per-user tokens, with the actor appearing in the records that
 matter. It changes nothing in the server.
 
@@ -196,7 +196,7 @@ complete and unassigned, read back by ID and deleted (HTTP 200; a re-read no lon
 
 The dry run never fills `CreatedBy`, so the test needs a real add. The add response gives the
 creator's staff ID with empty names; the read-back gives the names. **Mindbody credits a write made
-with a staff OAuth token to the signed-in staff member**, which is the condition ADR 0003 names for
+with a staff OAuth token to the signed-in staff member**, which is the condition the beta deployment model names for
 revisiting the multi-user channel. One test login was enough to separate the two; the second was
 not used.
 
@@ -236,7 +236,7 @@ secret values in output, so the probe's own redaction is the only guard.
    test"). Formula notes cannot show it: they name the appointment's staff member.
 3. **Create a Web OAuth client with a real HTTPS callback** for hosted use. Native clients cannot get
    `offline_access` on this account, so tokens expire after 1 hour with no renewal. A hosted
-   callback is an infrastructure change, which ADR 0003 holds until a new ADR supersedes it.
+   callback is an infrastructure change, which the beta deployment model rules out until an operator approves a hosted channel.
 4. Decide the token-store design (encrypted, per-user, refresh under a per-user lock). Refresh tokens
    belong in a secret store, never in this repo.
 5. Add the user identity to cache keys — otherwise one user can read another user's cached client
