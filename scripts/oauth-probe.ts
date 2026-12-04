@@ -31,6 +31,10 @@
  *   --note-appointment <id>
  *                  tie the note to that appointment, which must belong to the client. Mindbody
  *                  leaves a note's author fields empty without one (production, 2026-12-04)
+ *   --contact-log  with --note-client: test a contact log instead of a formula note. Its CreatedBy is
+ *                  documented as the creator. Sends a Test: true dry run only, which saves nothing
+ *   --commit       with --contact-log: also add a real (complete, unassigned) log, read it back and
+ *                  delete it
  *   --control      no OAuth: run the note test with the server's usual source-user token
  *                  (/usertoken/issue with MINDBODY_SOURCE_NAME and MINDBODY_SOURCE_PASSWORD)
  *   (neither)      listen on 127.0.0.1:MB_OAUTH_PORT for the callback. The developer portal only
@@ -73,7 +77,7 @@ const INTROSPECT_URL = `${IDENTITY_BASE}/connect/introspect`;
 export const STATE_FILE = join(tmpdir(), 'mindbody-mcp-oauth-probe-state.json');
 
 export const USAGE =
-  'usage: oauth-probe [--url | --code <code> [--note-client <id> [--note-appointment <id>]] | --control --note-client <id> [--note-appointment <id>]]';
+  'usage: oauth-probe [--url | --code <code> <target>] | --control <target>]; target: --note-client <id> [--note-appointment <id> | --contact-log [--commit]]';
 
 /** The note the attribution test writes and deletes; it says what it is in case the delete fails. */
 export const NOTE_PREFIX = 'MCP OAuth attribution probe';
@@ -130,6 +134,8 @@ export interface ProbeArgs {
   code?: string;
   noteClientId?: string;
   noteAppointmentId?: string;
+  contactLog?: boolean;
+  commit?: boolean;
   control?: boolean;
 }
 
@@ -156,13 +162,22 @@ export function parseArgs(argv: string[]): ProbeArgs {
   if (noteAppointmentId !== undefined && !/^[1-9]\d*$/.test(noteAppointmentId)) {
     throw new UsageError(`--note-appointment takes a positive appointment ID, got ${noteAppointmentId}`);
   }
-  const known = new Set(['--url', '--control', '--code', code, '--note-client', noteClientId, '--note-appointment', noteAppointmentId]);
+  const contactLog = argv.includes('--contact-log');
+  const commit = argv.includes('--commit');
+  if (contactLog && noteClientId === undefined) throw new UsageError(`--contact-log needs --note-client. ${USAGE}`);
+  if (contactLog && noteAppointmentId !== undefined) throw new UsageError(`--contact-log takes no --note-appointment. ${USAGE}`);
+  if (commit && !contactLog) throw new UsageError(`--commit needs --contact-log. ${USAGE}`);
+  const known = new Set([
+    '--url', '--control', '--contact-log', '--commit', '--code', code, '--note-client', noteClientId, '--note-appointment', noteAppointmentId,
+  ]);
   if (argv.some((a) => !known.has(a))) throw new UsageError(USAGE);
   return {
     urlOnly,
     code,
     ...(noteClientId ? { noteClientId } : {}),
     ...(noteAppointmentId ? { noteAppointmentId } : {}),
+    ...(contactLog ? { contactLog } : {}),
+    ...(commit ? { commit } : {}),
     ...(control ? { control } : {}),
   };
 }
@@ -348,6 +363,100 @@ export function noteAuthor(note: Record<string, unknown>): Record<string, unknow
 }
 
 /**
+ * Guards shared by every write: the SiteId header is sent, an OAuth token names the site written
+ * to, and the client is a test client. Prints the reason and returns false when one fails.
+ */
+async function checkWriteTarget(cfg: ProbeConfig, accessToken: string, clientId: string, tokenSite?: string): Promise<boolean> {
+  if (cfg.omitSiteId) {
+    console.error('Refused: the attribution test needs the SiteId header; unset MB_OAUTH_OMIT_SITE_ID.');
+    return false;
+  }
+  if (tokenSite !== undefined && tokenSite !== cfg.siteId) {
+    console.error(`Refused: the token names site ${tokenSite}, not ${cfg.siteId}. Sign in with MB_OAUTH_SUBSCRIBER_ID=${cfg.siteId}.`);
+    return false;
+  }
+  const lookup = await apiRequest(cfg, accessToken, 'GET', `/client/clients?ClientIds=${clientId}&Limit=2`);
+  const clients = Array.isArray(lookup.json?.Clients) ? (lookup.json.Clients as Record<string, unknown>[]) : [];
+  if (lookup.status !== 200 || clients.length !== 1) {
+    console.error(`Refused: client lookup gave HTTP ${lookup.status} — ${summariseApiBody(lookup.text)}`);
+    return false;
+  }
+  if (!isTestClient(clients[0])) {
+    console.error('Refused: the client\'s first or last name does not contain the word "test".');
+    return false;
+  }
+  console.log('Client is a test client (name not printed).');
+  return true;
+}
+
+/** Who a contact log names as its creator: the staff ID and names only, never its text. */
+export function contactLogCreator(log: Record<string, unknown> | undefined): Record<string, unknown> {
+  const by = (log?.CreatedBy ?? undefined) as Record<string, unknown> | undefined;
+  return {
+    Id: log?.Id,
+    CreatedBy: by ? { Id: by.Id, FirstName: by.FirstName, LastName: by.LastName, DisplayName: by.DisplayName } : by,
+    CreatedDateTime: log?.CreatedDateTime,
+  };
+}
+
+/**
+ * The contact-log attribution test. `CreatedBy` on a contact log is documented as the staff member
+ * who created it. The first add is a `Test: true` dry run, which saves nothing. Only with `commit`
+ * is a real, already-complete, unassigned log added, read back and deleted.
+ */
+export async function runContactLogTest(
+  cfg: ProbeConfig,
+  accessToken: string,
+  clientId: string,
+  label: string,
+  tokenSite: string | undefined,
+  commit: boolean
+): Promise<number> {
+  console.log(`\n--- Attribution test, contact log (${label}) on client ${clientId}, site ${cfg.siteId}${isProductionSite(cfg.siteId) ? ' [PRODUCTION]' : ''} ---`);
+  if (!(await checkWriteTarget(cfg, accessToken, clientId, tokenSite))) return 1;
+  const body = {
+    ClientId: clientId,
+    Text: `${NOTE_PREFIX} (${label}) ${new Date().toISOString()}; safe to delete`,
+    ContactMethod: 'Email',
+    IsComplete: true,
+  };
+
+  const dry = await apiRequest(cfg, accessToken, 'POST', '/client/addcontactlog', { ...body, Test: true });
+  console.log(`Dry run (Test: true, nothing saved): HTTP ${dry.status} | ${dry.status === 200 ? JSON.stringify(contactLogCreator(dry.json)) : summariseApiBody(dry.text)}`);
+  if (!commit) return dry.status === 200 ? 0 : 1;
+
+  const added = await apiRequest(cfg, accessToken, 'POST', '/client/addcontactlog', body);
+  const logId = added.json?.Id;
+  if (added.status !== 200 || (typeof logId !== 'number' && typeof logId !== 'string')) {
+    console.error(`Add failed: HTTP ${added.status} — ${summariseApiBody(added.text)}`);
+    return 1;
+  }
+  console.log(`Added contact log ${String(logId)}. Add response: ${JSON.stringify(contactLogCreator(added.json))}`);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const range = `ClientId=${clientId}&StartDate=${today}&EndDate=2100-12-31&Limit=200`;
+  let code = 0;
+  const read = await apiRequest(cfg, accessToken, 'GET', `/client/contactlogs?${range}`);
+  const logs = Array.isArray(read.json?.ContactLogs) ? (read.json.ContactLogs as Record<string, unknown>[]) : [];
+  const readBack = logs.find((l) => String(l.Id) === String(logId));
+  if (readBack) console.log(`Read-back: ${JSON.stringify(contactLogCreator(readBack))}`);
+  else {
+    console.error(`Read-back did not find contact log ${String(logId)}: HTTP ${read.status} — ${summariseApiBody(read.text)}`);
+    code = 1;
+  }
+
+  const del = await apiRequest(cfg, accessToken, 'DELETE', `/client/deletecontactlog?ClientId=${clientId}&ContactLogId=${String(logId)}`);
+  const after = await apiRequest(cfg, accessToken, 'GET', `/client/contactlogs?${range}`);
+  const left = Array.isArray(after.json?.ContactLogs) && (after.json.ContactLogs as Record<string, unknown>[]).some((l) => String(l.Id) === String(logId));
+  if (del.status >= 300 || left || after.status !== 200) {
+    console.error(`DELETE NOT CONFIRMED for contact log ${String(logId)} (HTTP ${del.status}, still listed: ${left}). Remove it in the web app; its text starts "${NOTE_PREFIX}".`);
+    return 1;
+  }
+  console.log(`Deleted contact log ${String(logId)} (HTTP ${del.status}); a re-read no longer lists it.`);
+  return code;
+}
+
+/**
  * The attribution test: one formula note added with `accessToken`, read back for who Mindbody
  * credits, then deleted. Refuses before writing unless the client is a test client and, for an
  * OAuth token, the token names the site the note would be written to.
@@ -361,26 +470,8 @@ export async function runNoteTest(
   appointmentId?: string
 ): Promise<number> {
   const where = appointmentId ? `client ${clientId}, appointment ${appointmentId}` : `client ${clientId}`;
-  console.log(`\n--- Attribution test (${label}) on ${where}, site ${cfg.siteId}${isProductionSite(cfg.siteId) ? ' [PRODUCTION]' : ''} ---`);
-  if (cfg.omitSiteId) {
-    console.error('Refused: the note test needs the SiteId header; unset MB_OAUTH_OMIT_SITE_ID.');
-    return 1;
-  }
-  if (tokenSite !== undefined && tokenSite !== cfg.siteId) {
-    console.error(`Refused: the token names site ${tokenSite}, not ${cfg.siteId}. Sign in with MB_OAUTH_SUBSCRIBER_ID=${cfg.siteId}.`);
-    return 1;
-  }
-  const lookup = await apiRequest(cfg, accessToken, 'GET', `/client/clients?ClientIds=${clientId}&Limit=2`);
-  const clients = Array.isArray(lookup.json?.Clients) ? (lookup.json.Clients as Record<string, unknown>[]) : [];
-  if (lookup.status !== 200 || clients.length !== 1) {
-    console.error(`Refused: client lookup gave HTTP ${lookup.status} — ${summariseApiBody(lookup.text)}`);
-    return 1;
-  }
-  if (!isTestClient(clients[0])) {
-    console.error('Refused: the client\'s first or last name does not contain the word "test".');
-    return 1;
-  }
-  console.log('Client is a test client (name not printed).');
+  console.log(`\n--- Attribution test, formula note (${label}) on ${where}, site ${cfg.siteId}${isProductionSite(cfg.siteId) ? ' [PRODUCTION]' : ''} ---`);
+  if (!(await checkWriteTarget(cfg, accessToken, clientId, tokenSite))) return 1;
   if (appointmentId) {
     const appt = await apiRequest(
       cfg,
@@ -471,7 +562,9 @@ export async function runProbe(cfg: ProbeConfig, args: ProbeArgs): Promise<numbe
     console.log('=== Mindbody OAuth probe: control (source-user token, no OAuth) ===');
     const token = await issueSourceUserToken(cfg);
     console.log(`Source-user token ${pawprint(token)}`);
-    return runNoteTest(cfg, token, args.noteClientId!, 'source user', undefined, args.noteAppointmentId);
+    return args.contactLog
+      ? runContactLogTest(cfg, token, args.noteClientId!, 'source user', undefined, Boolean(args.commit))
+      : runNoteTest(cfg, token, args.noteClientId!, 'source user', undefined, args.noteAppointmentId);
   }
   let saved: SavedState;
   if (args.code) {
@@ -577,7 +670,10 @@ export async function runProbe(cfg: ProbeConfig, args: ProbeArgs): Promise<numbe
 
   let result = 0;
   if (args.noteClientId) {
-    result = await runNoteTest(cfg, accessToken, args.noteClientId, 'OAuth staff', tokenSiteId(decodeJwt(accessToken)) ?? '(none)', args.noteAppointmentId);
+    const site = tokenSiteId(decodeJwt(accessToken)) ?? '(none)';
+    result = args.contactLog
+      ? await runContactLogTest(cfg, accessToken, args.noteClientId, 'OAuth staff', site, Boolean(args.commit))
+      : await runNoteTest(cfg, accessToken, args.noteClientId, 'OAuth staff', site, args.noteAppointmentId);
   }
 
   console.log('\nDone. No full token, code or secret was printed; the only names printed are note authors.');

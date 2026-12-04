@@ -168,6 +168,23 @@ to an appointment of the same client (checked before the write). Whether the aut
 name the writer or the appointment's staff member is the next question: if the control and both
 OAuth notes show the same name, the field is the appointment's staff and proves nothing.
 
+**Production, 2026-12-04, notes on a past appointment of the test client.** Both a source-user
+note and a note written with a test staff member's OAuth token (`MindbodyAccountStaff`,
+`SubscriberId` the production site, roles `MindbodyStaffLogin` and `stylists`) came back credited
+to the appointment's staff member, not to the writer. Both were deleted (HTTP 204). **A formula
+note's author fields name the appointment's staff, so formula notes cannot prove attribution.** The
+second test login was not used.
+
+The same OAuth token read production with no `/usertoken/issue`: `/site/sites` 200 (2 sites),
+`/client/clients` `TotalResults` 9,895, `/staff/staff` `TotalResults` 61. Staff OAuth sign-in
+therefore works on production as on the sandbox.
+
+**Next candidate: contact logs.** `ContactLog.CreatedBy` is documented as "the staff member who
+created the contact log", and `addcontactlog` takes `Test: true`, which saves nothing.
+`--contact-log` (with `--note-client`) sends only that dry run; `--commit` also adds a real log
+(complete, unassigned, no follow-up date), reads it back and deletes it with `deletecontactlog`.
+If the dry run already fills `CreatedBy`, attribution can be tested without saving a record.
+
 `oauth:probe` is `scripts/mcp-launch.ts sandbox --run scripts/oauth-probe.ts`: the local launcher
 reads the service account token from the OS store, resolves `~/.config/mindbody/sandbox.env` with
 one `op inject`, and starts the probe with the resolved values and without the token

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
+  contactLogCreator,
   isProductionSite,
   isTestClient,
   loadConfig,
@@ -67,6 +68,14 @@ describe('oauth-probe arguments', () => {
     expect(() => parseArgs(['--code', 'abc', '--note-appointment', '7'])).toThrow(/needs --note-client/);
     expect(() => parseArgs(['--control', '--note-client', '42', '--note-appointment', '0'])).toThrow(/positive appointment ID/);
   });
+
+  it('takes --contact-log only with --note-client, and --commit only with --contact-log', () => {
+    expect(parseArgs(['--control', '--note-client', '42', '--contact-log'])).toMatchObject({ contactLog: true });
+    expect(parseArgs(['--code', 'abc', '--note-client', '42', '--contact-log', '--commit'])).toMatchObject({ contactLog: true, commit: true });
+    expect(() => parseArgs(['--code', 'abc', '--contact-log'])).toThrow(/needs --note-client/);
+    expect(() => parseArgs(['--control', '--note-client', '42', '--commit'])).toThrow(/needs --contact-log/);
+    expect(() => parseArgs(['--control', '--note-client', '42', '--contact-log', '--note-appointment', '7'])).toThrow(/no --note-appointment/);
+  });
 });
 
 describe('oauth-probe note test guards', () => {
@@ -94,6 +103,18 @@ describe('oauth-probe note test guards', () => {
     const out = noteAuthor({ Id: 7, Note: 'private formula', StaffDisplayName: 'A B', StaffFirstName: 'A', StaffLastName: 'B', ClientId: '42' });
     expect(out).toMatchObject({ Id: 7, StaffDisplayName: 'A B', StaffFirstName: 'A', StaffLastName: 'B' });
     expect(JSON.stringify(out)).not.toContain('private formula');
+  });
+
+  it('keeps a contact log\'s creator and drops its text and client', () => {
+    const out = contactLogCreator({
+      Id: 9,
+      Text: 'call about balance',
+      Client: { FirstName: 'Pat' },
+      CreatedBy: { Id: 5, FirstName: 'A', LastName: 'B', DisplayName: 'A B', Email: 'a@example.com' },
+    });
+    expect(out).toMatchObject({ Id: 9, CreatedBy: { Id: 5, FirstName: 'A', LastName: 'B', DisplayName: 'A B' } });
+    expect(JSON.stringify(out)).not.toMatch(/balance|Pat|example\.com/);
+    expect(contactLogCreator(undefined)).toMatchObject({ CreatedBy: undefined });
   });
 });
 
