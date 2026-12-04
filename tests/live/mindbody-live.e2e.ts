@@ -112,7 +112,7 @@ function wasLoudlySkipped(name: string): boolean {
 }
 
 const ADD_APPOINTMENT_TEST = 'addAppointment books a slot that is then readable back';
-const SESSION_TYPE_CHANGE_TEST = 'updateAppointment changes an arrived appointment\'s session type and restores it';
+const SESSION_TYPE_CHANGE_TEST = 'updateAppointment changes an arrived appointment\'s session type and restores it (issue #29)';
 const DRY_RUN_TEST = 'updateAppointment test=true validates a notes change and leaves the appointment unchanged';
 
 const BOOKABLE_SESSION_TYPE_LIMIT = 15;
@@ -122,6 +122,9 @@ const BOOKABLE_WINDOW_DAYS = 14;
 const MAX_BOOKING_CANDIDATES = 8;
 
 const MAX_SESSION_TYPE_CHANGE_ATTEMPTS = 6;
+
+const NONEXISTENT_APPOINTMENT_IDS = [900_000_001, 900_000_002, 900_000_003];
+const DRY_RUN_EVEN_IF_A_GUARD_REGRESSES = true;
 
 const BOOKING_REFUSALS_TO_SKIP_PAST = [
   /InvalidBookingTime/,
@@ -700,18 +703,8 @@ describe('live tier — clients', () => {
   });
 });
 
-// ── 4. Service definitions ────────────────────────────────────────────────────
-
-/** How many future classes the resolver test tries to book. */
 const RESOLVER_CLASS_CANDIDATES = 5;
 
-/**
- * Mindbody refusals of an addClientToClass request that the class listing
- * cannot predict, so the resolver test moves on to the next class. Every other
- * refusal is a failure. Empty on purpose: a dry-run probe (2026-11-17, `Test:
- * true`) accepted all 60 future classes with space on -99, so no such refusal
- * has been seen. Add a message here only after a run shows it.
- */
 const CLASS_BOOKING_REFUSALS_TO_SKIP_PAST: RegExp[] = [];
 const CANCEL_RESOLVER_TEST = 'cancelClientBooking resolves a class booking by classId and normal-cancels it';
 const CANCEL_IMPACT_TEST = 'cancelClientBooking with observeBalance reads the wallet before and after a normal cancel';
@@ -730,11 +723,7 @@ describe('live tier — booking-cancel resolver', () => {
 
   const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
-  /**
-   * Books the run's own client into a future class (RequirePayment false, so
-   * no pass is consumed). Returns the class id, or undefined after a loud skip.
-   */
-  async function bookFutureClass(testName: string): Promise<number | undefined> {
+  async function bookUnpaidFutureClass(testName: string): Promise<number | undefined> {
     if (!createdClientId) throw new Error('No client was created earlier in the run. See that failure.');
     const listed = await callTool('getClasses', { startDate: day(2), endDate: day(9) });
     const candidates = listed.classes
@@ -755,9 +744,6 @@ describe('live tier — booking-cancel resolver', () => {
     return undefined;
   }
 
-  // Recorded on -99 (2026-11-17): Test: true was accepted for 60 future classes
-  // with space. This probe re-checks it without consuming a class the real
-  // booking tests below need. A refusal or a persisted visit fails loudly.
   const DRY_RUN_CLASS_TEST = 'addClientToClass test: true validates a booking without saving a visit';
 
   itLive(DRY_RUN_CLASS_TEST, async () => {
@@ -798,8 +784,7 @@ describe('live tier — booking-cancel resolver', () => {
   });
 
   itLive(CANCEL_RESOLVER_TEST, async () => {
-    // Cancels with lateCancel: false, so nothing is forfeited whatever the site window is.
-    const classId = await bookFutureClass(CANCEL_RESOLVER_TEST);
+    const classId = await bookUnpaidFutureClass(CANCEL_RESOLVER_TEST);
     if (classId === undefined) return;
     const booked = { classId };
 
@@ -808,7 +793,6 @@ describe('live tier — booking-cancel resolver', () => {
     expect(['removeClientFromClass', 'cancelEnrollmentVisits']).toContain(result.receipt.tool);
     expect(result.receipt).toMatchObject({ endpoint: '/class/removeclientfromclass', request: { ClassId: booked.classId, LateCancel: false } });
 
-    // Read back: the booking is no longer a live seat on the client's schedule.
     const after = await callTool('getClientSchedule', { clientId: createdClientId, startDate: day(0), endDate: day(10) });
     const still = after.bookings.filter((b: any) => b.classId === booked!.classId && !b.lateCancelled);
     expect(still).toEqual([]);
@@ -816,11 +800,7 @@ describe('live tier — booking-cancel resolver', () => {
   }, (RESOLVER_CLASS_CANDIDATES + 4) * CALL_TIMEOUT_MS);
 
   itLive(CANCEL_IMPACT_TEST, async () => {
-    // Same booking as above, cancelled normally with observeBalance: true. The
-    // booking is unpaid (RequirePayment false), so the visit normally carries no
-    // ServiceId and impact.observed is false; either way the reads must land,
-    // be timestamped, and leave the cancel's outcome untouched.
-    const classId = await bookFutureClass(CANCEL_IMPACT_TEST);
+    const classId = await bookUnpaidFutureClass(CANCEL_IMPACT_TEST);
     if (classId === undefined) return;
 
     const result = await callTool('cancelClientBooking', { clientId: createdClientId, classId, lateCancel: false, observeBalance: true });
@@ -852,8 +832,7 @@ describe('live tier — service definitions', () => {
       typeof result.site.timeZone === 'string' && result.site.timeZone.length > 0,
       'getSites returned no site time zone; site-local dates cannot be computed'
     ).toBe(true);
-    // An unknown zone name throws a RangeError here, which is the right failure.
-    siteLocalDate(result.site.timeZone);
+    expect(() => siteLocalDate(result.site.timeZone), 'an unknown zone name throws a RangeError').not.toThrow();
     discovered.siteTimeZone = result.site.timeZone;
     console.log(
       `\n LIVE site time zone: ${result.site.timeZone} (site-local now ${siteLocalDateTime(result.site.timeZone)}).\n`
@@ -881,10 +860,6 @@ describe('live tier — service definitions', () => {
     expect(chosen, 'the sandbox has no session types, so no appointment can be booked').toBeDefined();
     discovered.sessionTypeId = chosen.id;
 
-    // `/appointment/bookableitems` requires SessionTypeIds, and only the
-    // Appointment types are meaningful there. If the environment reports none,
-    // leave the list empty: `requireDiscovered` then skips the bookable-items
-    // tests loudly instead of the suite sending an id the endpoint cannot use.
     discovered.appointmentSessionTypeIds = appointmentTypes
       .map((type: any) => type.id)
       .filter((id: unknown) => typeof id === 'number');
@@ -920,8 +895,6 @@ describe('live tier — service definitions', () => {
   });
 });
 
-// ── 5. Orders (reads; the comp-paid checkout write is in section 7) ──────────
-
 describe('live tier — orders, read-only', () => {
   itLive('getPackages returns class packages', async () => {
     const result = await callTool('getPackages', {});
@@ -936,14 +909,6 @@ describe('live tier — orders, read-only', () => {
   });
 
   itLive('getContracts returns sellable contracts', async () => {
-    // `/sale/contracts` declares `LocationId` as REQUIRED (docs/openapi.json,
-    // and a bare call answers HTTP 400 "LocationId is a required parameter.").
-    // It is supplied from the location discovered by getLocations above — never
-    // hardcoded, because ids are environment-specific.
-    //
-    // Tried at EVERY location, not just the first: on the -99 sandbox
-    // `LocationId=1` returns zero contracts, and stopping there would report
-    // "no contracts" for a site that may sell them elsewhere.
     if (!requireDiscovered('getContracts returns sellable contracts', ['locationIds'])) return;
 
     const counts: string[] = [];
@@ -963,8 +928,6 @@ describe('live tier — orders, read-only', () => {
   });
 
   itLive('getCustomPaymentMethods returns each method with a numeric id', async () => {
-    // A Custom checkout payment needs one of these ids. An empty list is a fact
-    // about the site, not a failure.
     const result = await callTool('getCustomPaymentMethods', {});
     expect(Array.isArray(result.paymentMethods)).toBe(true);
     expect(result.totalPaymentMethods).toBe(result.paymentMethods.length);
@@ -980,7 +943,6 @@ describe('live tier — orders, read-only', () => {
 
   itLive('getSales reads month-to-date sales with rep and same-day appointment summaries, read-only', async () => {
     const name = 'getSales reads month-to-date sales with rep and same-day appointment summaries, read-only';
-    // Default range: the 1st of the site's current month through today.
     const result = await callTool('getSales', { matchAppointments: true });
     expect(result.startDate).toMatch(/^\d{4}-\d{2}-01$/);
     expect(result.endDate.slice(0, 7)).toBe(result.startDate.slice(0, 7));
@@ -995,8 +957,7 @@ describe('live tier — orders, read-only', () => {
     }
     for (const sale of result.sales) {
       expect(Number.isInteger(sale.id)).toBe(true);
-      // Site-local, no offset: the UTC time of day is converted (D-11).
-      expect(sale.saleDateTime).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
+      expect(sale.saleDateTime, 'D-11: saleDateTime is site-local, its UTC time of day converted').toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/);
       expect(sale.saleDateTime.slice(0, 10) >= result.startDate && sale.saleDateTime.slice(0, 10) <= result.endDate).toBe(true);
       expect(Array.isArray(sale.items)).toBe(true);
       for (const item of sale.items) expect(typeof item.isService).toBe('boolean');
@@ -1014,25 +975,11 @@ describe('live tier — orders, read-only', () => {
   }, 4 * CALL_TIMEOUT_MS);
 });
 
-// ── 6. Appointments: read, write, verify, clean up ────────────────────────────
-
 describe('live tier — appointments', () => {
   itLive('getBookableItems discovers a bookable slot from live availability', async () => {
     const name = 'getBookableItems discovers a bookable slot from live availability';
-    // `SessionTypeIds` is REQUIRED by /appointment/bookableitems. Every id below
-    // is one the discovery tests pulled from this environment in this run.
     if (!requireDiscovered(name, ['appointmentSessionTypeIds', 'siteTimeZone'])) return;
 
-    // Discovery runs FROM availability. Staff, session type and location are not
-    // chosen independently and then intersected: on the -99 sandbox that lands
-    // on combinations with no availability at all. Instead: one call across the
-    // Appointment-type session types with no staff or location filter, and every
-    // booking parameter is read off the SAME returned item.
-    //
-    // The window starts two SITE-local days out. A slot "today" may already be
-    // in the past in the site's zone, and the cancel guard (src/) compares the
-    // offset-less StartDateTime against the host clock, so a margin wider than
-    // any host/site offset keeps a correct booking from reading as "started".
     const zone = siteZone();
     const sessionTypeIds = discovered.appointmentSessionTypeIds!.slice(0, BOOKABLE_SESSION_TYPE_LIMIT);
     const startDate = siteLocalDate(zone, BOOKABLE_START_OFFSET_DAYS);
@@ -1042,7 +989,6 @@ describe('live tier — appointments', () => {
     expect(Array.isArray(result.bookableItems)).toBe(true);
     expect(typeof result.totalItems).toBe('number');
 
-    // Belt and braces on "in the future": compared as site-local strings.
     const siteNow = siteLocalDateTime(zone);
     const windows = result.bookableItems.filter(
       (item: any) =>
@@ -1054,14 +1000,8 @@ describe('live tier — appointments', () => {
         typeof item.locationId === 'number'
     );
 
-    // An availability item is a WINDOW (e.g. 05:00–10:00), not a slot. On the
-    // -99 sandbox, booking at the window's own start is refused with
-    // "The appointment must start on an active time. (InvalidBookingTime)":
-    // a start must also be one of the session type's ACTIVE SESSION TIMES
-    // (06:00, 06:30, … 21:00 for session type 23). So each candidate start is the
-    // first active time inside its window at which the session still fits.
     const activeTimes = new Map<number, string[]>();
-    const firstStartIn = async (window: any, notBefore: string): Promise<string | null> => {
+    const firstActiveTimeThatFitsIn = async (window: any, notBefore: string): Promise<string | null> => {
       let times = activeTimes.get(window.sessionTypeId);
       if (!times) {
         times = await fetchActiveSessionTimes(window.sessionTypeId);
@@ -1079,24 +1019,16 @@ describe('live tier — appointments', () => {
       return null;
     };
 
-    // Candidates are distinct staff/session type/location combinations, tried
-    // in order by addAppointment. Several are kept because availability does
-    // not guarantee the booking either: the sandbox also lists windows for staff
-    // without a pay rate for the service ("The staff member is not an instructor
-    // for the requested service"), which only a booking attempt reveals.
     const candidates: BookingCandidate[] = [];
     const seen = new Set<string>();
     for (const window of windows) {
       if (candidates.length >= MAX_BOOKING_CANDIDATES) break;
       const key = `${window.staffId}/${window.sessionTypeId}/${window.locationId}`;
       if (seen.has(key)) continue;
-      const start = await firstStartIn(window, siteNow);
+      const start = await firstActiveTimeThatFitsIn(window, siteNow);
       if (start === null) continue;
       seen.add(key);
 
-      // The reschedule target: the first valid start for the SAME staff,
-      // session type and location in a later window, so the move changes only
-      // the time and cannot overlap the booking it replaces.
       let alternativeStart: string | null = null;
       for (const later of windows) {
         if (
@@ -1108,7 +1040,7 @@ describe('live tier — appointments', () => {
         ) {
           continue;
         }
-        alternativeStart = await firstStartIn(later, start);
+        alternativeStart = await firstActiveTimeThatFitsIn(later, start);
         if (alternativeStart !== null && !sameLocalDateTime(alternativeStart, start)) break;
         alternativeStart = null;
       }
@@ -1155,10 +1087,6 @@ describe('live tier — appointments', () => {
     expect(typeof result.totalAppointments).toBe('number');
   });
 
-  // `Test` is documented on AddAppointmentRequest and was observed on -99
-  // on 2026-11-27 (E-6). Send it against the first availability-derived
-  // candidate BEFORE the real booking consumes that slot, then read the client's
-  // appointments back. A refusal or a persisted booking is a failure, not a skip.
   const DRY_RUN_ADD_APPOINTMENT_TEST = 'addAppointment test: true validates a booking without saving it';
 
   itLive(DRY_RUN_ADD_APPOINTMENT_TEST, async () => {
@@ -1208,17 +1136,10 @@ describe('live tier — appointments', () => {
     if (!createdClientId) {
       throw new Error('No client was created, so the appointment has nobody to book. See the earlier failure.');
     }
-    // The candidates are what the read test above derived from availability.
-    // Without them the write would go out with a null start time, which is
-    // another caller error dressed up as a product failure.
     if (!requireDiscovered(ADD_APPOINTMENT_TEST, ['bookingCandidates'])) {
       return;
     }
 
-    // Try the candidates in order. Exactly two Mindbody refusals move on to the
-    // next candidate, because availability alone cannot rule them out (see the
-    // read test above); both are refusals of the REQUEST, so nothing was written.
-    // Any other refusal fails the test immediately.
     const refusals: string[] = [];
     let booked: any = null;
     let chosen: BookingCandidate | null = null;
@@ -1230,7 +1151,6 @@ describe('live tier — appointments', () => {
         sessionTypeId: candidate.sessionTypeId,
         startDateTime: candidate.startDateTime,
         notes: `live-e2e ${RUN_TOKEN}`,
-        // No payment, no mail. This tier asserts the booking path, not billing.
         executePayment: false,
         applyPayment: false,
         sendEmail: false,
@@ -1287,13 +1207,6 @@ describe('live tier — appointments', () => {
   });
 
   itLive('getServices finds the pricing option that pays for the booked session type', async () => {
-    // ORDERING: after addAppointment, because that test REPLACES
-    // discovered.sessionTypeId and discovered.locationId with the values of the
-    // slot it actually booked. The service must pay for THAT session type.
-    //
-    // Read-only, so it runs by default; only the checkout that consumes the
-    // result is the comp checkout. An empty result is recorded, not failed: it is a fact
-    // about the environment, and the checkout skips loudly on it.
     const name = 'getServices finds the pricing option that pays for the booked session type';
     if (!requireDiscovered(name, ['sessionTypeId', 'locationId'])) return;
 
@@ -1313,10 +1226,10 @@ describe('live tier — appointments', () => {
       return;
     }
 
-    // Prefer a service that names the session type explicitly; otherwise the
-    // filter itself is the evidence (the -99 sandbox returns exactly one).
-    const service =
-      result.services.find((entry: any) => entry.sessionTypeId === discovered.sessionTypeId) ?? result.services[0];
+    const serviceNamingTheSessionType = result.services.find(
+      (entry: any) => entry.sessionTypeId === discovered.sessionTypeId
+    );
+    const service = serviceNamingTheSessionType ?? result.services[0];
     expect(typeof service.id).toBe('number');
     expect(typeof service.name).toBe('string');
     discovered.appointmentServiceId = service.id;
@@ -1329,25 +1242,11 @@ describe('live tier — appointments', () => {
     );
   });
 
-  // ── Salon/spa lifecycle: reschedule -> arrive -> check in -> guards ────────
-  // These run in declaration order on the appointment booked above. The comp-paid
-  // checkout (section 7) runs after them, and the cancellation cleanup
-  // (section 8) runs last of all.
-
-  // Issue #30: the probe that decides whether `test` ships. v6 documents Test on
-  // UpdateAppointmentRequest as "validated, but no new appointment data is
-  // added", but addclient on -99 refuses Test outright, so the spec is not
-  // proof. A dry run that would change the notes is sent; the read-back must
-  // still show the original notes, time, staff and status. If Mindbody refuses
-  // the dry run or the notes change persists, the flag must not ship: record
-  // the observation in docs/mindbody-spec-discrepancies.md instead.
   itLive(DRY_RUN_TEST, async () => {
     if (!requireCreatedAppointment(DRY_RUN_TEST)) return;
 
     const before = await readBackCreatedAppointment();
     const marker = `livee2e dry run ${Date.now()}`;
-    // The booking wrote notes carrying the run token. Seeing them here proves the
-    // read-back returns notes at all; otherwise "unchanged" would be vacuous.
     expect(before.notes, 'the read-back must carry the booking notes for the probe to mean anything')
       .toContain(RUN_TOKEN);
 
@@ -1366,7 +1265,6 @@ describe('live tier — appointments', () => {
     expect(dryRun.success, `Mindbody refused updateappointment with Test: true: ${dryRun.message}`).toBe(true);
     expect(dryRun.dryRun).toBe(true);
 
-    // The read-back is the assertion; the dry run's own answer is not.
     const after = await readBackCreatedAppointment();
     expect(after.notes, `Test: true COMMITTED: appointment ${createdAppointmentId} now has notes "${after.notes}"`)
       .toBe(before.notes);
@@ -1378,10 +1276,6 @@ describe('live tier — appointments', () => {
     console.log(` LIVE dry run: notes after "${after.notes}" — unchanged.\n`);
   });
 
-  // `Test` is documented on UpdateAppointmentRequest with Execute:
-  // cancel, and was observed on -99 on 2026-11-27 (E-7). The appointment is
-  // still Booked here (arrival runs later), so a normal cancel is a valid probe.
-  // A refusal or a persisted cancellation is a failure, not a skip.
   const DRY_RUN_CANCEL_TEST = 'cancelAppointments test: true validates a cancellation without saving it';
 
   itLive(DRY_RUN_CANCEL_TEST, async () => {
@@ -1402,7 +1296,6 @@ describe('live tier — appointments', () => {
     expect(dryRun.cancelled).toEqual([]);
     expect(dryRun.message).toContain('saved nothing');
 
-    // The read-back is the assertion; the dry run's own answer is not.
     const after = await readBackCreatedAppointment();
     expect(after.status, `Test: true COMMITTED: appointment ${createdAppointmentId} is now ${after.status}`)
       .toBe(before.status);
@@ -1435,7 +1328,6 @@ describe('live tier — appointments', () => {
     });
     expect(updated.success).toBe(true);
 
-    // The read-back is the assertion; the write's own echo is not.
     const after = await readBackCreatedAppointment();
     expect(typeof after.startDateTime).toBe('string');
     expect(
@@ -1461,10 +1353,6 @@ describe('live tier — appointments', () => {
 
     const readBack = await readBackCreatedAppointment();
     if (readBack.status !== 'Arrived') {
-      // The write succeeded but the status did not move. Some sandboxes accept
-      // `Execute` without persisting the transition; record it rather than hide
-      // it, but only for the two pre-arrival statuses. Anything else (for
-      // example Cancelled) is a real failure.
       expect(['Confirmed', 'Booked']).toContain(readBack.status);
       console.log(
         `\n LIVE NOTE (loud): updateAppointment execute=arrive returned success, but appointment\n` +
@@ -1476,10 +1364,6 @@ describe('live tier — appointments', () => {
     expect(readBack.status).toBe('Arrived');
   });
 
-  // Issue #29: a booking made under the wrong service is corrected before
-  // checkout, usually once the client has arrived. The appointment is changed to
-  // another session type and then RESTORED, so the comp-paid checkout below
-  // still pays for the type it discovered a service for.
   itLive(SESSION_TYPE_CHANGE_TEST, async () => {
     if (!requireCreatedAppointment(SESSION_TYPE_CHANGE_TEST)) return;
     if (!requireDiscovered(SESSION_TYPE_CHANGE_TEST, ['sessionTypeId', 'appointmentSessionTypeIds'])) return;
@@ -1487,16 +1371,11 @@ describe('live tier — appointments', () => {
     const before = await readBackCreatedAppointment();
     const original: number = before.sessionTypeId ?? discovered.sessionTypeId!;
 
-    // Try only the types this staff member offers. Mindbody answers a type the
-    // staff cannot take with a generic "Something went wrong (Code: Unknown)",
-    // so blind guessing over the site's Appointment types reads as an outage
-    // (PR #56). `/appointment/bookableitems` filtered by the staff member is the
-    // one read that says which types they offer; same-length types come first.
     const zone = siteZone();
     const startDate = siteLocalDate(zone, BOOKABLE_START_OFFSET_DAYS);
     const endDate = siteLocalDate(zone, BOOKABLE_START_OFFSET_DAYS + BOOKABLE_WINDOW_DAYS);
     const allTypes = discovered.appointmentSessionTypeIds!;
-    const offered = new Set<number>();
+    const typesThisStaffOffers = new Set<number>();
     for (let i = 0; i < allTypes.length; i += BOOKABLE_SESSION_TYPE_LIMIT) {
       const offeredItems = await callTool('getBookableItems', {
         sessionTypeIds: allTypes.slice(i, i + BOOKABLE_SESSION_TYPE_LIMIT),
@@ -1505,11 +1384,11 @@ describe('live tier — appointments', () => {
         endDate,
       });
       for (const item of offeredItems.bookableItems ?? []) {
-        if (item.staffId === discovered.staffId && typeof item.sessionTypeId === 'number') offered.add(item.sessionTypeId);
+        if (item.staffId === discovered.staffId && typeof item.sessionTypeId === 'number') typesThisStaffOffers.add(item.sessionTypeId);
       }
     }
     const minutes = (id: number) => discovered.sessionTypeMinutes?.get(id);
-    const targets = [...offered]
+    const targets = [...typesThisStaffOffers]
       .filter((id) => id !== original)
       .sort((a, b) => Number(minutes(b) === minutes(original)) - Number(minutes(a) === minutes(original)))
       .slice(0, MAX_SESSION_TYPE_CHANGE_ATTEMPTS);
@@ -1520,7 +1399,7 @@ describe('live tier — appointments', () => {
       ]);
       return;
     }
-    console.log(`\n LIVE session type change: staff ${discovered.staffId} offers types ${[...offered].join(', ')}.\n`);
+    console.log(`\n LIVE session type change: staff ${discovered.staffId} offers types ${[...typesThisStaffOffers].join(', ')}.\n`);
 
     const refusals: string[] = [];
     let changed: any = null;
@@ -1537,8 +1416,6 @@ describe('live tier — appointments', () => {
         target = candidate;
         break;
       }
-      // A refusal by this server's own guards is a failure: the appointment is
-      // this client's and not yet checked out, so every guard should pass.
       expect(attempt.rejected, `updateAppointment's own guard refused session type ${candidate}: ${attempt.message}`)
         .toEqual([]);
       refusals.push(`session type ${candidate}: ${attempt.message}`);
@@ -1550,7 +1427,6 @@ describe('live tier — appointments', () => {
           '\n'
       );
     }
-    // Every target is a type this staff member offers, so refusing all of them is a failure.
     expect(changed, `Mindbody refused every session type staff ${discovered.staffId} offers (${targets.join(', ')})`)
       .not.toBeNull();
 
@@ -1578,33 +1454,17 @@ describe('live tier — appointments', () => {
     );
   });
 
-  // `addClientArrival` (POST /client/addarrival) is deliberately NOT exercised
-  // here. It is a client-account check-in that consumes a paid visit, so the
-  // -99 sandbox refuses it for a fresh client ("Client requires payment").
-  // The salon workflow marks arrival on the APPOINTMENT via
-  // updateAppointment execute=arrive, which is tested above.
+  const FOUR_IDS_TEST =
+    "cancelAppointments refuses four ids, one of them this run's real booking, without calling the API, and the booking survives";
+  itLive(FOUR_IDS_TEST, async () => {
+    if (!requireCreatedAppointment(FOUR_IDS_TEST)) return;
 
-  // ── Cancellation guards, proven against real data ─────────────────────────
-  // Both requests below must be refused by the server's own guards BEFORE any
-  // write. If the guards work, no appointment changes; the read-back after each
-  // proves that rather than trusting the refusal message.
-
-  itLive('cancelAppointments refuses more than 3 appointments without calling the API', async () => {
-    if (!requireCreatedAppointment('cancelAppointments refuses more than 3 appointments without calling the API')) {
-      return;
-    }
-
-    // Four ids — one over MAX_CANCELLATIONS_PER_REQUEST. The REAL appointment is
-    // included deliberately: three fakes plus our own booking means a broken
-    // count guard would cancel something observable, and the read-back below
-    // would catch it. Four fakes alone would make that read-back vacuous.
-    const appointmentIds = [createdAppointmentId!, 900_000_001, 900_000_002, 900_000_003];
+    const appointmentIds = [createdAppointmentId!, ...NONEXISTENT_APPOINTMENT_IDS];
     const result = await callTool('cancelAppointments', {
       clientId: createdClientId,
       appointmentIds,
       sendEmail: false,
-      // Extra safety net: even if the count guard regresses, a dry run saves nothing.
-      test: true,
+      test: DRY_RUN_EVEN_IF_A_GUARD_REGRESSES,
     });
 
     expect(result.success).toBe(false);
@@ -1613,7 +1473,6 @@ describe('live tier — appointments', () => {
     expect(Array.isArray(result.rejected)).toBe(true);
     expect(result.rejected.length).toBeGreaterThan(0);
 
-    // Still returned (this sandbox hides cancelled rows) AND not cancelled.
     const readBack = await readBackCreatedAppointment();
     expect(CANCELLED_STATUSES).not.toContain(readBack.status);
   });
@@ -1622,7 +1481,6 @@ describe('live tier — appointments', () => {
     const name = "cancelAppointments refuses to cancel another client's appointment";
     if (!requireCreatedAppointment(name)) return;
 
-    // Any client other than ours. Read-only; nothing is written to it.
     const clients = await callTool('getClients', {});
     expect(Array.isArray(clients.clients)).toBe(true);
     const other = clients.clients.find((entry: any) => entry.id && String(entry.id) !== createdClientId);
@@ -1639,8 +1497,7 @@ describe('live tier — appointments', () => {
       clientId: String(other.id),
       appointmentIds: [createdAppointmentId],
       sendEmail: false,
-      // Extra safety net: even if the ownership guard regresses, a dry run saves nothing.
-      test: true,
+      test: DRY_RUN_EVEN_IF_A_GUARD_REGRESSES,
     });
 
     expect(result.success).toBe(false);
@@ -1649,7 +1506,6 @@ describe('live tier — appointments', () => {
     expect(result.rejected[0].id).toBe(createdAppointmentId);
     expect(result.rejected[0].reason).toMatch(/not found/i);
 
-    // Still returned (this sandbox hides cancelled rows) AND not cancelled.
     const readBack = await readBackCreatedAppointment();
     expect(CANCELLED_STATUSES).not.toContain(readBack.status);
   });

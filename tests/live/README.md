@@ -554,7 +554,10 @@ back the state it claims did not change:
 - `addClientToClass test: true validates a booking without saving a visit` —
   picks a future class with space, sends `Test: true`, then checks the client
   schedule for a visit in that class. Class bookings were already observed on
-  `-99` (2026-11-17), so this probe is a re-check, not new evidence.
+  `-99` (2026-11-17), so this probe is a re-check, not new evidence. No class refusal
+  has been seen that the class listing could not predict, so
+  `CLASS_BOOKING_REFUSALS_TO_SKIP_PAST` (the refusals the resolver tests move
+  past to the next class) is empty; add a pattern only after a run shows one.
 - `addAppointment test: true validates a booking without saving it` — sends
   `Test: true` against the first availability-derived candidate before the real
   booking consumes that slot, then reads the client's appointments back. E-6.
