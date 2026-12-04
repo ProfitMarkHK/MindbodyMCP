@@ -183,7 +183,22 @@ therefore works on production as on the sandbox.
 created the contact log", and `addcontactlog` takes `Test: true`, which saves nothing.
 `--contact-log` (with `--note-client`) sends only that dry run; `--commit` also adds a real log
 (complete, unassigned, no follow-up date), reads it back and deletes it with `deletecontactlog`.
-If the dry run already fills `CreatedBy`, attribution can be tested without saving a record.
+If the dry run already fills `CreatedBy`, attribution can be tested without saving a record, and
+`--commit` then adds nothing.
+
+**Production, 2026-12-04: attribution proven with contact logs.** On the test client, each log was
+complete and unassigned, read back by ID and deleted (HTTP 200; a re-read no longer listed it):
+
+| Token | Dry run (`Test: true`) | `CreatedBy` on read-back |
+|---|---|---|
+| Source user, `/usertoken/issue` (the owner login) | `Id` 0, no `CreatedBy` | staff 2, the owner |
+| Test staff login, OAuth (`MindbodyAccountStaff`) | `Id` 0, no `CreatedBy` | staff 100000018, the test login |
+
+The dry run never fills `CreatedBy`, so the test needs a real add. The add response gives the
+creator's staff ID with empty names; the read-back gives the names. **Mindbody credits a write made
+with a staff OAuth token to the signed-in staff member**, which is the condition ADR 0003 names for
+revisiting the multi-user channel. One test login was enough to separate the two; the second was
+not used.
 
 `oauth:probe` is `scripts/mcp-launch.ts sandbox --run scripts/oauth-probe.ts`: the local launcher
 reads the service account token from the OS store, resolves `~/.config/mindbody/sandbox.env` with
@@ -211,9 +226,8 @@ secret values in output, so the probe's own redaction is the only guard.
 
 1. ~~Prove the staff OAuth flow end to end on `-99`.~~ Done 2026-12-02 (see above). Still to watch:
    whether OAuth sign-in keeps working while `/usertoken/issue` answers `403 StaffMemberNotFound`.
-2. **Prove attribution.** `-99` has one staff login, the same source user the server already uses,
-   so a sandbox write cannot show whether Mindbody credits the OAuth user rather than the source
-   user. That needs a second staff login on `-99`, or an approved production check.
+2. ~~**Prove attribution.**~~ Done on production 2026-12-04 with contact logs (see "Attribution
+   test"). Formula notes cannot show it: they name the appointment's staff member.
 3. **Create a Web OAuth client with a real HTTPS callback** for hosted use. Native clients cannot get
    `offline_access` on this account, so tokens expire after 1 hour with no renewal. A hosted
    callback is an infrastructure change, which ADR 0003 holds until a new ADR supersedes it.

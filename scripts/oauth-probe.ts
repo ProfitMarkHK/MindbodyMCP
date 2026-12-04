@@ -424,6 +424,11 @@ export async function runContactLogTest(
   const dry = await apiRequest(cfg, accessToken, 'POST', '/client/addcontactlog', { ...body, Test: true });
   console.log(`Dry run (Test: true, nothing saved): HTTP ${dry.status} | ${dry.status === 200 ? JSON.stringify(contactLogCreator(dry.json)) : summariseApiBody(dry.text)}`);
   if (!commit) return dry.status === 200 ? 0 : 1;
+  const dryBy = dry.json?.CreatedBy as Record<string, unknown> | null | undefined;
+  if (dry.status === 200 && dryBy && dryBy.Id) {
+    console.log('The dry run already names a creator, so no real contact log is added.');
+    return 0;
+  }
 
   const added = await apiRequest(cfg, accessToken, 'POST', '/client/addcontactlog', body);
   const logId = added.json?.Id;
