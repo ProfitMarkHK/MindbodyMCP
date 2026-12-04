@@ -16,7 +16,8 @@
   prompt needs a human, and the sidecar only needs to exist while you are working
   against Mindbody.
 
-  The refs file holds `op://` pointers only, never secret values. It is gitignored.
+  The refs file holds `op://` pointers only, never secret values. It is
+  ~/.config/mindbody/<profile>.env, or MINDBODY_OP_REF_FILE when set.
 
   Why a sidecar instead of stdio: a client that spawns `op run` itself dies 60s
   after a locked vault with `error initializing client: authorization timeout`,
@@ -63,12 +64,13 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $root) { $root = (Get-Location).Path }
-if ($Profile -eq 'prod') {
-  $entry = Join-Path $root 'src\index.ts'
-  $refs = Join-Path $root '.env.op-refs.prod'
+$profileName = if ($Profile -eq 'prod') { 'prod' } else { 'sandbox' }
+$entry = if ($Profile -eq 'prod') { Join-Path $root 'src\index.ts' } else { Join-Path $root 'scripts\dev-sandbox.ts' }
+$userHome = if ($env:HOME) { $env:HOME } else { $env:USERPROFILE }
+$refs = if ($env:MINDBODY_OP_REF_FILE) {
+  $env:MINDBODY_OP_REF_FILE
 } else {
-  $entry = Join-Path $root 'scripts\dev-sandbox.ts'
-  $refs = Join-Path $root '.env.op-refs'
+  Join-Path (Join-Path (Join-Path $userHome '.config') 'mindbody') "$profileName.env"
 }
 $readinessTimeoutSeconds = 90
 if ($Port -eq 0) { $Port = if ($Profile -eq 'prod') { 3001 } else { 3000 } }
@@ -173,7 +175,8 @@ if (-not (Test-Path $refs)) {
     'It must contain only op:// pointers, one per line, e.g.',
     '  MINDBODY_API_KEY=op://<vault>/<item>/MINDBODY_API_KEY',
     '',
-    'and must be gitignored. See .env.op-refs for the sandbox template.'
+    "Create it from config/op-refs/$profileName.env.example, or point MINDBODY_OP_REF_FILE at",
+    'your file. See docs/SECRETS.md, Ref files.'
   )
 }
 
