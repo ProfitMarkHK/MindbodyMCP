@@ -63,6 +63,10 @@ interface BookingCandidate {
 
 let purchasedContract: { contractId: number; clientContractId: number } | null = null;
 
+function recordForLeftoversBannerBeforeAnyAssertion(contract: { contractId: number; clientContractId: number }): void {
+  purchasedContract = contract;
+}
+
 let createdClientId: string | null = null;
 let createdAppointmentId: number | null = null;
 let createdAppointmentStart: string | null = null;
@@ -1511,45 +1515,10 @@ describe('live tier — appointments', () => {
   });
 });
 
-// ── 7. Checkout with a Comp payment: runs by default ─────────────────────────
-
-/**
- * DECISION (operator): a `Comp` payment moves no money and touches no card, so
- * checking out a service with a Comp payment IS testable and runs on every live
- * run. Mindbody accepted a Comp checkout against the booked appointment live
- * (sale committed, appointment read back as Completed), with no payment method
- * involved. The sale record itself is irreversible in the shared -99 sandbox,
- * exactly like the client this run creates; both are reported in the LEFTOVERS
- * block.
- *
- * `purchaseContract` runs too, for the same reason: `UseAccountCredit` bills the
- * client's account balance and is not a payment instrument, so the contract
- * commits with no card, no bank details and no stored card — the sandbox accepts
- * it against a zero balance. Nothing in this tier sends payment details of any
- * kind. Both writes are irreversible here and both are listed under LEFTOVERS.
- * See the No-op policy in tests/live/README.md for the workflows that still
- * need a real payment. There is no financial opt-in flag: every financial write
- * in this tier is comp-paid or on-account.
- *
- * ORDERING: this block runs AFTER the arrival tests in section 6 and BEFORE the
- * cancellation cleanup in section 8. A checked-out appointment is Completed,
- * which the guarded cancel refuses, so cleanup re-notes it as a LEFTOVER.
- * `purchaseContract` is independent of the appointment and can run in either
- * order; it is declared after the checkout so a failed purchase cannot be
- * mistaken for a consequence of a failed checkout.
- */
-describe('live tier — comp-paid checkout', () => {
+describe('live tier — comp-paid checkout (after arrival, before the appointment cleanup)', () => {
   itLive('checkoutShoppingCart commits a comp-paid sale that reconciles the booked appointment', async () => {
-    // ORDERING: this must run AFTER the arrival tests in section 6 and BEFORE the
-    // cancellation cleanup in section 8. Checking out an appointment moves it to
-    // Completed, which the guarded cancel refuses — so the cleanup falls back to
-    // re-noting it as a LEFTOVER. Bun runs tests in declaration order across
-    // describe blocks, and section 8 is declared after this block for that reason.
     const name = 'checkoutShoppingCart commits a comp-paid sale that reconciles the booked appointment';
 
-    // Same reasoning as the read tests: a null locationId here would be a caller
-    // error against an endpoint that writes real money records, so skip loudly
-    // instead of sending one.
     if (!requireDiscovered(name, ['locationId'])) {
       return;
     }
@@ -1562,8 +1531,6 @@ describe('live tier — comp-paid checkout', () => {
       return;
     }
     if (discovered.appointmentServiceId === null) {
-      // Not the unfiltered `serviceId`: that is a class package on the -99
-      // sandbox and Mindbody refuses it with ServiceDoesNotPayForAppointment.
       announceLoudSkip(name, [
         `reason: getServices returned no pricing option for session type ${discovered.sessionTypeId} at location ${discovered.locationId},`,
         'so nothing can pay for the booked appointment. Checking out any other service fails with',
@@ -1572,10 +1539,7 @@ describe('live tier — comp-paid checkout', () => {
       return;
     }
 
-    // A Comp payment: the sale record is still created, but no money moves and
-    // no card is touched. The amount is the service's price when getServices
-    // exposes it, else 0; both were accepted by the -99 sandbox in Test mode.
-    const amount = discovered.appointmentServicePrice ?? 0;
+    const compAmount = discovered.appointmentServicePrice ?? 0;
     const result = await callTool('checkoutShoppingCart', {
       clientId: createdClientId,
       items: [
@@ -1585,7 +1549,7 @@ describe('live tier — comp-paid checkout', () => {
           appointmentIds: [createdAppointmentId],
         },
       ],
-      payments: [{ type: 'Comp', metadata: { amount, notes: `live-e2e ${RUN_TOKEN}` } }],
+      payments: [{ type: 'Comp', metadata: { amount: compAmount, notes: `live-e2e ${RUN_TOKEN}` } }],
       inStore: true,
       sendEmail: false,
       locationId: discovered.locationId,
@@ -1593,24 +1557,16 @@ describe('live tier — comp-paid checkout', () => {
     expect(result.success, `checkoutShoppingCart failed: ${result.message}`).toBe(true);
     console.log(`\n LIVE financial write: sale ${result.shoppingCart?.id ?? 'unknown'} committed. NOT reversible.\n`);
 
-    // The reconciliation can surface in two places: on the cart item that paid
-    // for it, and in the top-level list of appointments the sale touched.
     const cartItems: any[] = result.shoppingCart?.items ?? result.items ?? [];
-    // Either list may carry bare ids or `{ id }` objects (the spec describes
-    // CartItem.Appointments as ids but types it as Appointment objects), so both
-    // shapes are accepted and normalised to numbers.
-    const toId = (entry: any): number | undefined => {
+    const appointmentIdFromIdOrObject = (entry: any): number | undefined => {
       const raw = typeof entry === 'object' && entry !== null ? (entry.id ?? entry.Id) : entry;
       const id = Number(raw);
       return Number.isFinite(id) ? id : undefined;
     };
-    const fromItems = cartItems.flatMap((item: any) => (item.appointments ?? []).map(toId));
-    const fromTopLevel = (result.appointments ?? []).map(toId);
+    const fromItems = cartItems.flatMap((item: any) => (item.appointments ?? []).map(appointmentIdFromIdOrObject));
+    const fromTopLevel = (result.appointments ?? []).map(appointmentIdFromIdOrObject);
     const reconciled = [...fromItems, ...fromTopLevel].filter((id): id is number => id !== undefined);
 
-    // Independent evidence: read the appointment back and report its status.
-    // A reconciled appointment may move to Completed or stay Arrived; neither is
-    // asserted, because the sandbox has not shown which a real commit produces.
     const after = await findCreatedAppointment();
     console.log(
       `\n LIVE checkout read-back: appointment ${createdAppointmentId} ` +
@@ -1621,9 +1577,6 @@ describe('live tier — comp-paid checkout', () => {
     );
 
     if (reconciled.length === 0) {
-      // In Test mode the -99 sandbox returns CartItems[].Appointments,
-      // CartItems[].AppointmentIds and top-level Appointments all EMPTY for a
-      // checkout it accepted, so an empty list is not by itself a failure.
       console.log(
         '\n LIVE NOTE (loud): checkoutShoppingCart succeeded but the response names no reconciled\n' +
           `   appointment — neither items[].appointments nor appointments mentions ${createdAppointmentId}.\n` +
@@ -1636,9 +1589,6 @@ describe('live tier — comp-paid checkout', () => {
     expect(reconciled).toContain(createdAppointmentId);
   });
 
-  // A Custom payment is a tender type the site configured (paypal, vouchers): a
-  // method id and an amount, no card or bank details, so it runs by default like
-  // Comp. Standalone sale, no appointment: the appointment belongs to the comp test.
   const CUSTOM_CHECKOUT_TEST = 'checkoutShoppingCart commits a sale paid with a custom payment method';
 
   itLive(CUSTOM_CHECKOUT_TEST, async () => {
@@ -1673,9 +1623,7 @@ describe('live tier — comp-paid checkout', () => {
     );
   });
 
-  // Issue #31: `test: true` must record nothing, and the tool, not Mindbody,
-  // must catch a payment that does not match the cart total. Writes nothing.
-  const DRY_RUN_CHECKOUT_TEST = 'checkoutShoppingCart test: true records no sale and checks payments';
+  const DRY_RUN_CHECKOUT_TEST = 'checkoutShoppingCart test: true records no sale and checks payments (issue #31)';
 
   itLive(DRY_RUN_CHECKOUT_TEST, async () => {
     const name = DRY_RUN_CHECKOUT_TEST;
@@ -1708,20 +1656,6 @@ describe('live tier — comp-paid checkout', () => {
     expect(await salesFor()).toEqual(before);
   });
 
-  // ── purchaseContract: runs, funded by account credit ───────────────────────
-  // /sale/purchasecontract answers HTTP 400 MissingRequiredFields unless one of
-  // CreditCardInfo, StoredCardInfo, UseDirectDebit or UseAccountCredit is
-  // present. This server exposes only UseAccountCredit — a boolean meaning "bill
-  // it to the client's account balance". That is not a payment instrument: the
-  // sandbox accepts it against a zero balance, commits the contract, and leaves
-  // the charge on account (Sale paid `Account`, PaymentType 16). So the contract
-  // commits with no card, no bank details and no stored card.
-  //
-  // Verified against -99 on 2026-10-20 with the payload this test sends: HTTP
-  // 200, ClientContractId set, read back as one active ClientContract.
-  //
-  // This is no longer a no-op or an `it.skip`. It writes exactly one record that
-  // v6 cannot delete, reported on the LEFTOVERS banner alongside the client.
   const PURCHASE_CONTRACT_TEST =
     'purchaseContract commits an auto-pay contract funded by account credit';
 
@@ -1735,11 +1669,6 @@ describe('live tier — comp-paid checkout', () => {
       );
     }
 
-    // Purchasability is not a readable field. -99 lists 11 contracts at
-    // location 1 and refuses 9 of them there — including `contracts[0]`, so the
-    // first contract discovery reports is not a usable default. Walk the list
-    // and keep the first the API accepts: a refusal writes nothing, so trying
-    // one costs a request and no record.
     const refusals: string[] = [];
     let purchased: any = null;
     let boughtContractId: number | null = null;
@@ -1757,8 +1686,6 @@ describe('live tier — comp-paid checkout', () => {
         boughtContractId = candidateId;
         break;
       }
-      // purchaseContractTool catches API errors and reports success: false with
-      // Mindbody's message, so this is a refusal, not a transport failure.
       refusals.push(`contract ${candidateId}: ${result.message}`);
     }
 
@@ -1771,33 +1698,20 @@ describe('live tier — comp-paid checkout', () => {
       );
     }
 
-    // Record it for the LEFTOVERS banner BEFORE asserting anything, so a failing
-    // assertion below still reports a contract a human has to go and stop.
-    purchasedContract = {
+    recordForLeftoversBannerBeforeAnyAssertion({
       contractId: boughtContractId!,
       clientContractId: purchased.clientContractId,
-    };
+    });
 
     console.log(
       `\n LIVE financial write: ClientContract ${purchased.clientContractId} (contract ` +
         `${boughtContractId}) committed on client ${createdClientId}. NOT reversible.\n`
     );
 
-    // A real commit names the contract it created. This server never sends
-    // `Test: true`, so a null here would mean nothing was committed.
     expect(typeof purchased.clientContractId).toBe('number');
     expect(purchased.clientContractId).toBeGreaterThan(0);
     expect(Number(purchased.contractId)).toBe(boughtContractId);
 
-    // Independent read-back. This client was created this run and had no
-    // contract before the purchase above, so anything it now lists is that
-    // purchase — the purchase response alone would only be the API's word.
-    //
-    // Match on `id`, not on `ContractID`: in `ClientContract` the two mean
-    // different things. `Id` (surfaced as `id`) is the ClientContract id and is
-    // what `purchaseContract` returns as `clientContractId`; `ContractID` is the
-    // catalog contract that was sold (347 here) — verified on -99, where both
-    // were 16044 and 347 for the same purchase.
     const back = await callTool('getClientContracts', { clientId: createdClientId });
     expect(back.totalContracts).toBeGreaterThanOrEqual(1);
     const match = back.contracts.find((c: any) => c.id === purchased.clientContractId);
@@ -1814,18 +1728,7 @@ describe('live tier — comp-paid checkout', () => {
   });
 });
 
-// ── 8. Appointment cleanup: LAST, after the comp-paid checkout ────────────────
-
-/**
- * The appointment is cancelled through the same guarded tool an operator would
- * use, so cleanup is itself a live test of the happy path of `cancelAppointments`.
- *
- * This block is declared last on purpose. Bun runs tests in declaration order,
- * so it runs after the comp-paid checkout in section 7; a checkout moves the
- * appointment to Completed, the guard then refuses to cancel it, and cleanup
- * falls back to re-noting it as a LEFTOVER for manual handling.
- */
-describe('live tier — appointment cleanup', () => {
+describe('live tier — appointment cleanup (declared last, after the comp-paid checkout)', () => {
   itLive('cleanup: cancels the created appointment through the guarded tool', async () => {
     const name = 'cleanup: cancels the created appointment through the guarded tool';
     if (!requireCreatedAppointment(name)) return;
@@ -1833,11 +1736,8 @@ describe('live tier — appointment cleanup', () => {
       throw new Error('An appointment exists but no client id was recorded; cannot address the cancel. See earlier failures.');
     }
 
-    // Before the cancel, the lookup MUST return the appointment. That is what
-    // makes "no longer returned" afterwards evidence of a cancel rather than of
-    // a lookup that never saw it.
-    const beforeCancel = await readBackCreatedAppointment();
-    expect(CANCELLED_STATUSES).not.toContain(beforeCancel.status);
+    const returnedBeforeCancel = await readBackCreatedAppointment();
+    expect(CANCELLED_STATUSES).not.toContain(returnedBeforeCancel.status);
 
     const result = await callTool('cancelAppointments', {
       clientId: createdClientId,
@@ -1849,11 +1749,6 @@ describe('live tier — appointment cleanup', () => {
       expect(result.rejected).toHaveLength(0);
       expect(result.cancelled.map((entry: any) => entry.id)).toContain(createdAppointmentId);
 
-      // The -99 sandbox's /appointment/staffappointments does not return
-      // cancelled appointments (a sample of 100 had statuses NoShow, Completed,
-      // Arrived, Booked and Confirmed, and no Cancelled). So a cancel is
-      // verified as EITHER returned with a cancelled status OR no longer
-      // returned by the same lookup that returned it a moment ago.
       const afterCancel = await findCreatedAppointment();
       if (afterCancel !== undefined) {
         expect(
@@ -1872,11 +1767,9 @@ describe('live tier — appointment cleanup', () => {
       return;
     }
 
-    // Refused. The only expected refusal is a Completed appointment — which is
-    // what the comp-paid checkout leaves behind. Anything else is a real failure.
     const reasons: string[] = (result.rejected ?? []).map((entry: any) => String(entry.reason));
-    const completed = reasons.some((reason) => /completed/i.test(reason));
-    if (!completed) {
+    const refusedBecauseTheCheckoutCompletedIt = reasons.some((reason) => /completed/i.test(reason));
+    if (!refusedBecauseTheCheckoutCompletedIt) {
       throw new Error(
         `cancelAppointments refused to cancel this run's own appointment ${createdAppointmentId}.\n` +
           `  message: ${result.message}\n` +

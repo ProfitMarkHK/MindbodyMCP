@@ -301,7 +301,7 @@ Both Mindbody endpoints accept `Test: true`, which validates without committing.
 The MCP server exposes it on `checkoutShoppingCart` (default `false`) but not on
 `purchaseContract`. The checkout tests below omit it on purpose so their sales
 commit; the separate `checkoutShoppingCart test: true records no sale and checks
-payments` test sends it and leaves nothing. The purchase below therefore always
+payments (issue #31)` test sends it and leaves nothing. The purchase below therefore always
 commits through this server:
 
 - `checkoutShoppingCart` creates a Sale with tax lines and a payment
