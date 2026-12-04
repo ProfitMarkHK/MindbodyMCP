@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/logo.jpg" alt="Mindbody MCP Server logo" width="160" height="160">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-on-dark.png">
+    <img src="docs/logo-on-light.png" alt="Mindbody MCP Server logo" width="160" height="160">
+  </picture>
 </p>
 
 # 🧘 Mindbody MCP Server
