@@ -949,6 +949,12 @@ describe("checkoutShoppingCartTool — item metadata and discountAmount (#32)", 
     expect(client.bodies[0].data.Items[0].Item).toEqual({ Type: "Tip", Metadata: { Amount: 5 } });
   });
 
+  it("sends no Item for an item type it does not know, rather than guessing one", async () => {
+    const client = new RecordingClient(checkoutResponse);
+    await run(client, [{ item: { type: "Voucher" as never, metadata: { id: 9 } }, quantity: 1 }]);
+    expect(Object.keys(client.bodies[0].data.Items[0])).not.toContain("Item");
+  });
+
   it("sends discountAmount as DiscountAmount on that cart item", async () => {
     const client = new RecordingClient(checkoutResponse);
     await run(client, service({ discountAmount: 10 }));

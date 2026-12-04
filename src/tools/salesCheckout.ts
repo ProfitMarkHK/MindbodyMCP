@@ -90,10 +90,14 @@ async function refusalUnlessClientOwnsEveryAppointment(
   return refused.length > 0 ? `Appointment(s) failed verification (${refused.join('; ')}); nothing was charged.` : undefined;
 }
 
-function itemSentWithOnlyItsIdOrTipAmount(item: CheckoutItem['item']): { Type: string; Metadata: Record<string, unknown> } {
-  return item.type === 'Tip'
-    ? { Type: 'Tip', Metadata: { Amount: item.metadata.amount } }
-    : { Type: item.type, Metadata: { Id: item.metadata.id } };
+const ITEM_TYPES_SOLD_BY_ID = new Set<string>(['Service', 'Product', 'Package']);
+
+function itemSentWithOnlyItsIdOrTipAmount(
+  item: CheckoutItem['item']
+): { Type: string; Metadata: Record<string, unknown> } | undefined {
+  if (item.type === 'Tip') return { Type: 'Tip', Metadata: { Amount: item.metadata.amount } };
+  if (ITEM_TYPES_SOLD_BY_ID.has(item.type)) return { Type: item.type, Metadata: { Id: item.metadata.id } };
+  return undefined;
 }
 
 export async function checkoutShoppingCartTool(
@@ -150,7 +154,8 @@ export async function checkoutShoppingCartTool(
         Quantity: item.quantity,
       };
 
-      baseItem.Item = itemSentWithOnlyItsIdOrTipAmount(item.item);
+      const sentItem = itemSentWithOnlyItsIdOrTipAmount(item.item);
+      if (sentItem) baseItem.Item = sentItem;
 
       if (item.appointmentIds && item.appointmentIds.length > 0) {
         baseItem.AppointmentIds = item.appointmentIds;
