@@ -1019,14 +1019,12 @@ interface UpdateEventParams {
 ## Deliberate deviations from the spec
 
 [`docs/openapi.json`](openapi.json) is the specification this server is written
-against, and [`docs/adr/0001-write-to-observed-sandbox-behaviour.md`](adr/0001-write-to-observed-sandbox-behaviour.md)
-records the rule this section exists to serve, as amended by
-[`0002`](adr/0002-production-observations-can-drive-a-deviation.md): **where the
-specification and the live API disagree, whether on the sandbox or on
-production, the API wins and the disagreement is written down here, at the call
-site, and in the ADR.** Every entry below is deliberate. Anything not listed
-here is expected to match the specification exactly. A row that names no
-environment was observed on the sandbox.
+against. **Where the specification and the live API disagree, an observation of
+the live API decides, whether it was made on the sandbox or on a production
+site.** Every entry below is deliberate. Anything not listed here is expected to
+match the specification exactly, and `tests/spec-validating-client.ts` fails
+code that sends an undocumented parameter. A row that names no environment was
+observed on the sandbox.
 
 Evidence for each row — the request, the HTTP status and the response — is in
 [`docs/mindbody-spec-discrepancies.md`](mindbody-spec-discrepancies.md), which
@@ -1048,11 +1046,56 @@ names the section quoted in the last column.
 | `GET /client/clientcompleteinfo` | `StartDate` "Filters results to pricing options that are purchased on or after this date. Default: today's date." | Filters by **expiration** date; omitted, the window is expiry ≥ today and it silently drops expired purchase history. `EndDate` has no observable effect. | Sends no date by default — the observed default window is the snapshot the tool wants — and documents the observed semantics on `startDate` so a wide past value can recover history. | F-3 |
 | `POST /appointment/updateappointment` with `Execute: cancel` or `latecancel` | The response `Appointment.Status` and `StartDateTime` describe the cancelled appointment. | On a successful `cancel`, `-99` echoes `Status: "NoShow"` and a year-1 `StartDateTime`; `latecancel` echoes the correct `LateCancelled` but the same year-1 `StartDateTime` and `EndDateTime`. The appointment is genuinely gone from later reads (D-4). | `cancelAppointments` reports the outcome it requested (`Cancelled` or `LateCancelled`) and the start time from the row its guards verified; it ignores those two echoed fields. `cancelClientBooking` inherits the corrected result in `receipt.toolResult`. | D-14 |
 
-Adding a new entry is not a judgement call. The ADRs state the five conditions
-— the specification and the observed API must genuinely disagree, there must be
-captured evidence naming its environment, an observation of the live API
-(sandbox or production) must be the only authority, the accommodation must be
-load-bearing, and all three records must change together.
+### Rules for a deviation
+
+A deviation is added only when all of these hold. Adding one is not a judgement
+call.
+
+1. **The specification and the observed API genuinely disagree.** If the
+   specification is silent, follow it and add nothing.
+2. **There is captured evidence**: the request, the HTTP status and the
+   response, recorded in
+   [`docs/mindbody-spec-discrepancies.md`](mindbody-spec-discrepancies.md), naming
+   the environment it came from.
+3. **An observation of the live API is the only authority**, on the sandbox or
+   on production. The documentation site, a forum post and a previous version
+   of this code are not.
+4. **The accommodation is load-bearing**: the call fails or silently does the
+   wrong thing without it.
+5. **Every record changes together**: the row in the table above, the evidence
+   section, and the `// SANDBOX-OBSERVED (differs from spec):` (or
+   `PRODUCTION-OBSERVED`) marker at the call site. A deviation in code with no
+   row here is a defect.
+
+If the sandbox and production disagree with each other, the entry records both
+and says which one the code follows and why.
+
+**Production probes** are read-only, and the operator approves each run before
+it happens. This repository is public, so production evidence is recorded
+without client data, record identifiers, sales figures or the business's name.
+
+**Writes that cannot be probed** without creating a real record are aligned to
+the specification and marked `// SPEC-ALIGNED BUT UNVERIFIED:` at the call
+site. They are not deviations and get no row here, because the table records
+what the API was seen to do.
+
+**The observed API does not get to invent response fields.** A field that
+exists in neither the specification nor the observed response is not mapped. If
+it can be recovered from an endpoint the server already reads and caches
+(`/site/locations`, `/staff/staff`, `/site/sessiontypes`) it is resolved from
+there; otherwise it is dropped and the tool's documentation says so. A field
+that renders as `''` or `"Unknown"` without saying why is a defect.
+
+**Some accommodations look like mistakes.** Sending `BirthDate` and `Birthday`
+together (D-5) invites a well-meaning cleanup. Its row here and its call-site
+marker are what protect it.
+
+**When a deviation goes.** If Mindbody publishes a schema that matches the
+observed behaviour, delete the row, the marker and the code
+accommodation together. D-5 is a site setting, not an API rule: if a production site does not
+require `Birthday`, scope the accommodation to the site instead of sending it
+unconditionally. The evidence is a dated audit; if the sandbox changes, re-run
+the probes against `docs/openapi.json` before trusting a row.
 
 ## Type Definitions
 

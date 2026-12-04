@@ -26,7 +26,7 @@ Standard triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-
 
 ### Domain docs
 
-Single-context layout with `CONTEXT.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+There are no ADRs and no `CONTEXT.md`. Intent lives in the code and tests; Mindbody API facts live in `docs/API.md` and `docs/mindbody-spec-discrepancies.md`. See `docs/agents/domain.md`.
 
 ## Development
 

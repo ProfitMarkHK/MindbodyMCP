@@ -535,7 +535,7 @@ usertoken attached, ~50 calls, two clients with real wallets:
 `100015484` (2 services, 1 contract, 1 membership, 1 arrival) and `008221`
 (`UniqueId` 100009444; 88 services across 2024–2026 with a wide window, 4
 contracts). This is the evidence behind the parameter support added to
-`getClientCompleteInfoTool` and the two `clientcompleteinfo` deviations recorded as F-3a/F-3b in ADR 0001 and as F-3 in `docs/API.md` below.
+`getClientCompleteInfoTool` and the two `clientcompleteinfo` deviations recorded as F-3 in `docs/API.md`.
 
 **Pagination is absent — now verified, not assumed.** `Limit=1&Offset=0`,
 `Offset=1` and lowercase `limit`/`offset` all return HTTP 200 with collections

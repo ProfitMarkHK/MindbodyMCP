@@ -87,3 +87,45 @@ returned zero rows while the first name returned the client. The URL encoding
 made no difference. A full-name search is therefore a false negative for this
 API, and both this smoke and `scripts/mb-auth-check.sh` search by the first name,
 falling back to the last name when the first is blank.
+
+## Beta deployment model
+
+**The beta is per-laptop and sandbox-only.** Each participant runs their own
+process against site `-99`, with credentials resolved on that machine. The
+hosted shared instance is not a beta channel.
+
+- Use `bun run launch:sandbox` for STDIO clients. It pins the site to `-99`
+  through `scripts/dev-sandbox.ts` and keeps the 1Password service account token
+  out of the server's environment ([`docs/SECRETS.md`](SECRETS.md)).
+- The loopback sidecar is allowed only on a personal machine, with its default
+  sandbox profile. It runs `op run`, which passes its whole environment to the
+  server. It is not a team service: never bind it beyond `127.0.0.1` or drop
+  the Host check.
+- Do not deploy, reconfigure or add infrastructure for a hosted beta without
+  explicit approval. The hosted setup in [`docs/RAILWAY.md`](RAILWAY.md) is not
+  part of the beta.
+
+What the beta does not give:
+
+- **No per-person attribution.** Every participant acts as the studio's one Mindbody
+  source login; Mindbody records show that login, not the person.
+- **No credential isolation.** The `-99` pin is a server guard, not a
+  credential boundary. Mindbody does not issue per-environment keys, so a
+  sandbox API key may also be accepted by the live site, and a participant
+  holding the resolved values can call the raw API off-box. Never describe the
+  pin as isolation or claim production data is unreachable from a participant's
+  machine. The operator accepts this risk and says so when distributing
+  credentials; a sandbox key the live site refuses is preferable when one can
+  be issued.
+- **No private data.** The `-99` sandbox is shared. Writes there are test
+  fixtures: use `test: true` where a tool exposes it, and assume `addClient`
+  and `purchaseContract` commit.
+
+Production credentials (`launch:prod`, the sidecar `prod` profile, `dev`,
+`start:*`) are not used in the beta. When a participant leaves, revoke their
+service account token and rotate the Mindbody fields.
+
+The beta becomes hosted only when a hosted channel can name the actor in
+Mindbody records (per-user Mindbody credentials mapped from an authenticated
+identity), read and write permissions are separated, the sign-in flow is
+verified with the intended clients, and an operator approves it.
