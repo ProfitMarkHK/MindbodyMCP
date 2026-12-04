@@ -233,17 +233,19 @@ describe('request failures', () => {
 describe('gracefulClose', () => {
   it('lets an in-flight request finish, then closes', async () => {
     let release!: () => void;
+    let markInFlight!: () => void;
     const gate = new Promise<void>((r) => (release = r));
+    const inFlight = new Promise<void>((r) => (markInFlight = r));
     const server = http.createServer(async (_req, res) => {
+      markInFlight();
       await gate;
       res.end('done');
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const port = (server.address() as AddressInfo).port;
     const inflight = fetch(`http://127.0.0.1:${port}/`, { keepalive: false });
-    await new Promise((r) => setTimeout(r, 50));
+    await inFlight;
     const closed = gracefulClose(server, 5000);
-    await new Promise((r) => setTimeout(r, 50));
     release();
     expect(await (await inflight).text()).toBe('done');
     await closed;
@@ -251,11 +253,15 @@ describe('gracefulClose', () => {
   });
 
   it('cuts a request that outlives the grace period', async () => {
-    const server = trackConnections(http.createServer(function neverAnswers() {}));
+    let markInFlight!: () => void;
+    const inFlight = new Promise<void>((r) => (markInFlight = r));
+    const server = trackConnections(http.createServer(function neverAnswers() {
+      markInFlight();
+    }));
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const port = (server.address() as AddressInfo).port;
     const inflight = fetch(`http://127.0.0.1:${port}/`).then(() => 'answered', () => 'cut');
-    await new Promise((r) => setTimeout(r, 50));
+    await inFlight;
     await gracefulClose(server, 200);
     expect(await inflight).toBe('cut');
   });
