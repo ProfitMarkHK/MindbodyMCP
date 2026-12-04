@@ -5,52 +5,18 @@ import { withDefaultDates } from '../utils/siteTime.js';
 import { AddArrivalResponse, Visit } from '../types/mindbody.js';
 import { locationNames, staffNames } from './lookups.js';
 
-/**
- * Client activity — attendance: visit history and check-in (arrival).
- *
- * Split out of `clientManagement.ts` so each client-domain module stays near
- * the ~200-line guideline. `clientManagement.ts` remains the public barrel.
- */
+const DEFAULT_VISIT_LOOKBACK_DAYS = -30;
+const FIXED_ARRIVAL_SUCCESS_MESSAGE = 'Client checked in successfully';
 
-/**
- * Name for a catalogue id, or `undefined` when the catalogue does not hold it.
- *
- * `Visit` carries foreign keys only, so a name can come from exactly one place:
- * the cached catalogue. A miss is reported as `undefined` — never `''` and never
- * a placeholder such as `'Unknown'`, which reads like a real location to a caller.
- * The id itself stays on the row, so "no such id" is always distinguishable from
- * a resolved name.
- *
- * NOTE: `src/utils/referenceData.ts` exports a *different* `nameFor` that falls
- * back to `String(id)` or `''`. Do not merge the two: this one deliberately
- * never invents a placeholder.
- */
 export function nameFor(index: Map<number, string>, id: unknown): string | undefined {
   return typeof id === 'number' && Number.isFinite(id) ? index.get(id) : undefined;
 }
 
-/**
- * Roll-up key for a summary map: the resolved name when there is one, otherwise
- * the raw id as a string. A visit with neither a name nor a numeric id cannot be
- * grouped and is skipped rather than filed under a placeholder.
- */
-function rollupKey(name: string | undefined, id: unknown): string | undefined {
+function rollupKeyOrSkip(name: string | undefined, id: unknown): string | undefined {
   if (name !== undefined) return name;
   return typeof id === 'number' && Number.isFinite(id) ? String(id) : undefined;
 }
 
-/**
- * Client attendance history (`GET /client/clientvisits`).
- *
- * `Visit` carries `LocationId` and `StaffId` and no embedded location or staff
- * object, so `location` and `instructor` are resolved against the cached
- * `/site/locations` and `/staff/staff` catalogues and are `undefined` when the
- * catalogue does not hold the id. Each row also exposes `locationId` and
- * `staffId`, so a caller can always tell "no such id in the catalogue" from a
- * real name. The `byLocation` and `byInstructor` roll-ups group by the resolved
- * name when there is one and by the raw id as a string when there is not;
- * `byClassType` groups by the visit's own `Name`.
- */
 export async function getClientVisitsTool(
   clientId: string,
   startDate?: string,
@@ -84,8 +50,7 @@ export async function getClientVisitsTool(
     byInstructor: Record<string, number>;
   };
 }> {
-  // Default window: the last 30 site-local days, ending today at the site.
-  const dates = await withDefaultDates(startDate, endDate, -30, client, cache);
+  const dates = await withDefaultDates(startDate, endDate, DEFAULT_VISIT_LOOKBACK_DAYS, client, cache);
   const { items: visitsRaw, totalResults } = await fetchAllPages<Visit>(
     client,
     '/client/clientvisits',
@@ -97,15 +62,11 @@ export async function getClientVisitsTool(
     'Visits'
   );
 
-  // Both catalogues are cached and fail open to an empty index, so a catalogue
-  // that cannot be read leaves the names undefined instead of failing the read.
-  // Neither is fetched when no visit carries the id it would resolve, so a
-  // response with nothing to look up costs no extra requests.
-  const wantsLocations = visitsRaw.some((visit: Visit) => typeof visit?.LocationId === 'number');
-  const wantsStaff = visitsRaw.some((visit: Visit) => typeof visit?.StaffId === 'number');
+  const anyVisitHasLocationId = visitsRaw.some((visit: Visit) => typeof visit?.LocationId === 'number');
+  const anyVisitHasStaffId = visitsRaw.some((visit: Visit) => typeof visit?.StaffId === 'number');
   const [locations, staff] = await Promise.all([
-    wantsLocations ? locationNames(client, cache) : new Map<number, string>(),
-    wantsStaff ? staffNames(client, cache) : new Map<number, string>(),
+    anyVisitHasLocationId ? locationNames(client, cache) : new Map<number, string>(),
+    anyVisitHasStaffId ? staffNames(client, cache) : new Map<number, string>(),
   ]);
 
   const visits = visitsRaw.map((visit: Visit) => ({
@@ -125,7 +86,6 @@ export async function getClientVisitsTool(
     serviceName: visit.ServiceName,
   }));
 
-  // Generate summary
   const summary = {
     totalAttended: visits.filter(v => v.signedIn).length,
     totalNoShows: visits.filter(v => !v.signedIn && !v.lateCancel).length,
@@ -137,8 +97,8 @@ export async function getClientVisitsTool(
 
   visits.forEach((visit) => {
     if (!visit.signedIn) return;
-    const location = rollupKey(visit.location, visit.locationId);
-    const instructor = rollupKey(visit.instructor, visit.staffId);
+    const location = rollupKeyOrSkip(visit.location, visit.locationId);
+    const instructor = rollupKeyOrSkip(visit.instructor, visit.staffId);
     if (location !== undefined) {
       summary.byLocation[location] = (summary.byLocation[location] || 0) + 1;
     }
@@ -157,7 +117,6 @@ export async function getClientVisitsTool(
   };
 }
 
-// Add client arrival (check-in)
 export async function addClientArrivalTool(
   clientId: string,
   locationId: number,
@@ -176,9 +135,7 @@ export async function addClientArrivalTool(
     return {
       success: true,
       arrivalAdded: response.ArrivalAdded,
-      // `AddArrivalResponse` defines no `Message` field (see docs/mindbody-spec-discrepancies.md),
-      // so the success text is fixed rather than read from the response.
-      message: 'Client checked in successfully',
+      message: FIXED_ARRIVAL_SUCCESS_MESSAGE,
     };
   } catch (error: unknown) {
     return {

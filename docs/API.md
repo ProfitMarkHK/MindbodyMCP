@@ -688,6 +688,10 @@ Treat `bookableitems` as narrowing the search space, never as a pre-flight that 
 
 The cap is Mindbody's: the spec's `request.clientIDs` notes "maximum 20 clients at once", and production enforces it, answering a larger request with `ClientIds should not be more than 20` (`InvalidParameter`, observed 2026-11-11). `tests/clientManagement.test.ts` ("getClientsTool with more than 20 clientIds") pins the batching.
 
+### addClientArrival
+
+Wraps `POST /client/addarrival` with `ClientId` and `LocationId`. The spec's `AddArrivalResponse` has only `ArrivalAdded` and `ClientService`, no `Message`, so on success the tool returns `arrivalAdded` from the response and the fixed message "Client checked in successfully". A refused call returns `success: false`, `arrivalAdded: false` and the error text.
+
 ### updateClient
 
 Updates an existing client. The server nests the changed fields under `Client`, sets `Id` to the client, and sends `CrossRegionalUpdate: false`. Mindbody refuses the fields at the top level with `Client (Code: MissingRequiredFields)`, and it refuses `CrossRegionalUpdate: true` at a site outside a region ("The current site does not belong to a region").

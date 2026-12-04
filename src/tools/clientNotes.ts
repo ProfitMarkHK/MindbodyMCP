@@ -1,15 +1,6 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { ClientFormulaNote } from '../types/mindbody.js';
 
-/**
- * A client's formula notes (`GET /client/clientformulanotes`), read-only.
- *
- * The API has no site-wide listing: a call is scoped to a client, an
- * appointment, or both, and at least one is required. Notes are cross-regional,
- * so `clientId` on each note is the client's ID at the site the note came from
- * and can differ from the requested `clientId`. Staff names are filled only for
- * notes tied to an appointment.
- */
 export async function getClientFormulaNotesTool(
   clientId?: string,
   appointmentId?: number,

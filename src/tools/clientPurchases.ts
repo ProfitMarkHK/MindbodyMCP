@@ -3,23 +3,17 @@ import { classCache, SimpleCache } from '../cache/index.js';
 import { ClientPurchaseRecord } from '../types/mindbody.js';
 import { defaultDateRange, saleStampConverter } from '../utils/siteTime.js';
 
-/** Default look-back when no dates are given: 365 days through today, site-local. */
 export const CLIENT_PURCHASES_DEFAULT_DAYS = 365;
 
 export interface GetClientPurchasesOptions {
-  /** YYYY-MM-DD, site-local. Purchases made on or after the start of this day. */
   startDate?: string;
-  /** YYYY-MM-DD, site-local. Purchases made up to the end of this day. */
   endDate?: string;
-  /** Narrow to the one record for this sale. */
   saleId?: number;
 }
 
-/** A date-only value covers the whole site-local day; a full date-time passes through. */
 const dayStart = (d: string) => (d.includes('T') ? d : `${d}T00:00:00`);
 const dayEnd = (d: string) => (d.includes('T') ? d : `${d}T23:59:59`);
 
-/** One purchase record. Every key exists on ClientPurchaseRecord, Sale, PurchasedItem or SalePayment. */
 function toPurchase(r: ClientPurchaseRecord, saleTime: (stamp: string | undefined) => string | undefined) {
   const s = r.Sale;
   return {
@@ -58,18 +52,6 @@ function toPurchase(r: ClientPurchaseRecord, saleTime: (stamp: string | undefine
   };
 }
 
-/**
- * A client's purchase history with prices (`GET /client/clientpurchases`), read-only.
- *
- * The endpoint defaults to `StartDate: now` and `EndDate: end of today`, which
- * returns almost nothing, so both are always sent. With no dates the window is
- * the last 365 days through the end of today in the site timezone.
- *
- * Use a one-day window to check for an existing sale before a checkout, or
- * `saleId` to read one sale back (including a web-app sale at an overridden
- * price, which reads back as plain `price`/`unitPrice` with no override flag).
- * No per-session value is computed here.
- */
 export async function getClientPurchasesTool(
   clientId: string,
   options: GetClientPurchasesOptions = {},

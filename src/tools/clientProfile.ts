@@ -7,21 +7,6 @@ import {
   UpdateClientResponse,
 } from '../types/mindbody.js';
 
-/**
- * Client identity — search, create and update the client record itself.
- *
- * Split out of `clientManagement.ts` so each client-domain module stays near
- * the ~200-line guideline. `clientManagement.ts` remains the public barrel.
- */
-
-/**
- * Search and filter clients (`GET /client/clients`, read through every page).
- *
- * `LiabilityRelease` is a boolean on `Client`; the agreement details are the
- * separate `Liability { AgreementDate, IsReleased, ReleasedBy }` object, which is
- * what the `liability` block reads. The boolean is not surfaced — it carries no
- * information the `liability` block does not.
- */
 export async function getClientsTool(
   searchText?: string,
   clientIds?: string[],
@@ -58,7 +43,6 @@ export async function getClientsTool(
   }>;
   totalClients: number;
 }> {
-  // Any number of clientIds: batched under the API's 20-id cap (see clientBatch.ts).
   const { items: clientRows, totalResults } = await fetchClientsByIds<ClientWithSuspensionInfo>(
     client,
     {
@@ -103,13 +87,6 @@ export async function getClientsTool(
   };
 }
 
-/**
- * Create a client (`POST /client/addclient`).
- *
- * This tool commits a real client record: the API has no dry-run mode (no `Test`
- * flag is sent, because the endpoint refuses `Test: true`), so there is no way
- * to validate a payload without writing it.
- */
 export async function addClientTool(
   firstName: string,
   lastName: string,
@@ -180,7 +157,6 @@ export async function addClientTool(
   }
 }
 
-// Update client information
 export async function updateClientTool(
   clientId: string,
   updates: {
@@ -209,13 +185,10 @@ export async function updateClientTool(
   message: string;
 }> {
   try {
-    // UpdateClientRequest (docs/openapi.json) requires the fields nested under
-    // `Client`; top-level fields are refused with `Client (Code: MissingRequiredFields)`.
     const updateData: Record<string, unknown> = {
       Id: clientId,
     };
 
-    // Map updates to API format
     if (updates.firstName) updateData.FirstName = updates.firstName;
     if (updates.lastName) updateData.LastName = updates.lastName;
     if (updates.email) updateData.Email = updates.email;
