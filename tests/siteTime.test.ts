@@ -55,8 +55,7 @@ describe("siteLocalToEpochMs — DST in America/Los_Angeles", () => {
   it("spring-forward gap: nonexistent 02:30 is read with the pre-transition offset (PST), i.e. 03:30 PDT", () => {
     const ms = siteLocalToEpochMs("2026-03-08T02:30:00", LA);
     expect(iso(ms)).toBe("2026-03-08T10:30:00.000Z");
-    // Documented behaviour: it does not round-trip; the wall clock reads 03:30.
-    expect(epochMsToSiteLocal(ms, LA)).toBe("2026-03-08T03:30:00");
+    expect(epochMsToSiteLocal(ms, LA), "documented: it does not round-trip; the wall clock reads 03:30").toBe("2026-03-08T03:30:00");
   });
 
   it("either side of the gap is unaffected", () => {
@@ -68,8 +67,7 @@ describe("siteLocalToEpochMs — DST in America/Los_Angeles", () => {
     const ms = siteLocalToEpochMs("2026-11-01T01:30:00", LA);
     expect(iso(ms)).toBe("2026-11-01T08:30:00.000Z");
     expect(epochMsToSiteLocal(ms, LA)).toBe("2026-11-01T01:30:00");
-    // The later 01:30 (PST) is one hour on and reads the same wall time.
-    expect(epochMsToSiteLocal(ms + 60 * 60 * 1000, LA)).toBe("2026-11-01T01:30:00");
+    expect(epochMsToSiteLocal(ms + 60 * 60 * 1000, LA), "the later 01:30 (PST) is one hour on and reads the same wall time").toBe("2026-11-01T01:30:00");
   });
 
   it("either side of the overlap is unaffected", () => {
@@ -110,9 +108,8 @@ describe("epochMsToSiteLocal and round-trips", () => {
           const ms = start + h * 60 * 60 * 1000 + 17_000;
           const local = epochMsToSiteLocal(ms, zone);
           const back = siteLocalToEpochMs(local, zone);
-          // Exact, except the second pass of an ambiguous hour maps to the first.
-          const ambiguousSecondPass = back !== ms && epochMsToSiteLocal(back, zone) === local;
-          expect(back === ms || ambiguousSecondPass).toBe(true);
+          const ambiguousSecondPassMapsToFirst = back !== ms && epochMsToSiteLocal(back, zone) === local;
+          expect(back === ms || ambiguousSecondPassMapsToFirst).toBe(true);
         }
       }
     }
@@ -124,16 +121,14 @@ describe("epochMsToSiteLocal and round-trips", () => {
 });
 
 describe("site calendar dates", () => {
-  // 2026-10-17T20:00Z is 13:00 on the 17th in LA, but 04:00 on the 18th in HK.
-  const lateUtc = new Date("2026-10-17T20:00:00Z");
-  // 2026-10-18T05:00Z is 22:00 on the 17th in LA, but 13:00 on the 18th in HK.
-  const earlyUtc = new Date("2026-10-18T05:00:00Z");
+  const lateUtc13hOn17thInLa04hOn18thInHk = new Date("2026-10-17T20:00:00Z");
+  const earlyUtc22hOn17thInLa13hOn18thInHk = new Date("2026-10-18T05:00:00Z");
 
   it("uses the site's date when it differs from the UTC date", () => {
-    expect(siteDateString(lateUtc, HK)).toBe("2026-10-18");
-    expect(siteDateString(lateUtc, LA)).toBe("2026-10-17");
-    expect(siteDateString(earlyUtc, LA)).toBe("2026-10-17");
-    expect(siteDateString(earlyUtc, "UTC")).toBe("2026-10-18");
+    expect(siteDateString(lateUtc13hOn17thInLa04hOn18thInHk, HK)).toBe("2026-10-18");
+    expect(siteDateString(lateUtc13hOn17thInLa04hOn18thInHk, LA)).toBe("2026-10-17");
+    expect(siteDateString(earlyUtc22hOn17thInLa13hOn18thInHk, LA)).toBe("2026-10-17");
+    expect(siteDateString(earlyUtc22hOn17thInLa13hOn18thInHk, "UTC")).toBe("2026-10-18");
   });
 
   it("is exact either side of site midnight", () => {
@@ -144,17 +139,17 @@ describe("site calendar dates", () => {
   });
 
   it("adds calendar days from the site date, across month/year ends and DST", () => {
-    expect(siteDateStringPlusDays(earlyUtc, LA, 7)).toBe("2026-10-24");
-    expect(siteDateStringPlusDays(earlyUtc, HK, 7)).toBe("2026-10-25");
-    expect(siteDateStringPlusDays(earlyUtc, LA, -30)).toBe("2026-09-17");
+    expect(siteDateStringPlusDays(earlyUtc22hOn17thInLa13hOn18thInHk, LA, 7)).toBe("2026-10-24");
+    expect(siteDateStringPlusDays(earlyUtc22hOn17thInLa13hOn18thInHk, HK, 7)).toBe("2026-10-25");
+    expect(siteDateStringPlusDays(earlyUtc22hOn17thInLa13hOn18thInHk, LA, -30)).toBe("2026-09-17");
     expect(siteDateStringPlusDays(new Date("2026-10-28T19:00:00Z"), LA, 7)).toBe("2026-11-04");
     expect(siteDateStringPlusDays(new Date("2026-12-31T12:00:00Z"), "UTC", 1)).toBe("2027-01-01");
-    expect(siteDateStringPlusDays(earlyUtc, LA, 0)).toBe("2026-10-17");
+    expect(siteDateStringPlusDays(earlyUtc22hOn17thInLa13hOn18thInHk, LA, 0)).toBe("2026-10-17");
     expect(siteDateStringPlusDays(new Date("2026-03-06T20:00:00Z"), LA, 730)).toBe("2028-03-05");
   });
 
   it("rejects a non-integer day count", () => {
-    expect(() => siteDateStringPlusDays(earlyUtc, LA, 1.5)).toThrow("days must be an integer");
+    expect(() => siteDateStringPlusDays(earlyUtc22hOn17thInLa13hOn18thInHk, LA, 1.5)).toThrow("days must be an integer");
   });
 });
 
@@ -174,7 +169,6 @@ describe("timezone validation", () => {
   });
 });
 
-/** Serves GET /site/sites with `site`, or throws `error`. Counts every call. */
 class SiteClient implements IMindbodyClient {
   calls: Array<{ url: string; params: unknown }> = [];
   constructor(private readonly site: unknown, private readonly error?: Error) {}
@@ -216,11 +210,9 @@ describe("getSiteTimeZone", () => {
     const cache = new SimpleCache(5);
     expect(await getSiteTimeZone(client, cache)).toBe(LA);
     expect(await getSiteTimeZone(client, cache)).toBe(LA);
-    // /site/sites is paginated in the spec, so it is read through fetchAllPages.
-    expect(client.calls).toEqual([{ url: "/site/sites", params: { Limit: 200, Offset: 0 } }]);
+    expect(client.calls, "/site/sites is paginated in the spec, so it is read through fetchAllPages").toEqual([{ url: "/site/sites", params: { Limit: 200, Offset: 0 } }]);
     expect(cache.getSiteWide<any>(SITE_INFO_CACHE_KEY).Sites[0].TimeZone).toBe(LA);
-    // getSitesTool reads the very same cached record.
-    expect(await fetchSiteInfo(client, cache)).toBe(cache.getSiteWide(SITE_INFO_CACHE_KEY));
+    expect(await fetchSiteInfo(client, cache), "getSitesTool reads the very same cached record").toBe(cache.getSiteWide(SITE_INFO_CACHE_KEY));
     expect(client.calls).toHaveLength(1);
   });
 
@@ -242,12 +234,11 @@ describe("getSiteTimeZone", () => {
     );
   });
 
-  it("returns the multi-site refusal instead of the override", async () => {
+  it("returns the multi-site refusal instead of the override; reads refuse too (UTC fallback) rather than adopt it", async () => {
     process.env[SITE_TIMEZONE_ENV] = HK;
     await expect(getSiteTimeZone(new MultiSiteClient(TWO_SITES), new SimpleCache(5))).rejects.toThrow(
       /site lookup failed: this API key reaches 2 sites/
     );
-    // reads refuse too (UTC fallback), they do not adopt the override
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});
     try {
       expect(await resolveReadTimeZone(new MultiSiteClient(TWO_SITES), new SimpleCache(5))).toBe("UTC");
@@ -305,14 +296,13 @@ describe("read defaults", () => {
     else process.env[SITE_TIMEZONE_ENV] = savedEnv;
   });
 
-  // 05:00Z on the 18th is still the 17th in Los Angeles.
-  const now = new Date("2026-10-18T05:00:00Z");
+  const nowStillThe17thInLosAngeles = new Date("2026-10-18T05:00:00Z");
 
   it("defaultDateRange uses the site calendar, forwards and backwards", async () => {
     const client = new SiteClient({ TimeZone: LA });
     const cache = new SimpleCache(5);
-    expect(await defaultDateRange(7, client, cache, now)).toEqual({ start: "2026-10-17", end: "2026-10-24" });
-    expect(await defaultDateRange(-30, client, cache, now)).toEqual({ start: "2026-09-17", end: "2026-10-17" });
+    expect(await defaultDateRange(7, client, cache, nowStillThe17thInLosAngeles)).toEqual({ start: "2026-10-17", end: "2026-10-24" });
+    expect(await defaultDateRange(-30, client, cache, nowStillThe17thInLosAngeles)).toEqual({ start: "2026-09-17", end: "2026-10-17" });
   });
 
   it("withDefaultDates passes explicit dates through and makes no request", async () => {
@@ -340,7 +330,7 @@ describe("read defaults", () => {
     try {
       const client = new SiteClient(undefined, new Error("down"));
       expect(await resolveReadTimeZone(client, new SimpleCache(5))).toBe("UTC");
-      expect(await defaultDateRange(7, client, new SimpleCache(5), now)).toEqual({ start: "2026-10-18", end: "2026-10-25" });
+      expect(await defaultDateRange(7, client, new SimpleCache(5), nowStillThe17thInLosAngeles)).toEqual({ start: "2026-10-18", end: "2026-10-25" });
       expect(errorSpy).toHaveBeenCalledTimes(1);
       expect(String(errorSpy.mock.calls[0][0])).toContain("using UTC for default date ranges");
       expect(String(errorSpy.mock.calls[0][0])).toContain("site lookup failed: down");
@@ -350,12 +340,9 @@ describe("read defaults", () => {
   });
 });
 
-// ── Multi-site selection ─────────────────────────────────────────────────────
-
 import { SITE_ID_ENV, SITE_RESTRICT_ENV, SiteSelectionError, getSelectedSite, selectSite } from "../src/utils/siteTime.js";
 import { getSitesTool } from "../src/tools/siteManagement.js";
 
-/** A client whose /site/sites returns several sites, honouring SiteIds[] like Mindbody. */
 class MultiSiteClient implements IMindbodyClient {
   calls: Array<{ url: string; params: any }> = [];
   constructor(private readonly sites: Array<{ Id: number; Name: string; TimeZone?: string }>, private readonly ignoreFilter = false) {}
@@ -480,8 +467,7 @@ describe("fetchSiteInfo / getSelectedSite — pins the lookup with SiteIds", () 
       const result = await getSitesTool("12345", client, new SimpleCache(5));
       expect(result.site).toBeUndefined();
       expect(result.error).toContain("pinned to site -99");
-      // Refused before any request: no live-site metadata is fetched.
-      expect(client.calls).toHaveLength(0);
+      expect(client.calls, "refused before any request: no live-site metadata is fetched").toHaveLength(0);
     } finally {
       if (saved === undefined) delete process.env[SITE_RESTRICT_ENV];
       else process.env[SITE_RESTRICT_ENV] = saved;

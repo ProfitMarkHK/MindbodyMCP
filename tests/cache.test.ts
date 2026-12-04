@@ -1,20 +1,16 @@
-/**
- * Unit tests for SimpleCache (src/cache/index.ts): the TTL contract.
- *
- * Time is faked with bun:test's setSystemTime, which moves both Date.now()
- * and `new Date()`. SimpleCache stamps entries with Date.now() but checks
- * expiry against `new Date()`, so stubbing Date.now alone would not move
- * the clock that get() and cleanup() read.
- */
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { SimpleCache } from '../src/cache/index.js';
 
 const T0 = new Date('2026-01-01T00:00:00.000Z');
 const MINUTE = 60 * 1000;
 
-function advanceTo(msAfterT0: number): void {
+const restoreRealClock = () => setSystemTime();
+
+function moveDateNowAndNewDateTo(msAfterT0: number): void {
   setSystemTime(new Date(T0.getTime() + msAfterT0));
 }
+
+const rewindSoGetCannotExpireAnything = () => setSystemTime(T0);
 
 describe('SimpleCache', () => {
   beforeEach(() => {
@@ -22,7 +18,7 @@ describe('SimpleCache', () => {
   });
 
   afterEach(() => {
-    setSystemTime(); // restore the real clock
+    restoreRealClock();
   });
 
   test('get() returns null for a key that was never set', () => {
@@ -38,17 +34,16 @@ describe('SimpleCache', () => {
 
     expect(cache.get<typeof value>('class')).toEqual(value);
 
-    advanceTo(5 * MINUTE - 1);
+    moveDateNowAndNewDateTo(5 * MINUTE - 1);
     expect(cache.get<typeof value>('class')).toEqual(value);
     expect(cache.has('class')).toBe(true);
   });
 
-  test('an entry is still live at the exact expiry instant', () => {
-    // Expiry is a strict `expiresAt < now`, so the boundary millisecond is live.
+  test('an entry is still live at the exact expiry instant (expiry is a strict expiresAt < now)', () => {
     const cache = new SimpleCache(5);
     cache.set('k', 'v');
 
-    advanceTo(5 * MINUTE);
+    moveDateNowAndNewDateTo(5 * MINUTE);
     expect(cache.get<string>('k')).toBe('v');
   });
 
@@ -56,7 +51,7 @@ describe('SimpleCache', () => {
     const cache = new SimpleCache(5);
     cache.set('k', 'v');
 
-    advanceTo(5 * MINUTE + 1);
+    moveDateNowAndNewDateTo(5 * MINUTE + 1);
     expect(cache.get('k')).toBeNull();
   });
 
@@ -65,11 +60,11 @@ describe('SimpleCache', () => {
     cache.set('short', 'a', 1);
     cache.set('long', 'b', 60);
 
-    advanceTo(1 * MINUTE + 1);
+    moveDateNowAndNewDateTo(1 * MINUTE + 1);
     expect(cache.get('short')).toBeNull();
     expect(cache.get<string>('long')).toBe('b');
 
-    advanceTo(60 * MINUTE + 1);
+    moveDateNowAndNewDateTo(60 * MINUTE + 1);
     expect(cache.get('long')).toBeNull();
   });
 
@@ -78,16 +73,15 @@ describe('SimpleCache', () => {
     cache.set('k', 'v');
     expect(cache.has('k')).toBe(true);
 
-    advanceTo(5 * MINUTE + 1);
+    moveDateNowAndNewDateTo(5 * MINUTE + 1);
     expect(cache.has('k')).toBe(false);
   });
 
-  test('an expired entry stays expired when the clock is not rewound', () => {
-    // get() deletes an expired entry, so a later read cannot resurrect it.
+  test('an expired entry stays expired after the clock is rewound: get() deleted it', () => {
     const cache = new SimpleCache(5);
     cache.set('k', 'v');
 
-    advanceTo(5 * MINUTE + 1);
+    moveDateNowAndNewDateTo(5 * MINUTE + 1);
     expect(cache.get('k')).toBeNull();
 
     setSystemTime(T0);
@@ -99,14 +93,12 @@ describe('SimpleCache', () => {
     cache.set('expired-1', 1, 1);
     cache.set('expired-2', 2, 2);
     cache.set('live-1', 3, 10);
-    cache.set('live-2', 4); // default 5 minutes
+    cache.set('live-2', 4);
 
-    advanceTo(3 * MINUTE);
+    moveDateNowAndNewDateTo(3 * MINUTE);
     cache.cleanup();
 
-    // Rewind the clock so get() itself cannot expire anything: what is left
-    // is exactly what cleanup() kept.
-    setSystemTime(T0);
+    rewindSoGetCannotExpireAnything();
     expect(cache.get('expired-1')).toBeNull();
     expect(cache.get('expired-2')).toBeNull();
     expect(cache.get<number>('live-1')).toBe(3);
@@ -163,13 +155,13 @@ describe('SimpleCache', () => {
     const cache = new SimpleCache(5);
     cache.set('k', 'old');
 
-    advanceTo(4 * MINUTE);
+    moveDateNowAndNewDateTo(4 * MINUTE);
     cache.set('k', 'new');
 
-    advanceTo(8 * MINUTE); // 9 min after first set, 4 min after second
-    expect(cache.get<string>('k')).toBe('new');
+    moveDateNowAndNewDateTo(8 * MINUTE);
+    expect(cache.get<string>('k'), '8 min after the first set, 4 min after the second').toBe('new');
 
-    advanceTo(9 * MINUTE + 1);
+    moveDateNowAndNewDateTo(9 * MINUTE + 1);
     expect(cache.get('k')).toBeNull();
   });
 

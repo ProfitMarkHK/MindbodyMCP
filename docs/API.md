@@ -1195,6 +1195,8 @@ interface GetStaffResponse extends PaginationResponse {
 }
 ```
 
+**Page size.** The live API does not cap `Limit` at 200. On the `-99` sandbox, `Limit=500` returned `RequestedLimit: 500`, `PageSize: 141` and `TotalResults: 141`: every row on one page. `fetchAllPages` asks for 200 rows per page by default and honours a larger page size from its caller.
+
 ## Dates and Timezones
 
 Mindbody takes and returns every date and time as the site's local time with no UTC offset (for example `2026-10-18T08:00:00`). Send dates and times the same way.
