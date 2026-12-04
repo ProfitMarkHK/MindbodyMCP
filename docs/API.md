@@ -682,6 +682,12 @@ Treat `bookableitems` as narrowing the search space, never as a pre-flight that 
 - **"What does this staff member's day look like?"** → `getScheduleItems` and read `StaffMembers[].Availabilities`.
 - **"At what times of day can this type of session start at all?"** → `getActiveSessionTimes`. That answer is neither an availability nor a bookable item; it is a repeating list of times-of-day with no date attached.
 
+### getClients
+
+`clientIds` goes to `GET /client/clients` in batches of 20 (`MAX_CLIENT_IDS_PER_REQUEST` in `src/utils/clientBatch.ts`), one batch after another so a long list does not burst the rate limit. Each batch is read through `fetchAllPages`; rows are merged and de-duplicated by `Id`, the first row seen wins, and `totalClients` is the merged count. A failed batch fails the whole call. With no `clientIds` it is one paged read.
+
+The cap is Mindbody's: the spec's `request.clientIDs` notes "maximum 20 clients at once", and production enforces it, answering a larger request with `ClientIds should not be more than 20` (`InvalidParameter`, observed 2026-11-11). `tests/clientManagement.test.ts` ("getClientsTool with more than 20 clientIds") pins the batching.
+
 ### updateClient
 
 Updates an existing client. The server nests the changed fields under `Client`, sets `Id` to the client, and sends `CrossRegionalUpdate: false`. Mindbody refuses the fields at the top level with `Client (Code: MissingRequiredFields)`, and it refuses `CrossRegionalUpdate: true` at a site outside a region ("The current site does not belong to a region").
@@ -1296,9 +1302,9 @@ for this site` (the source credentials are not a staff user of the site in the
 
 Mindbody prices the same session differently by stylist title (for example "Highlights & Finish" for an Emerging stylist vs a Director). The catalogue does not say which service a session type books, so the server keeps a local map instead of guessing from names.
 
-- **File.** `<MINDBODY_PRICING_MAP_DIR>/pricing.<siteId>.json`, keyed by the configured `MINDBODY_SITE_ID`. Holds `staff` (staff ID to title) and `sessionTypeServices` (session type ID, then title, to single-visit service ID). It is read on every call, so an edit takes effect immediately. A sibling `.bak` keeps the previous version and `pricing.<siteId>.audit.jsonl` logs each change.
+- **File.** `<MINDBODY_PRICING_MAP_DIR>/pricing.<siteId>.json`, keyed by the configured `MINDBODY_SITE_ID`. Holds `staff` (staff ID to title) and `sessionTypeServices` (session type ID, then title, to single-visit service ID). It is read on every call, so an edit takes effect immediately. A sibling `.bak` keeps the previous version and `pricing.<siteId>.audit.jsonl` logs each change. Keep the directory outside the repository: the file holds staff IDs and pay-relevant titles.
 - **Titles.** `emerging`, `stylist`, `senior`, `creative`, `director`. "Davy" is a stylist's personal price list in the catalogue, not a title.
-- **Writes.** `setStylistTier` and `setSessionTypeService` are ungated until RBAC exists. Staff IDs must be on the live staff list; services must be offered for the session type and be single-visit.
+- **Writes.** `setStylistTier` and `setSessionTypeService` are ungated until RBAC exists. Staff IDs must be on the live staff list; services must be offered for the session type and be single-visit. Writes in one process are queued; a write whose file changed since it was read (another process, or a hand edit) fails as a conflict and is not saved, so re-read and retry.
 - **Checkout.** `resolveCheckoutService(staffId, sessionTypeId)` returns `resolved` with the `serviceId` to pass as the cart item's `metadata.id`, and the live price. Any other status is a reason to stop and ask, never to fall back to a default title.
 
 | `status` | Meaning |

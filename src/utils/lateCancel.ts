@@ -1,19 +1,3 @@
-/**
- * The site's late-cancel windows. The Mindbody v6 spec exposes no such value
- * (`Program.CancelOffset` is undocumented: no unit, no meaning), so the operator
- * states it. Without it a `lateCancel: true` request is refused, never guessed.
- *
- * Two variables:
- * - `MINDBODY_LATE_CANCEL_WINDOW_HOURS`: the default window, in hours.
- * - `MINDBODY_LATE_CANCEL_WINDOW_RULES`: optional JSON array of rules, checked in
- *   order before the default, first match wins. Each rule is
- *   `{ serviceId?, programId?, sessionTypeId?, hours }` with at least one id;
- *   every id it names must equal the booking's. `serviceId` is the pricing
- *   option's id (`ProductId` on a visit), not the id of the client's purchase.
- *
- * With no rules configured, behaviour (and every message) is exactly the
- * single-window behaviour that predates the rules.
- */
 export const LATE_CANCEL_WINDOW_ENV = 'MINDBODY_LATE_CANCEL_WINDOW_HOURS';
 export const LATE_CANCEL_RULES_ENV = 'MINDBODY_LATE_CANCEL_WINDOW_RULES';
 
@@ -24,7 +8,6 @@ export const LATE_CANCEL_WINDOW_UNKNOWN =
 const RULE_ID_KEYS = ['serviceId', 'programId', 'sessionTypeId'] as const;
 type RuleIdKey = (typeof RULE_ID_KEYS)[number];
 
-/** What a booking is, as far as the rules can tell. An undefined id is unknown, not "none". */
 export type LateCancelContext = Partial<Record<RuleIdKey, number>>;
 
 export interface LateCancelRule extends LateCancelContext {
@@ -33,18 +16,14 @@ export interface LateCancelRule extends LateCancelContext {
 
 export interface LateCancelConfig {
   rules: LateCancelRule[];
-  /** MINDBODY_LATE_CANCEL_WINDOW_HOURS; undefined when unset or not a positive number. */
   defaultHours?: number;
 }
 
-/** A resolved window and where it came from, so a receipt can say which rule applied. */
 export interface LateCancelWindow {
   hours: number;
-  /** `MINDBODY_LATE_CANCEL_WINDOW_HOURS`, or `MINDBODY_LATE_CANCEL_WINDOW_RULES[i]` plus the rule's ids. */
   source: string;
 }
 
-/** The configured default window in hours, or undefined when unset or not a positive number. */
 export function lateCancelWindowHours(env: NodeJS.ProcessEnv = process.env): number | undefined {
   const raw = env[LATE_CANCEL_WINDOW_ENV]?.trim();
   if (!raw) return undefined;
@@ -61,10 +40,6 @@ function describeEntry(entry: unknown): string {
   return text.length > 120 ? `${text.slice(0, 117)}...` : text;
 }
 
-/**
- * Parse both variables. Any malformed rule fails the whole configuration (fail
- * closed), naming the offending entry. An empty or unset rules variable is no rules.
- */
 export function lateCancelConfig(env: NodeJS.ProcessEnv = process.env): { config: LateCancelConfig } | { error: string } {
   const defaultHours = lateCancelWindowHours(env);
   const raw = env[LATE_CANCEL_RULES_ENV]?.trim();
@@ -104,11 +79,6 @@ export function lateCancelConfig(env: NodeJS.ProcessEnv = process.env): { config
   return { config: { rules, defaultHours } };
 }
 
-/**
- * The refusal for a `lateCancel: true` request that can be given before any
- * lookup: invalid rules, or neither rules nor a default. Null when the window
- * can only be decided per booking (or is the default).
- */
 export function lateCancelConfigRefusal(loaded: { config: LateCancelConfig } | { error: string }): string | null {
   if ('error' in loaded) return loaded.error;
   const { rules, defaultHours } = loaded.config;
@@ -119,13 +89,6 @@ function idsOf(source: LateCancelContext): string {
   return RULE_ID_KEYS.filter((key) => source[key] !== undefined).map((key) => `${key} ${source[key]}`).join(', ');
 }
 
-/**
- * The window for one booking: the first rule whose ids all equal the booking's,
- * else the default. Refused when no rule matches and there is no default, or
- * when a rule before the match names an id the booking's lookup did not reveal
- * (the rule might apply, so the next one cannot be trusted). `unmatched` marks
- * the first case: no window applies at all, as when nothing is configured.
- */
 export function resolveLateCancelWindow(
   context: LateCancelContext,
   config: LateCancelConfig
@@ -153,10 +116,6 @@ export function resolveLateCancelWindow(
   };
 }
 
-/**
- * Why a late cancel of something starting at `startMs` is refused, or null if it
- * is inside the window. The default window keeps its original message, byte for byte.
- */
 export function lateCancelWindowRefusal(
   startMs: number,
   nowMs: number,
@@ -170,7 +129,6 @@ export function lateCancelWindowRefusal(
   return `late cancel refused: it starts more than ${windowHours} hour(s) from now, outside the late-cancel window of ${source}; cancel without lateCancel`;
 }
 
-/** Resolve the window for `context` and check `startMs` against it: the refusal, or null. */
 export function lateCancelRefusalFor(
   context: LateCancelContext,
   config: LateCancelConfig,
@@ -182,22 +140,15 @@ export function lateCancelRefusalFor(
   return lateCancelWindowRefusal(startMs, nowMs, resolved.window.hours, resolved.window.source);
 }
 
-/** True when some rule keys on `key`, so a call site must look it up to decide. */
 export function rulesNeed(config: LateCancelConfig, key: RuleIdKey): boolean {
   return config.rules.some((rule) => rule[key] !== undefined);
 }
 
-/** A Mindbody id as a rule context value: a positive integer, else unknown. */
 export function positiveIdOrUndefined(value: unknown): number | undefined {
   const id = Number(value);
   return value !== null && value !== undefined && value !== '' && Number.isInteger(id) && id > 0 ? id : undefined;
 }
 
-/**
- * Rule context for a class or enrollment session: program and session type
- * from the class's ClassDescription, service from the client's visit
- * (`ProductId`, the pricing option; `ServiceId` is the client's purchase).
- */
 export function classLateCancelContext(cls: any, visit?: any): LateCancelContext {
   return {
     serviceId: positiveIdOrUndefined(visit?.ProductId),

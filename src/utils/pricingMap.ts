@@ -3,25 +3,14 @@ import { appendFile, copyFile, mkdir, readFile, rename, rm, writeFile } from 'no
 import { join } from 'node:path';
 import { configuredSiteId, SITE_ID_ENV } from './siteTime.js';
 
-/**
- * Local pricing map: which stylist title each staff member holds, and which
- * single-visit service each title books for a session type. Read on every call,
- * so a CLI or another process editing the file takes effect immediately.
- *
- * File: `<MINDBODY_PRICING_MAP_DIR>/pricing.<siteId>.json`. Keep the directory
- * outside the repo; it holds staff IDs and pay-relevant titles.
- */
 export const PRICING_MAP_DIR_ENV = 'MINDBODY_PRICING_MAP_DIR';
 
-/** Titles in the catalogue. "Davy" is a stylist's personal price list, not a title. */
 export const STYLIST_TIERS = ['emerging', 'stylist', 'senior', 'creative', 'director'] as const;
 export type StylistTier = (typeof STYLIST_TIERS)[number];
 
 export interface PricingMap {
   siteId: string;
-  /** Staff ID (string key) -> title. Staff IDs are site-specific. */
   staff: Record<string, StylistTier>;
-  /** Session type ID (string key) -> title -> single-visit service ID. */
   sessionTypeServices: Record<string, Partial<Record<StylistTier, number>>>;
 }
 
@@ -37,7 +26,6 @@ export class PricingMapError extends Error {
   }
 }
 
-/** Thrown when the file changed since the caller read it. Re-read and retry. */
 export class PricingMapConflictError extends PricingMapError {
   constructor(expected: string, actual: string) {
     super(`pricing map changed since it was read (expected version ${expected}, found ${actual}); re-read and retry`);
@@ -105,7 +93,6 @@ function assertTier(value: unknown, where: string): StylistTier {
   return value as StylistTier;
 }
 
-/** Read and validate the map for the configured site. Never throws; reports why. */
 export async function loadPricingMap(siteId: string | undefined = configuredSiteId()): Promise<PricingMapState> {
   if (siteId === undefined) {
     return { status: 'invalid', reason: `${SITE_ID_ENV} must be set so the pricing map can be matched to a site` };
@@ -136,28 +123,20 @@ function versionOf(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 12);
 }
 
-// In-process queue: serialises read-modify-write within one MCP process. Separate
-// processes are guarded only by the expected-version check, so a true race still
-// fails loudly as a conflict rather than silently overwriting.
-let writeQueue: Promise<unknown> = Promise.resolve();
+let inProcessWriteQueue: Promise<unknown> = Promise.resolve();
 
-/**
- * Write a new map if the file is still at `expectedVersion` (`'absent'` for a
- * file that does not exist yet). Keeps the previous file as `.bak`, writes
- * through a temp file and rename, and appends one JSONL line per change.
- */
 export function savePricingMap(
   siteId: string,
   next: PricingMap,
   expectedVersion: string,
   changes: AuditEntry[]
 ): Promise<{ mapVersion: string }> {
-  const run = writeQueue.then(() => writeLocked(siteId, next, expectedVersion, changes));
-  writeQueue = run.catch(() => undefined);
+  const run = inProcessWriteQueue.then(() => writeIfVersionMatches(siteId, next, expectedVersion, changes));
+  inProcessWriteQueue = run.catch(() => undefined);
   return run;
 }
 
-async function writeLocked(
+async function writeIfVersionMatches(
   siteId: string,
   next: PricingMap,
   expectedVersion: string,
@@ -180,7 +159,7 @@ async function writeLocked(
 
   const tmp = `${file}.tmp`;
   await writeFile(tmp, text, 'utf8');
-  await renameWithRetry(tmp, file);
+  await renameRetryingWindowsLocks(tmp, file);
 
   const ts = new Date().toISOString();
   const lines = changes.map((c) => JSON.stringify({ ts, siteId, actor: 'mcp', ...c })).join('\n');
@@ -189,8 +168,7 @@ async function writeLocked(
   return { mapVersion: versionOf(text) };
 }
 
-/** Windows can refuse a rename while an editor or antivirus holds the target. */
-async function renameWithRetry(from: string, to: string): Promise<void> {
+async function renameRetryingWindowsLocks(from: string, to: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
       await rename(from, to);
