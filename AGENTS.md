@@ -150,6 +150,12 @@ This enables unit testing without mocking the global client.
 
 ## Conventions
 
+### No comments, no decision records
+- **No comments.** Intent and design must be clear from the code itself. Do not add `//`, `/* */`, JSDoc or `#` comments to `src/`, `scripts/` or `tests/`. When code seems to need one, refactor instead: a better name, an extracted function or named constant, a narrower type, or a test whose title states the behaviour.
+- **Facts the code cannot express go to their home, not a comment:** observed Mindbody API behaviour and spec discrepancies (with their `C-n`/`D-n`/`E-n`/`F-n` id) to `docs/mindbody-spec-discrepancies.md` or `docs/API.md`; caller-visible tool behaviour to `Claude.md`; security reasons to `SECURITY.md` ("Design decisions") with a test that pins them; credentials and launch behaviour to `docs/SECRETS.md`; gates to `docs/quality-gates.md`. A deliberate deviation from the spec is a row in `docs/API.md` plus a test titled with its id (`D-5: …`), which `tests/deviation-records.test.ts` enforces.
+- **Allowed exceptions:** shebangs, `// @ts-expect-error` in `tests/fixtures/gate13/` (Gate 13 counts them), PowerShell `<# .SYNOPSIS #>` help blocks, the generated header of `src/api/specPaths.ts`, and comment text that is test data. Config and deployment files (YAML, `Dockerfile`, `.env.example`, nginx) are out of scope.
+- **No ADRs and no `CONTEXT.md`.** Do not create `docs/adr/` or decision records. A decision lives in the code and tests that enforce it; the reasoning a reader needs goes in the document listed above that owns the subject. See `docs/agents/domain.md`.
+
 ### Tool File Organization
 - **One import surface per domain** - Each domain (class, client, sales, etc.) has one module, or a named-export barrel
 - **Split by aspect past ~200 lines** - Keep files focused and readable. When a domain outgrows the guide, split it into aspect modules and keep the barrel as the public surface (see `clientManagement.ts` → `clientProfile.ts`, `clientAccount.ts`, `clientActivity.ts`)
@@ -157,8 +163,9 @@ This enables unit testing without mocking the global client.
 - **Consistent return types** - Tools return structured objects with data + summary fields
 
 ### Tool Functions
+Exports take optional parameters followed by injected dependencies:
+
 ```typescript
-// Pattern: exports take optional params + injected dependencies
 export async function getClassesTool(
   startDate?: string,
   endDate?: string,
@@ -461,7 +468,7 @@ The full audit of every API call site, with the evidence for every finding, is
 5. **Update documentation:**
    - Add tool description to `README.md`
    - Add usage example to `Claude.md`
-   - Add JSDoc comments to function
+   - No JSDoc or other comments: see "No comments, no decision records" under Conventions
 6. **Update the tool list test:** add the tool's name to `EXPECTED_TOOL_NAMES` in `tests/e2e-mcp-server.test.ts`. That list is the one enforced record of which tools exist, so it is the only place a tool count belongs. Never write a tool count in prose (README, `Claude.md`, this file): it goes stale. Always update the list when you add, rename or remove a tool.
 
 Example structure:
@@ -480,12 +487,11 @@ export async function myTool(
   let cached = cache.get<MyToolResponse>(cacheKey);
 
   if (!cached) {
-    // Make API calls and transform response
-    cached = await client.post<MyToolResponse>('/endpoint', { /* ... */ });
+    cached = await client.post<MyToolResponse>('/endpoint', { RequiredParam: requiredParam });
     cache.set(cacheKey, cached);
   }
 
-  return { /* structured output with summary */ };
+  return { result: cached, summary: `myTool for ${requiredParam}` };
 }
 ```
 

@@ -26,7 +26,7 @@ Standard triage labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-
 
 ### Domain docs
 
-There are no ADRs and no `CONTEXT.md`. Intent lives in the code and tests; Mindbody API facts live in `docs/API.md` and `docs/mindbody-spec-discrepancies.md`. See `docs/agents/domain.md`.
+There are no ADRs and no `CONTEXT.md`, and the code has no comments: do not add either. Intent lives in the code and tests (see "No comments, no decision records" in `AGENTS.md`); Mindbody API facts live in `docs/API.md` and `docs/mindbody-spec-discrepancies.md`. See `docs/agents/domain.md`.
 
 ## Development
 
@@ -120,7 +120,7 @@ Local 1Password service account token (SAT) tooling lives in `scripts/op-sat.ts`
      param1: string,
      param2?: number
    ): Promise<SomeResponse> {
-     // Implementation
+     return client.get<SomeResponse>('/your/endpoint', { params: { Param1: param1, Param2: param2 } });
    }
    ```
 
@@ -134,7 +134,7 @@ Local 1Password service account token (SAT) tooling lives in `scripts/op-sat.ts`
 4. **Update documentation**:
    - `README.md` with tool description
    - This file with usage examples
-   - Add JSDoc comments
+   - No JSDoc or other comments: names, types and tests carry intent (`AGENTS.md`, "No comments, no decision records")
 
 5. **Update the tool list test**: add the tool's name to `EXPECTED_TOOL_NAMES` in `tests/e2e-mcp-server.test.ts`. That list is the one enforced record of which tools exist, so it is the only place a tool count belongs. Never write a tool count in prose (README, this file, AGENTS.md): it goes stale. Always update the list when you add, rename or remove a tool.
 

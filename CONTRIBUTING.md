@@ -123,19 +123,24 @@ If a Bun job fails with `lockfile had changes, but lockfile is frozen`, run `bun
 - Use async/await over callbacks
 - Add types for all function parameters and returns
 - Use meaningful variable names
+- No comments: make intent clear with names, extracted functions, types and test titles. Facts the code cannot express go to the docs listed in `AGENTS.md` ("No comments, no decision records"), not to a comment. Do not add ADRs.
+
+Good: typed, named for what it returns.
 
 ```typescript
-// Good
 async function getTeacherSchedule(
   teacherName: string,
   startDate?: string
 ): Promise<TeacherSchedule> {
-  // Implementation
+  return buildTeacherSchedule(await findTeacher(teacherName), startDate);
 }
+```
 
-// Bad
+Bad: untyped, and the name does not say whose schedule.
+
+```typescript
 async function getSchedule(name, date) {
-  // Implementation
+  return build(await find(name), date);
 }
 ```
 
@@ -179,7 +184,7 @@ export async function getYourResourceTool(
   param1: string,
   param2?: number
 ): Promise<YourToolResponse> {
-  // Implementation
+  return client.get<YourToolResponse>('/your/endpoint', { params: { Param1: param1, Param2: param2 } });
 }
 ```
 
@@ -189,7 +194,8 @@ Update `src/types/mindbody.ts`:
 
 ```typescript
 export interface YourToolResponse {
-  // Define response structure
+  items: YourItem[];
+  totalItems: number;
 }
 ```
 
@@ -206,7 +212,7 @@ Update `src/index.ts`:
 
 - Update `README.md` with tool description
 - Update `Claude.md` with usage examples
-- Add JSDoc comments to your functions
+- No JSDoc or other comments: let names, types and tests carry intent
 
 ## 🧪 Testing
 
