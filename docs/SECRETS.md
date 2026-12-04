@@ -105,6 +105,13 @@ and omits `MINDBODY_SITE_ID`: `scripts/dev-sandbox.ts` pins the site to `-99`
 regardless of the environment. It also sets
 `MINDBODY_RESTRICT_TO_CONFIGURED_SITE=true`, so site lookups refuse an explicit
 `siteId` other than `-99`; a multi-site API key cannot read another site's record.
+An incoming `MINDBODY_SITE_ID` naming any other site is refused rather than
+overridden: it means the production item's references are still in the shell, and
+pinning `-99` over it would send production Source credentials to the sandbox and
+hide the mix-up behind an authentication failure. `dev-sandbox.ts` imports nothing
+from `src/` statically: `src/api/auth.ts` and `src/api/client.ts` read
+`MINDBODY_API_URL` when they load, so the server is imported only after the
+environment is pinned.
 
 Both profiles read `~/.config/mindbody/<profile>.env` when it exists, so every
 worktree and the sidecar share one copy. `MINDBODY_OP_REF_FILE` overrides the
@@ -205,7 +212,11 @@ The probe can keep a signed-in staff member's OAuth access token between runs
 (`--keep-token`, `--stored`, `--forget-token`). It uses the SAT's OS stores
 through `secretStoreCommand` in `scripts/op-sat.ts`, in its own slot per site
 (`mindbody-oauth-token`), and the token never reaches a file in the repo, argv
-or the output. It expires after an hour; there is no refresh token.
+or the output. It expires after an hour; there is no refresh token. A new
+sign-in for the same site replaces the stored token, a token within a minute of
+expiry is refused, and an expired or mismatched one is deleted when it is found.
+The store command's stdout and stderr are never printed, since either could carry
+the token.
 The older `dev`, `dev:sse`, `start:*` and `node:*` scripts remain available; they
 still expect `op://` references exported directly in the shell environment.
 

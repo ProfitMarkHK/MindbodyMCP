@@ -1,16 +1,7 @@
-/**
- * The OAuth probe's access token in the OS secret store, so one browser sign-in serves several
- * probe runs until the token expires (an hour; a native client gets no refresh token).
- *
- * Same stores and same rules as the 1Password SAT (scripts/op-sat.ts): the token goes in on stdin,
- * never in argv, and is read back on stdout of a child process. One slot per site; a new sign-in
- * for the same site replaces it. An expired token is deleted when it is found.
- */
 import { secretStoreCommand, type SatContext, type SecretSlot } from "./op-sat.js";
 
 export const OAUTH_STORE_SERVICE = "mindbody-oauth-token";
 
-/** Refuse a token this close to expiry, so a run does not fail halfway through. */
 export const EXPIRY_MARGIN_MS = 60_000;
 
 export interface StoredToken {
@@ -39,7 +30,6 @@ export function encodeStoredToken(accessToken: string, siteId: string, expiresIn
   return JSON.stringify({ accessToken, siteId, expiresAt } satisfies StoredToken);
 }
 
-/** The stored token when it is for `siteId` and still usable at `now`, else the reason it is not. */
 export function decodeStoredToken(text: string, siteId: string, now: Date): StoredToken | { problem: string } {
   let parsed: Partial<StoredToken>;
   try {
@@ -68,7 +58,6 @@ export async function saveToken(
   if (!Number.isFinite(expiresInSeconds) || expiresInSeconds <= 0) throw new Error(`Bad expires_in: ${expiresInSeconds}`);
   const input = encodeStoredToken(accessToken, siteId, expiresInSeconds, now);
   const result = await ctx.runner.run(secretStoreCommand("install", oauthTokenSlot(siteId), ctx, { input }));
-  // stdout and stderr are never shown: either could carry the token.
   if (result.exitCode !== 0) throw new Error(`Unable to store the OAuth token for site ${siteId} in the OS store`);
   return JSON.parse(input) as StoredToken;
 }
@@ -78,7 +67,6 @@ export async function forgetToken(siteId: string, ctx: TokenStoreContext): Promi
   if (result.exitCode !== 0) throw new Error(`Unable to delete the OAuth token for site ${siteId} from the OS store`);
 }
 
-/** The usable token for `siteId`; an expired or mismatched one is deleted and reported. */
 export async function loadToken(
   siteId: string,
   ctx: TokenStoreContext,

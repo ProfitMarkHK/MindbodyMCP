@@ -1,17 +1,6 @@
 #!/usr/bin/env bun
-/**
- * LOCAL admin/rotation tool only. Never shipped in the Docker image: the image
- * copies src + tsconfig and has no `op` binary. Production runtime contains no
- * secret-fetch logic; it reads plain MINDBODY_* variables injected by Railway
- * or Azure Key Vault.
- *
- * This script reads op:// pointers from the same ref files as mcp-launch.ts,
- * resolves them with the launcher's `op inject` using the SAT from the OS store,
- * and writes each variable to the chosen platform. It prints variable NAMES only.
- */
 import { defaultSatContext, readSat, type CommandSpec, type Profile, type SatContext } from "./op-sat.js";
 import { readRefFile, resolveRefs } from "./mcp-launch.js";
-// Sandbox ref files omit the site id; use the same pin the sandbox server enforces.
 import { SANDBOX_SITE_ID } from "./dev-sandbox.js";
 
 export type PlatformTarget = "railway" | "azure";
@@ -24,14 +13,12 @@ export function defaultSeedContext(): SeedContext {
   return { ...defaultSatContext(), env: process.env };
 }
 
-/** Map a platform environment name to a 1Password profile. */
 export function profileForEnvironment(environment: string): Profile {
   if (environment === "prod" || environment === "production") return "prod";
   if (environment === "sandbox") return "sandbox";
   throw new Error(`Cannot map environment ${environment} to a 1Password profile; expected prod, production or sandbox`);
 }
 
-/** Pure builders: the secret value is only ever `input`, never an argument. */
 export function buildRailwaySetCommand(key: string, service: string, environment: string, value: string): CommandSpec {
   return {
     command: "railway",
@@ -61,7 +48,6 @@ export async function seed(
   if (platformArg !== "railway" && platformArg !== "azure") {
     throw new Error(`Unknown platform: ${platformArg}; expected railway or azure`);
   }
-  // Refuse before reading the SAT or resolving any value: Windows has no /dev/stdin.
   if (platformArg === "azure" && ctx.platform === "win32") {
     throw new Error("Azure Key Vault seeding is unsupported on Windows; use macOS/Linux or WSL where /dev/stdin is available");
   }
@@ -90,7 +76,6 @@ export async function seed(
       const result = await ctx.runner.run(buildAzureSetCommand(name, vault!, value));
       if (result.exitCode !== 0) throw new Error(`Failed to seed ${key} to Azure Key Vault`);
     }
-    // Name only. Never echo the value, the ref, or the SAT.
     console.log(`seeded ${key}`);
   }
   return 0;

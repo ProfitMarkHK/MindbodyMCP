@@ -1,47 +1,30 @@
 #!/usr/bin/env bun
-/**
- * Read-only beta smoke test against the Mindbody sandbox.
- *
- * This is the tester-laptop check for the gap the hermetic gates cannot close:
- * whether the four credentials resolve, whether the server process attaches the
- * staff usertoken, and whether a representative set of read-only tools answers
- * against the real v6 API. It never calls a write tool and creates no persistent
- * file: one empty temporary directory is used for the child and removed on exit.
- *
- * Order matters:
- *   1. Resolve the credentials and pin the sandbox SiteId in this process.
- *   2. Run scripts/mb-auth-check.ts first, so a broken credential layer is named
- *      before a server is spawned. It is imported dynamically, after the pin,
- *      because its singleton client reads process.env.
- *   3. Spawn scripts/dev-sandbox.ts over STDIO with a constructed environment
- *      and an empty scratch cwd, then drive the real MCP server.
- *   4. A by-ID client read only proves the client exists. The by-name read is
- *      the token proof: without a staff usertoken Mindbody returns an empty
- *      client list with HTTP 200 (AGENTS.md defect class 4). It searches by one
- *      name part, because a full "First Last" SearchText returned zero rows on
- *      the sandbox even with a valid token (observed 2026-12-01).
- *
- * Usage:
- *   op run --env-file .env.op-refs -- ./scripts/beta-smoke.sh --client-id 12345
- *
- * Exit codes: 0 all steps pass; 1 the credential probe failed (bad API key or
- * source credentials) or a tool/token step failed; 2 a usage or configuration
- * refusal (unresolved op:// reference, non-sandbox SiteId, missing client,
- * client not on this site).
- */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { sandboxEnv } from './dev-sandbox.js';
+import { SANDBOX_SITE_ID, sandboxEnv } from './dev-sandbox.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SANDBOX_ENTRY = resolve(HERE, 'dev-sandbox.ts');
 
 export const USAGE = 'usage: beta-smoke --client-id <numeric sandbox client ID>';
+export const HELP = [
+  USAGE,
+  '',
+  'Read-only smoke test against the Mindbody sandbox (-99). Run it under op run:',
+  '  op run --env-file .env.op-refs -- ./scripts/beta-smoke.sh --client-id 12345',
+  '',
+  'Exit codes:',
+  '  0  every step passed',
+  '  1  the credential probe failed (bad API key or source credentials), or a tool/token step failed',
+  '  2  usage or configuration refusal (unresolved op:// reference, non-sandbox SiteId,',
+  '     missing client, client not on this site)',
+].join('\n');
 export const RESULT_PREFIX = 'BETA_SMOKE_RESULT';
+const SMOKE_CLASS_WINDOW_DAYS = 7;
 export const REQUIRED_TOOLS = [
   'getSites',
   'getLocations',
@@ -58,7 +41,6 @@ const SECRET_NAMES = [
   'MINDBODY_SOURCE_PASSWORD',
 ] as const;
 
-/** A host variable the child may inherit. Credentials are injected explicitly. */
 const CHILD_ENV_ALLOW = [
   'PATH',
   'HTTP_PROXY',
@@ -73,7 +55,6 @@ export type SandboxEnv = ReturnType<typeof sandboxEnv>;
 
 export type ParsedArgs = { clientId: string } | { help: true } | { error: string };
 
-/** Parses the command line: `--client-id <id>` or `--client-id=<id>` is required. */
 export function parseArgs(argv: string[]): ParsedArgs {
   let clientId: string | undefined;
   for (let i = 0; i < argv.length; i += 1) {
@@ -96,10 +77,6 @@ export function parseArgs(argv: string[]): ParsedArgs {
   return { clientId };
 }
 
-/**
- * Resolve the four credentials, refusing an unresolved 1Password reference and
- * any SiteId that is not the sandbox. Names only in every diagnostic.
- */
 export function resolveSandboxEnv(source: Record<string, string | undefined>): SandboxEnv {
   const unresolved = SECRET_NAMES.filter((name) => (source[name] ?? '').trim().startsWith('op://'));
   if (unresolved.length > 0) {
@@ -111,10 +88,6 @@ export function resolveSandboxEnv(source: Record<string, string | undefined>): S
   return sandboxEnv(source);
 }
 
-/**
- * Build the spawned server's environment from scratch. Nothing ambient is
- * copied: in particular no MINDBODY_* or MINDBODY_TEST_* value can leak in.
- */
 export function buildSmokeChildEnv(
   resolved: SandboxEnv,
   parentEnv: Record<string, string | undefined>,
@@ -139,7 +112,6 @@ export function buildSmokeChildEnv(
   return env;
 }
 
-/** A sandbox read is not date-sensitive; a short forward window is representative. */
 export function isoDate(daysFromNow: number, now = new Date()): string {
   return new Date(now.getTime() + daysFromNow * 86_400_000).toISOString().slice(0, 10);
 }
@@ -196,11 +168,6 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/**
- * Run the fixed read-only calls. A by-ID miss is a usage refusal (the tester
- * named the wrong client); a by-name miss is a token failure. Empty class and
- * visit lists are allowed, because a quiet sandbox week is not a broken tool.
- */
 export async function runSmokeChecks(
   session: SmokeSession,
   clientId: string,
@@ -237,9 +204,7 @@ export async function runSmokeChecks(
   if (
     !(await attempt('getSites identifies the -99 sandbox', async () => {
       const result = (await session.call('getSites', {})) as SitesResult;
-      // availableSites only appears when no site resolved (SiteSelectionError),
-      // so it cannot substitute for a real site record.
-      if (result.error !== undefined || String(result.site?.id) !== '-99') {
+      if (result.error !== undefined || String(result.site?.id) !== SANDBOX_SITE_ID) {
         throw new SmokeUsageError('getSites did not resolve the -99 sandbox site');
       }
     }))
@@ -311,7 +276,7 @@ export async function runSmokeChecks(
     !(await attempt('getClasses returns a class list (empty allowed)', async () => {
       const result = (await session.call('getClasses', {
         startDate: isoDate(0),
-        endDate: isoDate(7),
+        endDate: isoDate(SMOKE_CLASS_WINDOW_DAYS),
       })) as ClassesResult;
       if (!Array.isArray(result.classes) || typeof result.summary !== 'object' || result.summary === null) {
         throw new SmokeFailureError('getClasses returned an unexpected shape');
@@ -329,13 +294,20 @@ export async function runSmokeChecks(
   return { steps, failures };
 }
 
+function terminateIfStillRunning(pid: number): void {
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    return;
+  }
+}
+
 function resultText(result: object): string {
   const content = (result as { content?: unknown }).content as Array<{ type: string; text?: string }> | undefined;
   if (!Array.isArray(content)) return '';
   return content.map((block) => block.text ?? '').join('');
 }
 
-/** Connect to the real sandbox launcher over STDIO with a constructed env. */
 export async function connectSmokeSession(
   childEnv: Record<string, string>,
   scratchDir: string
@@ -381,25 +353,17 @@ export async function connectSmokeSession(
     },
     async close() {
       const pid = transport.pid;
-      if (pid) {
-        try {
-          process.kill(pid, 'SIGTERM');
-        } catch {
-          // Already gone.
-        }
-      }
+      if (pid) terminateIfStillRunning(pid);
       await client.close();
     },
   };
 }
 
-/** Usage refusals win over ordinary failures, matching the documented exit contract. */
 export function exitCodeFor(failures: SmokeFailure[]): number {
   if (failures.some((failure) => failure.kind === 'usage')) return 2;
   return failures.length > 0 ? 1 : 0;
 }
 
-/** The one machine-readable line a tester or CI job can grep for. */
 export function resultLine(steps: number, failures: SmokeFailure[], site: string, clientId: string): string {
   return `${RESULT_PREFIX} steps=${steps} failures=${failures.length} site=${site} client=${clientId}`;
 }
@@ -415,11 +379,15 @@ export function finish(
   return exitCodeFor(failures);
 }
 
-/** Run the smoke and return its exit code. Kept separate so tests never spawn it. */
+async function loadProbeAfterPinningEnv(resolved: SandboxEnv): Promise<typeof import('./mb-auth-check.js')> {
+  Object.assign(process.env, resolved);
+  return import('./mb-auth-check.js');
+}
+
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const parsed = parseArgs(argv);
   if ('help' in parsed) {
-    console.log(USAGE);
+    console.log(HELP);
     return 0;
   }
   if ('error' in parsed) {
@@ -436,14 +404,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return finish(0, [{ step: 'credentials', kind: 'usage', message }], 'unresolved', parsed.clientId);
   }
 
-  // The probe's singleton client reads process.env at request time, and its
-  // module is imported below, after this pin.
-  Object.assign(process.env, resolved);
-
   let steps = 0;
   let failures: SmokeFailure[] = [];
   try {
-    const { runProbe } = await import('./mb-auth-check.js');
+    const { runProbe } = await loadProbeAfterPinningEnv(resolved);
     steps += 1;
     const probeExit = await runProbe({ env: resolved, clientId: parsed.clientId });
     if (probeExit !== 0) {
@@ -452,7 +416,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
         kind: probeExit === 2 ? 'usage' : 'failure',
         message: `runProbe exited ${probeExit}`,
       });
-      return finish(steps, failures, '-99', parsed.clientId);
+      return finish(steps, failures, SANDBOX_SITE_ID, parsed.clientId);
     }
 
     const scratchDir = mkdtempSync(join(tmpdir(), 'mindbody-mcp-beta-smoke-'));
@@ -479,7 +443,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     });
   }
 
-  return finish(steps, failures, '-99', parsed.clientId);
+  return finish(steps, failures, SANDBOX_SITE_ID, parsed.clientId);
 }
 
 if (import.meta.main) {

@@ -7,15 +7,12 @@ const SPEC_PATH = resolve(import.meta.dir, '../docs/openapi.json');
 const LOCK_PATH = resolve(import.meta.dir, '../docs/openapi.lock');
 export const SPEC_PATHS_FILE = resolve(import.meta.dir, '../src/api/specPaths.ts');
 
-/** The spec's paging parameters; a GET with both a limit and an offset is paged. */
 const LIMIT_PARAMS = new Set(['request.limit', 'getcoursesrequest.limit']);
 const OFFSET_PARAMS = new Set(['request.offset', 'getcoursesrequest.offset']);
 
-/** A spec path as callers write it: no `/public/v{version}` prefix, lowercase, no trailing slash. */
 export const normalisePath = (path: string): string =>
   path.replace(/^\/public\/v\{version\}/i, '').replace(/\/+$/, '').toLowerCase();
 
-/** The source of src/api/specPaths.ts for a parsed docs/openapi.json. Deterministic: paths are sorted. */
 export function renderSpecPaths(spec: any): string {
   const paged: string[] = [];
   const single: string[] = [];
@@ -98,14 +95,6 @@ async function main() {
       if (!added.length && !removed.length)
         console.log('  no path additions/removals — likely parameter or schema changes');
     }
-    // Loud, and deliberately so: this file is pinned and an audit depends on its
-    // exact bytes. The 46-call-site reconciliation in
-    // docs/mindbody-spec-discrepancies.md was reasoned against the PREVIOUS
-    // digest above, and its verdicts do not transfer to the new document. A moved
-    // SHA triggers a re-run of that audit, not a routine sync. See the drift
-    // policy under Gate 16 in docs/quality-gates.md. Gate 16 will fail on the next
-    // commit until this file and docs/openapi.lock are committed together, which
-    // is the intended tripwire — never overwrite one without the other.
     console.log('');
     console.log('  !!  PINNED SPEC HAS MOVED — this is a drift event, not a routine sync.');
     console.log('  !!  docs/mindbody-spec-discrepancies.md holds verdicts reasoned against');

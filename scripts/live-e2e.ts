@@ -1,19 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Live E2E wrapper: supplies sandbox credentials from 1Password to the live tier.
- *
- * The values come from the same place as `launch:sandbox`: the sandbox service
- * account token in the OS store, and the `op://` references in
- * `~/.config/mindbody/sandbox.env`, resolved with one short-lived `op inject`.
- * They are passed to the test process under `MINDBODY_TEST_*`, never written to a
- * file and never put in a command-line argument. Environment values win, and a
- * masked terminal prompt remains as a fallback when the token or refs are not
- * set up. There is no saved credential file and no way to select the prod
- * profile: the sandbox profile is fixed here. Both this process and the test
- * child run with `--no-env-file`, so a plaintext `.env` cannot supply values.
- *
- * See tests/live/README.md and docs/SECRETS.md.
- */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,22 +12,20 @@ import {
   type SatContext,
 } from "./op-sat.js";
 import { parseRefFile, REF_FILE_ENV, resolveRefs } from "./mcp-launch.js";
+import { isTruthyFlag } from "../tests/live/live-config.js";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const LIVE_TIER_PATH = "./tests/live/mindbody-live.e2e.ts";
 const SANDBOX_SITE_ID = "-99";
 const LEGACY_FILE_NAME = "mindbody-live-e2e.env";
 const ENTRY_POINT = "scripts/live-e2e.sh";
-const TRUTHY = new Set(["1", "true", "yes", "on"]);
 
-/** Live-tier names only; no value is ever a literal in this file. */
 const SECRET_NAMES = [
   "MINDBODY_TEST_API_KEY",
   "MINDBODY_TEST_SOURCE_NAME",
   "MINDBODY_TEST_SOURCE_PASSWORD",
 ] as const;
 
-/** The server's namespace is cleared from the test process; the tier builds its own child env. */
 const SERVER_SECRET_NAMES = [
   "MINDBODY_API_KEY",
   "MINDBODY_SITE_ID",
@@ -52,10 +35,8 @@ const SERVER_SECRET_NAMES = [
 ];
 
 class UsageError extends Error {}
-/** A refusal before any test ran: the caller must not read the exit code as a test failure. */
-class RefusalError extends Error {}
-/** A locally generated diagnostic that is safe to print (it cannot contain a secret value). */
-class SafeError extends Error {}
+class RefusedBeforeAnyTestError extends Error {}
+class DiagnosticWithoutSecretValueError extends Error {}
 
 export interface LiveE2EContext extends SatContext {
   env: NodeJS.ProcessEnv;
@@ -102,25 +83,20 @@ export function usageText(): string {
   ].join("\n");
 }
 
-/** Same opt-out vocabulary as isTruthyFlag in tests/live/live-config.ts. */
 export function isSkipRequested(env: NodeJS.ProcessEnv): boolean {
-  const raw = env.SKIP_LIVE_E2E;
-  return raw !== undefined && TRUTHY.has(raw.trim().toLowerCase());
+  return isTruthyFlag(env.SKIP_LIVE_E2E);
 }
 
-/** Every path the removed --save mode could write. Existence only; never read. */
 export function legacyCredentialPaths(env: NodeJS.ProcessEnv, home: string): string[] {
   const paths = [join(home, ".config", LEGACY_FILE_NAME)];
   const xdg = env.XDG_CONFIG_HOME?.trim();
-  // The old script resolved a relative XDG_CONFIG_HOME against $HOME as well.
   if (xdg) paths.push(resolve(home, xdg, LEGACY_FILE_NAME));
-  // The old script resolved a relative override against $HOME (old line 189).
   const override = env.MINDBODY_LIVE_E2E_CREDENTIAL_FILE?.trim();
   if (override) paths.push(resolve(home, override));
   return [...new Set(paths)];
 }
 
-function warnLegacyFiles(ctx: LiveE2EContext): void {
+function warnAboutLegacyCredentialFilesWithoutOpeningThem(ctx: LiveE2EContext): void {
   for (const path of legacyCredentialPaths(ctx.env, ctx.home)) {
     if (ctx.fileExists(path)) {
       ctx.warn(`a saved credential file exists at ${path}; it is not read, and should be deleted because it may contain credentials.`);
@@ -132,7 +108,6 @@ export function missingNames(env: NodeJS.ProcessEnv): string[] {
   return SECRET_NAMES.filter((name) => !env[name]?.trim());
 }
 
-/** The test namespace maps back to the keys in the sandbox references file. */
 export function refKeyFor(testName: string): string {
   if (!SECRET_NAMES.includes(testName as (typeof SECRET_NAMES)[number])) {
     throw new Error(`unknown live-tier credential name: ${testName}`);
@@ -140,7 +115,6 @@ export function refKeyFor(testName: string): string {
   return `MINDBODY_${testName.slice("MINDBODY_TEST_".length)}`;
 }
 
-/** Only the missing keys are injected, and every one must be an op:// reference. */
 export function requiredRefs(text: string, missing: string[], refPath: string): Record<string, string> {
   const parsed = parseRefFile(text);
   const refs: Record<string, string> = {};
@@ -148,12 +122,10 @@ export function requiredRefs(text: string, missing: string[], refPath: string): 
     const key = refKeyFor(name);
     const ref = parsed[key]?.trim();
     if (!ref) {
-      throw new SafeError(`${refPath} is missing ${key}; see docs/SECRETS.md for the sandbox reference file`);
+      throw new DiagnosticWithoutSecretValueError(`${refPath} is missing ${key}; see docs/SECRETS.md for the sandbox reference file`);
     }
-    // A literal value in the refs file would be quoted by `op inject` on stderr.
-    // Name the key only, so the diagnostic can never print the value.
     if (!ref.startsWith("op://")) {
-      throw new SafeError(`${refPath} has a literal value for ${key}; only op:// references are allowed. Remove the value and see docs/SECRETS.md.`);
+      throw new DiagnosticWithoutSecretValueError(`${refPath} has a literal value for ${key}; only op:// references are allowed. Remove the value and see docs/SECRETS.md.`);
     }
     refs[key] = ref;
   }
@@ -166,14 +138,13 @@ export function toTestValues(resolved: Record<string, string>, missing: string[]
     const key = refKeyFor(name);
     const value = resolved[key];
     if (value === undefined || value.trim() === "") {
-      throw new SafeError(`1Password returned no value for ${key}`);
+      throw new DiagnosticWithoutSecretValueError(`1Password returned no value for ${key}`);
     }
     values[name] = value;
   }
   return values;
 }
 
-/** Test-process environment: resolved values in, SAT and server secrets out. */
 export function childEnvironment(
   env: NodeJS.ProcessEnv,
   values: Record<string, string>
@@ -193,8 +164,6 @@ export function livePlan(
 ): CommandSpec {
   return {
     command: process.execPath,
-    // --no-env-file: a plaintext .env in the repo must not supply credentials
-    // to this process or put the server secrets back into the test child.
     args: ["--no-env-file", "test", LIVE_TIER_PATH],
     env: childEnvironment(env, values),
     stdio: "inherit",
@@ -202,7 +171,6 @@ export function livePlan(
   };
 }
 
-/** Check every argument: --save is refused even when --help comes first. */
 export function parseArgs(argv: string[]): boolean {
   let help = false;
   for (const arg of argv) {
@@ -218,20 +186,20 @@ export function parseArgs(argv: string[]): boolean {
   return help;
 }
 
-async function run(ctx: LiveE2EContext): Promise<number> {
-  const { env } = ctx;
-  // Local existence check only: it opens no file, raises no keychain dialog and
-  // reaches no network, so even a skip or a site refusal reports a stale file.
-  warnLegacyFiles(ctx);
+function refuseNonSandboxSite(env: NodeJS.ProcessEnv): void {
   const siteId = env.MINDBODY_TEST_SITE_ID?.trim();
   if (siteId && siteId !== SANDBOX_SITE_ID) {
-    throw new RefusalError(
+    throw new RefusedBeforeAnyTestError(
       `MINDBODY_TEST_SITE_ID is "${siteId}", not the sandbox (${SANDBOX_SITE_ID}); ` +
         "the live tier refuses to write to a live site."
     );
   }
-  // Do this before any 1Password, OS-store or file call: an explicit opt-out
-  // must not raise a keychain dialog or reach the network just to skip.
+}
+
+async function run(ctx: LiveE2EContext): Promise<number> {
+  const { env } = ctx;
+  warnAboutLegacyCredentialFilesWithoutOpeningThem(ctx);
+  refuseNonSandboxSite(env);
   if (isSkipRequested(env)) {
     ctx.note(`SKIP_LIVE_E2E is set; the live tier is skipped (site ${SANDBOX_SITE_ID}).`);
     return 0;
@@ -245,24 +213,20 @@ async function run(ctx: LiveE2EContext): Promise<number> {
   let problem = "";
   if (missing.length > 0) {
     try {
-      // readSat deliberately omits stdout/stderr from its failure message.
-      // readSat refuses an empty token, so this cannot silently fall back to
-      // the signed-in 1Password session and reach the prod vault.
       const sat = await readSat("sandbox", ctx).catch((error) => {
-        throw new SafeError(error instanceof Error ? error.message : String(error));
+        throw new DiagnosticWithoutSecretValueError(error instanceof Error ? error.message : String(error));
       });
       const refPath = profileConfig("sandbox", ctx.home).refFile;
       if (!ctx.fileExists(refPath)) {
-        throw new SafeError(`sandbox references file not found at ${refPath}; see docs/SECRETS.md`);
+        throw new DiagnosticWithoutSecretValueError(`sandbox references file not found at ${refPath}; see docs/SECRETS.md`);
       }
       const refs = requiredRefs(ctx.readFile(refPath), missing, refPath);
       const resolved = await resolveRefs(refs, sat, ctx.runner).catch(() => {
-        // op's stderr can quote a literal value someone put in the refs file.
-        throw new Error("1Password could not resolve the sandbox references");
+        throw new Error("op inject failed; its stderr is withheld because it can quote a literal value");
       });
       Object.assign(values, toTestValues(resolved, missing));
     } catch (error) {
-      problem = error instanceof SafeError
+      problem = error instanceof DiagnosticWithoutSecretValueError
         ? error.message
         : "1Password could not resolve the sandbox references (its diagnostic was not printed because it may contain a value)";
     }
@@ -271,7 +235,7 @@ async function run(ctx: LiveE2EContext): Promise<number> {
   const stillMissing = missing.filter((name) => !values[name]);
   if (stillMissing.length > 0) {
     if (!ctx.stdinIsTTY) {
-      throw new RefusalError(
+      throw new RefusedBeforeAnyTestError(
         `Missing ${stillMissing.join(", ")}; ${problem}; ` +
           "stdin is not a terminal. Set them in the environment, or install the sandbox " +
           "service account token and references file. No saved credential file is read."
@@ -280,7 +244,7 @@ async function run(ctx: LiveE2EContext): Promise<number> {
     if (problem) ctx.warn(`1Password resolution failed: ${problem}`);
     for (const name of stillMissing) {
       const value = await ctx.promptSecret(`${name}: `);
-      if (!value.trim()) throw new RefusalError(`${name} cannot be blank.`);
+      if (!value.trim()) throw new RefusedBeforeAnyTestError(`${name} cannot be blank.`);
       values[name] = value;
     }
   }
@@ -302,12 +266,11 @@ export async function main(
     }
     return await run(ctx);
   } catch (error) {
-    if (error instanceof UsageError || error instanceof RefusalError) {
+    if (error instanceof UsageError || error instanceof RefusedBeforeAnyTestError) {
       ctx.warn(error.message);
       if (error instanceof UsageError) ctx.warn(usageText());
       return 2;
     }
-    // Anything that reaches here happened before the test child started.
     ctx.warn(error instanceof Error ? error.message : String(error));
     return 2;
   }
