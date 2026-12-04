@@ -2,27 +2,9 @@ import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/clie
 import { classCache, teacherCache, SimpleCache } from '../cache/index.js';
 import { fetchClientsByIds } from './clientBatch.js';
 
-/**
- * Resolve Mindbody ids to display names through the small, cached reference
- * endpoints: `GET /site/locations`, `GET /staff/staff`, `GET /site/sessiontypes`
- * and `GET /client/clients`.
- *
- * Why this exists: many v6 read models (`Appointment`, `Visit`) carry only
- * `LocationId`, `StaffId`, `SessionTypeId` and `ClientId` — never the nested
- * objects the Swagger models for their parents suggest. Reads that used to
- * invent `appointment.Location.Name` returned an empty string for every row;
- * these maps return the real name at the cost of one cached GET, and never
- * more than one per TTL window per map.
- *
- * Every lookup is best-effort: a failure or an unexpected payload yields an
- * empty map, and the caller falls back to the id. A tool must still answer from
- * its own endpoint when the reference lookup is unavailable.
- */
-
-const EMPTY: ReadonlyMap<number, string> = new Map<number, string>();
+const NO_NAMES_BY_ID: ReadonlyMap<number, string> = new Map<number, string>();
 const EMPTY_CLIENT_NAMES: ReadonlyMap<string, string> = new Map<string, string>();
 
-/** `staff.DisplayName`, or the composed name, or the id — whichever exists. */
 export function staffDisplayName(staff: any): string {
   if (!staff) return '';
   const composed = [staff.FirstName, staff.LastName].filter(Boolean).join(' ').trim();
@@ -31,16 +13,6 @@ export function staffDisplayName(staff: any): string {
 
 type RefDeps = { client?: IMindbodyClient; cache?: SimpleCache };
 
-/**
- * Cache-and-reduce around one loader.
- *
- * `load` is where the endpoint lives, so every caller passes its own path as a
- * string literal: the client takes only spec path types (Gate 13), so a path
- * handed in as a plain `string` variable would not compile.
- * The four reference endpoints — /site/locations, /site/sessiontypes,
- * /staff/staff, /client/clients — all carry request.limit/request.offset, so
- * every one of them goes through fetchAllPages.
- */
 async function cachedNameMap(
   cacheKey: string,
   cache: SimpleCache,
@@ -87,7 +59,6 @@ async function buildClientMap(
   return new Map(cached);
 }
 
-/** `GET /site/locations` → `Map<Id, Name>`. */
 export async function getLocationNames(
   deps: RefDeps = {}
 ): Promise<ReadonlyMap<number, string>> {
@@ -104,11 +75,10 @@ export async function getLocationNames(
     }, (row) => row?.Name);
   } catch {
     cache.deleteSiteWide('refdata:locations');
-    return EMPTY;
+    return NO_NAMES_BY_ID;
   }
 }
 
-/** `GET /site/sessiontypes` → `Map<Id, Name>`. */
 export async function getSessionTypeNames(
   deps: RefDeps = {}
 ): Promise<ReadonlyMap<number, string>> {
@@ -125,11 +95,10 @@ export async function getSessionTypeNames(
     }, (row) => row?.Name);
   } catch {
     cache.deleteSiteWide('refdata:sessiontypes');
-    return EMPTY;
+    return NO_NAMES_BY_ID;
   }
 }
 
-/** `GET /staff/staff` → `Map<Id, display name>`. */
 export async function getStaffNames(
   deps: RefDeps = {}
 ): Promise<ReadonlyMap<number, string>> {
@@ -146,17 +115,10 @@ export async function getStaffNames(
     }, staffDisplayName);
   } catch {
     cache.delete('refdata:staff');
-    return EMPTY;
+    return NO_NAMES_BY_ID;
   }
 }
 
-/**
- * `GET /client/clients` for the given ids → `Map<ClientId, "First Last">`.
- *
- * Not cached across calls on purpose: the key is the id set, and a client's
- * name can change, so a stale name would outlive the request that needed it.
- * Pass the caller's cache to keep it inside one tool invocation's TTL.
- */
 export async function getClientNames(
   clientIds: string[],
   deps: RefDeps = {}
@@ -174,7 +136,6 @@ export async function getClientNames(
   }
 }
 
-/** `map.get(id)`, the id as a string, or `''` when the id itself is absent. */
 export function nameFor(
   map: ReadonlyMap<number, string>,
   id: unknown
@@ -185,7 +146,6 @@ export function nameFor(
   return hit ?? String(id);
 }
 
-/** `map.get(id)`, the id as a string, or `''` when the id itself is absent. */
 export function clientNameFor(
   map: ReadonlyMap<string, string>,
   id: unknown
