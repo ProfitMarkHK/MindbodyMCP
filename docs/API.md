@@ -176,6 +176,8 @@ One table, `APPOINTMENT_ALLOWED_ACTIONS` in `src/tools/appointmentStatus.ts`, de
 | `Cancelled`, `LateCancelled`, `None` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | any value outside the spec enum | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 
+Why each row: an `Arrived` client is present (see "Arrived appointments"); `Completed` and `NoShow` are annotate only, so attendance and revenue cannot be replayed; nothing in this server reverses a cancellation; `None` is not a booking state, and nothing has decided what a write to it would mean. A status without a row is a compile error.
+
 `details` is notes, `staffId` and `resourceIds`. The time checks (`complete` needs a started appointment, `cancel` a future one) are separate. The table applies only to statuses read from `GET /appointment/staffappointments` or `GET /client/clientschedule`, never to a POST response (D-14). On `-99` (2026-12-01), 409 appointment visits on `/client/clientschedule` carried the same `AppointmentStatus` as the appointment's `Status`, and none was `None`.
 
 #### Response
@@ -449,7 +451,7 @@ The receipt is the record; nothing is persisted.
 The API cannot report a late-cancel fee: `docs/openapi.json` has no fee field, and `AccountBalance` is one aggregate with no ledger. What it can show is whether a pre-paid session was consumed. With `observeBalance: true` (code: `src/tools/cancelImpact.ts`):
 
 1. Resolve the paying client service: the visit's `ServiceId` for a class or enrollment session; for an appointment, its `ClientServiceId` from one `GET /appointment/staffappointments`.
-2. Before the write: one `GET /client/clientcompleteinfo` with `RequiredClientData: [Services, Memberships]`. It gives that service's `Remaining` (looked up by id in `ClientServices` and `ClientMemberships`) and `Client.AccountBalance`.
+2. Before the write: one `GET /client/clientcompleteinfo` with `RequiredClientData: [Services, Memberships]`. It gives that service's `Remaining` (looked up by id in `ClientServices` and `ClientMemberships`) and `Client.AccountBalance`. A membership can be listed in both; rows with the same name and `Remaining` count as one, and two different rows for the id leave `observed: false` rather than guess.
 3. After the write, only when a POST was sent and the before read worked: the same GET again.
 
 So it adds two GETs for a class or enrollment session and three for an appointment. Omitted or `false`, it adds none. The reads never change the write or `outcome`: a failed read after a successful cancel leaves `success: true` and sets `impact.observed: false` with the error.

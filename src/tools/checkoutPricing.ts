@@ -12,15 +12,10 @@ import { getServicesTool } from './salesManagement.js';
 
 type ServiceRow = Awaited<ReturnType<typeof getServicesTool>>['services'][number];
 
-/** Single-visit options only: a pack or membership has count > 1 or no count. */
 function singleVisit(services: ServiceRow[]): ServiceRow[] {
   return services.filter((s) => s.count === undefined || s.count === 1);
 }
 
-/**
- * Best-effort title from a service name, for suggesting map entries. Never used
- * to resolve a checkout: the mapping is explicit, and this only pre-fills it.
- */
 export function suggestTier(name: string): StylistTier | null {
   if (/\bS\.?\s*Stylist\b|\bSenior\b/i.test(name)) return 'senior';
   if (/\bEmerging\b/i.test(name)) return 'emerging';
@@ -30,10 +25,6 @@ export function suggestTier(name: string): StylistTier | null {
   return null;
 }
 
-/**
- * Single-visit services that book a session type, with a suggested title for each,
- * plus the mapping currently stored for it. Use this to fill in `setSessionTypeService`.
- */
 export async function getSessionTypePricingOptionsTool(
   sessionTypeId: number,
   locationId?: number,
@@ -59,10 +50,6 @@ export async function getSessionTypePricingOptionsTool(
   };
 }
 
-/**
- * Set or clear the service a title books for a session type. The service must be
- * offered for that session type in the live catalogue and be single-visit.
- */
 export async function setSessionTypeServiceTool(
   sessionTypeId: number,
   tier: StylistTier,
@@ -125,11 +112,6 @@ export async function setSessionTypeServiceTool(
   };
 }
 
-/**
- * At checkout: which single-visit service to charge for this staff member's session.
- * Pass the returned `serviceId` as the cart item's `metadata.id`. Every non-resolved
- * status is a reason to stop and ask, never a reason to fall back to a default tier.
- */
 export async function resolveCheckoutServiceTool(
   staffId: number,
   sessionTypeId: number,
@@ -154,7 +136,6 @@ export async function resolveCheckoutServiceTool(
     return { status: 'no_service_mapping', staffId, sessionTypeId, tier, reason: 'no service mapped for this title and session type' };
   }
 
-  // Check the mapping against the live catalogue before quoting a price.
   const { services } = await getServicesTool(undefined, [sessionTypeId], locationId, undefined, false, client);
   const live = services.find((s) => s.id === serviceId);
   if (!live) {

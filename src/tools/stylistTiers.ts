@@ -11,17 +11,11 @@ import {
 } from '../utils/pricingMap.js';
 import { getStaffTool } from './siteManagement.js';
 
-/** Live staff names keyed by ID. `getStaff` returns every staff member, so the
- *  set is complete and an absent ID means "no longer on the staff list". */
 async function liveStaffNames(client: IMindbodyClient): Promise<Map<string, string>> {
   const { staff } = await getStaffTool(undefined, undefined, undefined, undefined, undefined, client);
   return new Map(staff.map((s) => [String(s.id), s.name]));
 }
 
-/**
- * The local pricing map with live staff names attached. Entries whose staff ID is
- * no longer on the staff list are flagged, not dropped, so history stays readable.
- */
 export async function getPricingMapTool(client: IMindbodyClient = mindbodyClient) {
   const state = await loadPricingMap();
   if (state.status !== 'ok') {
@@ -43,11 +37,6 @@ export async function getPricingMapTool(client: IMindbodyClient = mindbodyClient
   return { status: 'ok', mapVersion: state.mapVersion, tiers: STYLIST_TIERS, staff, sessionTypeServices };
 }
 
-/**
- * Set or clear one staff member's title. The staff ID must be on the live staff
- * list, so a typo cannot create a mapping for nobody. A missing file is created
- * on first write. Ungated until RBAC lands (operator decision).
- */
 export async function setStylistTierTool(
   staffId: number,
   tier: StylistTier | null,

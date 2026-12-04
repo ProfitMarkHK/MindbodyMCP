@@ -1,12 +1,3 @@
-/**
- * Which writes an appointment accepts, by its status. One table decides every
- * status × action pair (issue #101); a status outside the spec's enum is refused
- * for every action. Applies only to statuses read from
- * GET /appointment/staffappointments or GET /client/clientschedule, never to a
- * POST response, whose statuses are unreliable (#82).
- */
-
-/** `Appointment.Status` in docs/openapi.json (the Visit.AppointmentStatus enum is identical). */
 export const APPOINTMENT_STATUSES = [
   'None',
   'Requested',
@@ -20,7 +11,6 @@ export const APPOINTMENT_STATUSES = [
 ] as const;
 export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 
-/** `details` is notes, staffId and resourceIds. */
 export const APPOINTMENT_ACTIONS = [
   'details',
   'reschedule',
@@ -36,24 +26,19 @@ export const APPOINTMENT_ACTIONS = [
 export type AppointmentAction = (typeof APPOINTMENT_ACTIONS)[number];
 
 const ALL: readonly AppointmentAction[] = APPOINTMENT_ACTIONS;
-const SETTLED: readonly AppointmentAction[] = ['details'];
-const CLOSED: readonly AppointmentAction[] = [];
+const DETAILS_ONLY: readonly AppointmentAction[] = ['details'];
+const NO_ACTIONS: readonly AppointmentAction[] = [];
 
-/** Decided 2026-11-29 (#101). A status without a row is a compile error. */
 export const APPOINTMENT_ALLOWED_ACTIONS = {
   Booked: ALL,
   Confirmed: ALL,
   Requested: ALL,
-  // An arrived client is present: cancelling is a front-desk correction, not an AI write.
   Arrived: ALL.filter((action) => action !== 'cancel'),
-  // Checked out or missed: annotate only, so attendance and revenue cannot be replayed.
-  Completed: SETTLED,
-  NoShow: SETTLED,
-  // Nothing in this server reverses a cancellation.
-  Cancelled: CLOSED,
-  LateCancelled: CLOSED,
-  // Not a booking state; nothing has decided what a write to it would mean.
-  None: CLOSED,
+  Completed: DETAILS_ONLY,
+  NoShow: DETAILS_ONLY,
+  Cancelled: NO_ACTIONS,
+  LateCancelled: NO_ACTIONS,
+  None: NO_ACTIONS,
 } as const satisfies Record<AppointmentStatus, readonly AppointmentAction[]>;
 
 const STATUS_NOTE: Record<AppointmentStatus, string> = {
@@ -84,7 +69,6 @@ export function parseAppointmentStatus(raw: unknown): AppointmentStatus | null {
   return (APPOINTMENT_STATUSES as readonly unknown[]).includes(raw) ? (raw as AppointmentStatus) : null;
 }
 
-/** Why `action` may not be applied to an appointment whose read status is `raw`, or null if it may. */
 export function appointmentRefusal(raw: unknown, action: AppointmentAction): string | null {
   const status = parseAppointmentStatus(raw);
   if (status === null) {

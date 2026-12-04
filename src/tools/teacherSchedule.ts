@@ -13,12 +13,15 @@ import {
 } from '../utils/dates.js';
 import { resolveReadTimeZone, siteDateString } from '../utils/siteTime.js';
 
-/**
- * The staff member whose `Name`, or `FirstName LastName`, equals `name`
- * case-insensitively; `null` when none does. Matching is exact on the whole
- * name, so a first name alone matches only a staff member whose whole name is
- * that first name. Exported for tests.
- */
+function compareSiteLocalAsText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function isWholeNameMatch(staff: Staff, name: string): boolean {
+  const wanted = name.toLowerCase();
+  return staff.Name.toLowerCase() === wanted || `${staff.FirstName} ${staff.LastName}`.toLowerCase() === wanted;
+}
+
 export async function findTeacherByName(
   name: string,
   client: IMindbodyClient = mindbodyClient,
@@ -31,15 +34,9 @@ export async function findTeacherByName(
     return cached;
   }
 
-  // Every staff member, across all pages: a teacher beyond the first page must
-  // still be found.
   const { items: staffMembers } = await fetchAllPages<Staff>(client, '/staff/staff', {}, 'StaffMembers');
 
-  // Find matching teacher (case-insensitive)
-  const teacher = staffMembers.find(
-    (staff) => staff.Name.toLowerCase() === name.toLowerCase() ||
-              `${staff.FirstName} ${staff.LastName}`.toLowerCase() === name.toLowerCase()
-  );
+  const teacher = staffMembers.find((staff) => isWholeNameMatch(staff, name));
 
   if (teacher) {
     cache.set(cacheKey, teacher);
@@ -48,10 +45,6 @@ export async function findTeacherByName(
   return teacher || null;
 }
 
-/**
- * A teacher's classes for a date range. `substitute` comes from `Class.Substitute`
- * (there is no `Class.IsSubstitute`), so the output field is named `substitute`.
- */
 export async function getTeacherScheduleTool(
   teacherName: string,
   startDate?: string,
@@ -63,25 +56,20 @@ export async function getTeacherScheduleTool(
   const tCache = teacherCacheOverride || teacherCache;
   const cCache = classCacheOverride || classCache;
 
-  // Find the teacher
   const teacher = await findTeacherByName(teacherName, client, tCache);
   
   if (!teacher) {
     throw new Error(`Teacher "${teacherName}" not found. Please check the spelling and try again.`);
   }
 
-  // Set date range. The default week starts on the site's calendar date today,
-  // not this process's (UTC or otherwise) date.
   const dateRange = startDate
     ? { start: startDate, end: endDate || getWeekFromDate(startDate).end }
     : getWeekFromDate(siteDateString(new Date(), await resolveReadTimeZone(client, cCache)));
 
-  // Check cache for classes
   const cacheKey = `classes:${teacher.Id}:${dateRange.start}:${dateRange.end}`;
   let classes = cCache.get<Class[]>(cacheKey);
 
   if (!classes) {
-    // Fetch classes from API
     const request: GetClassesRequest = {
       StaffIds: [teacher.Id],
       StartDateTime: `${dateRange.start}T00:00:00`,
@@ -93,7 +81,6 @@ export async function getTeacherScheduleTool(
     cCache.set(cacheKey, classes);
   }
 
-  // Process and format the results
   const formattedClasses = classes.map((cls) => ({
     id: cls.Id,
     name: cls.ClassDescription?.Name || '',
@@ -107,7 +94,6 @@ export async function getTeacherScheduleTool(
     totalSpots: cls.MaxCapacity,
   }));
 
-  // Generate summaries
   const summary = {
     byDay: {} as Record<string, number>,
     byLocation: {} as Record<string, number>,
@@ -116,24 +102,16 @@ export async function getTeacherScheduleTool(
 
   formattedClasses.forEach((cls) => {
     if (!cls.isCanceled) {
-      // By day
       const day = getDayOfWeek(cls.startTime);
       summary.byDay[day] = (summary.byDay[day] || 0) + 1;
 
-      // By location
       summary.byLocation[cls.location] = (summary.byLocation[cls.location] || 0) + 1;
 
-      // By class type
       summary.byClassType[cls.name] = (summary.byClassType[cls.name] || 0) + 1;
     }
   });
 
-  // Sort classes by start time. Mindbody's site-local "YYYY-MM-DDTHH:mm:ss"
-  // strings sort chronologically as text; parsing them with `new Date()` would
-  // read them in this process's zone instead of the site's.
-  formattedClasses.sort((a, b) =>
-    a.startTime < b.startTime ? -1 : a.startTime > b.startTime ? 1 : 0
-  );
+  formattedClasses.sort((a, b) => compareSiteLocalAsText(a.startTime, b.startTime));
 
   return {
     teacher: {
