@@ -13,10 +13,8 @@ import http from 'http';
 import https from 'https';
 import fs from 'fs';
 
-// Load environment variables
 dotenv.config();
 
-// Import all tools
 import { getTeacherScheduleTool } from './tools/teacherSchedule.js';
 import { errorMessage } from './utils/errors.js';
 import { resolveSseAuthToken } from './sseAuth.js';
@@ -93,8 +91,6 @@ import {
   MAX_ENROLLMENT_CANCELLATIONS_PER_REQUEST,
 } from './tools/enrollmentManagement.js';
 
-// Usage text. Printed for --help/-h before anything else, so it works with no
-// .env, no credentials and no network.
 const USAGE = `Mindbody MCP Server v2.0
 
 Usage: mindbody-mcp [options]
@@ -115,10 +111,6 @@ Transports:
 
 See README.md for full setup and tool documentation.`;
 
-/**
- * True when --help or -h was passed. Note that -h previously aliased --host;
- * help is the conventional meaning of -h, so --host is now the long form only.
- */
 function isHelpRequested(): boolean {
   return process.argv.slice(2).some((arg) => arg === '--help' || arg === '-h');
 }
@@ -128,7 +120,6 @@ if (isHelpRequested()) {
   process.exit(0);
 }
 
-// Validate required environment variables
 const requiredEnvVars = [
   'MINDBODY_API_KEY',
   'MINDBODY_SITE_ID',
@@ -144,14 +135,9 @@ for (const envVar of requiredEnvVars) {
   }
 }
 
-// Tool handlers live at module scope so that every SSE connection can be given
-// its own freshly configured Server (see createMcpServer). Sharing a single
-// Server instance across concurrent clients leaks per-session state between
-// them - advisory GHSA-345p-7cg4-v4c7.
 const listToolsHandler = async (): Promise<ListToolsResult> => {
   return {
     tools: [
-      // Teacher/Staff Tools
       {
         name: 'getTeacherSchedule',
         description: 'Get a teacher\'s class schedule for a specified date range',
@@ -180,7 +166,6 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
         },
       },
       
-      // Class Management Tools
       {
         name: 'getClasses',
         description: 'Get all classes with filtering options',
@@ -283,7 +268,6 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
         },
       },
 
-      // Client Management Tools
       {
         name: 'getClients',
         description: 'Search and retrieve clients',
@@ -482,7 +466,6 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
         },
       },
 
-      // Sales & Commerce Tools
       {
         name: 'getServices',
         description: 'Get available services (class packages, memberships)',
@@ -734,7 +717,6 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
         },
       },
       
-      // Site & Location Tools
       {
         name: 'getSites',
         description:
@@ -793,7 +775,6 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
         inputSchema: { type: 'object', properties: {} },
       },
       
-      // Appointment Tools
       {
         name: 'getStaffAppointments',
         description: 'Get staff appointments',
@@ -1003,7 +984,6 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
         },
       },
       
-      // Enrollment Tools
       {
         name: 'getEnrollments',
         description: 'List enrollments (courses, workshops, series) scheduled at the site: GET /enrollment/enrollments. Each row is a ClassSchedule whose Program has ScheduleType Enrollment; its `id` is the classScheduleId that addClientToEnrollment takes. Without dates: today through 365 days ahead in the site timezone. Sessions (individual classes) are not included; use getClasses with classScheduleIds for them.',
@@ -1074,7 +1054,6 @@ const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult
 
   try {
     switch (name) {
-      // Teacher/Staff Tools
       case 'getTeacherSchedule':
         const teacherResult = await getTeacherScheduleTool(
           args.teacherName as string,
@@ -1093,7 +1072,6 @@ const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult
         );
         return { content: [{ type: 'text', text: JSON.stringify(staffResult, null, 2) }] };
       
-      // Class Management Tools
       case 'getClasses':
         const classesResult = await getClassesTool(
           args.startDate as string | undefined,
@@ -1160,7 +1138,6 @@ const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult
         );
         return { content: [{ type: 'text', text: JSON.stringify(classVisitsResult, null, 2) }] };
 
-      // Client Management Tools
       case 'getClients':
         const clientsResult = await getClientsTool(
           args.searchText as string | undefined,
@@ -1260,7 +1237,6 @@ const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult
         });
         return { content: [{ type: 'text', text: JSON.stringify(completeInfoResult, null, 2) }] };
 
-      // Sales & Commerce Tools
       case 'getServices':
         const servicesResult = await getServicesTool(
           args.programIds as number[] | undefined,
@@ -1380,7 +1356,6 @@ const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult
         );
         return { content: [{ type: 'text', text: JSON.stringify(purchaseResult, null, 2) }] };
       
-      // Site & Location Tools
       case 'getSites':
         const sitesResult = await getSitesTool(args.siteId as string | undefined);
         return { content: [{ type: 'text', text: JSON.stringify(sitesResult, null, 2) }] };
@@ -1417,7 +1392,6 @@ const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult
         const activationResult = await getActivationCodeTool();
         return { content: [{ type: 'text', text: JSON.stringify(activationResult, null, 2) }] };
       
-      // Appointment Tools
       case 'getStaffAppointments':
         const appointmentsResult = await getStaffAppointmentsTool(
           args.staffIds as number[],
@@ -1518,7 +1492,6 @@ const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult
         );
         return { content: [{ type: 'text', text: JSON.stringify(scheduleItemsResult, null, 2) }] };
       
-      // Enrollment Tools
       case 'getEnrollments':
         const enrollmentsResult = await getEnrollmentsTool(
           args.locationIds as number[] | undefined,
@@ -1575,14 +1548,7 @@ const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult
   }
 };
 
-/**
- * Build a new MCP Server with all tool handlers registered.
- *
- * MUST be called once per connection/transport. A single shared Server instance
- * lets concurrent SSE clients observe each other's session state - see advisory
- * GHSA-345p-7cg4-v4c7.
- */
-function createMcpServer(): Server {
+function createMcpServerForOneConnection(): Server {
   const server = new Server(
     {
       name: process.env.MCP_SERVER_NAME || 'mindbody-mcp',
@@ -1603,7 +1569,10 @@ function createMcpServer(): Server {
 
 type TransportKind = 'stdio' | 'sse' | 'http';
 
-// Parse command-line arguments, falling back to environment variables.
+function nonEmpty(value: string | undefined): string | undefined {
+  return value ? value : undefined;
+}
+
 function parseArgs(): { transport: TransportKind, port?: number, host?: string, sslCert?: string, sslKey?: string } {
   const args = process.argv.slice(2);
   let rawTransport: string | undefined;
@@ -1619,7 +1588,6 @@ function parseArgs(): { transport: TransportKind, port?: number, host?: string, 
     } else if (arg === '--port' || arg === '-p') {
       port = parseInt(args[++i], 10);
     } else if (arg === '--host') {
-      // -h is help, not host: see isHelpRequested().
       host = args[++i];
     } else if (arg === '--ssl-cert') {
       sslCert = args[++i];
@@ -1628,17 +1596,12 @@ function parseArgs(): { transport: TransportKind, port?: number, host?: string, 
     }
   }
 
-  // MCP_TRANSPORT was declared but never read: `transport` was always truthy,
-  // so the old `if (!transport && process.env.MCP_TRANSPORT)` could not fire.
-  // `||`, not `??`: an empty MCP_TRANSPORT= must mean "unset", as it always did.
-  rawTransport = (rawTransport || process.env.MCP_TRANSPORT || 'stdio').toLowerCase();
+  rawTransport = (nonEmpty(rawTransport) ?? nonEmpty(process.env.MCP_TRANSPORT) ?? 'stdio').toLowerCase();
   if (rawTransport !== 'stdio' && rawTransport !== 'sse' && rawTransport !== 'http') {
     console.error(`Unknown transport "${rawTransport}"; expected stdio, sse or http.`);
     process.exit(1);
   }
 
-  // PORT is what Railway (and most PaaS hosts) route to, so it wins for the
-  // HTTP transport. SSE keeps its existing MCP_PORT behaviour.
   const envPort = rawTransport === 'http'
     ? process.env.PORT || process.env.MCP_PORT
     : process.env.MCP_PORT;
@@ -1650,17 +1613,12 @@ function parseArgs(): { transport: TransportKind, port?: number, host?: string, 
   return { transport: rawTransport, port, host, sslCert, sslKey };
 }
 
-// Start SSE server
 async function startSSEServer(config: { port?: number, host?: string, sslCert?: string, sslKey?: string }) {
   const port = config.port || 3000;
   const host = config.host || '0.0.0.0';
 
-  // Inbound bearer auth (MCP_AUTH_TOKEN). Throws before anything listens when
-  // the bind is off loopback and no token is set; see src/sseAuth.ts.
   const authToken = resolveSseAuthToken(host, process.env.MCP_AUTH_TOKEN);
 
-  // DNS rebinding protection is enabled by default; see
-  // resolveDnsRebindingSettings() for the SDK-derived rationale.
   const dnsRebinding = resolveDnsRebindingSettings(port);
   if (dnsRebinding.enableDnsRebindingProtection) {
     console.error(`DNS rebinding protection: ON (allowed hosts: ${dnsRebinding.allowedHosts.join(', ')})`);
@@ -1675,11 +1633,9 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
     console.error('DNS rebinding protection: DISABLED (MCP_DNS_REBINDING_PROTECTION opt-out set)');
   }
 
-  // Create HTTP/HTTPS server based on SSL configuration
   let httpServer: http.Server | https.Server;
   
   if (config.sslCert && config.sslKey) {
-    // HTTPS server for production
     try {
       const sslOptions = {
         cert: fs.readFileSync(config.sslCert),
@@ -1693,17 +1649,12 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
       httpServer = http.createServer();
     }
   } else {
-    // HTTP server for development
     httpServer = http.createServer();
     console.error(`Starting HTTP SSE server on ${host}:${port}`);
   }
 
-  // Routing lives in src/sseServer.ts: bearer auth first, then /health, /info,
-  // GET /sse (open a stream) and POST /sse?sessionId= (one message for the
-  // session that owns that id). Every connection gets its own Server instance
-  // so concurrent sessions cannot observe each other's state (GHSA-345p-7cg4-v4c7).
   const sse = createSseRequestHandler({
-    createMcpServer,
+    createMcpServer: createMcpServerForOneConnection,
     authToken,
     dnsRebinding,
     corsOrigin: process.env.MCP_CORS_ORIGIN || '*',
@@ -1712,7 +1663,6 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
   });
   httpServer.on('request', sse.listener);
 
-  // Start the HTTP server
   await new Promise<void>((resolve, reject) => {
     httpServer.listen(port, host, () => {
       console.error(`Mindbody MCP Server v2.0 (SSE) listening on ${host}:${port}`);
@@ -1723,7 +1673,6 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
     httpServer.on('error', reject);
   });
   
-  // Graceful shutdown handling
   const shutdown = async (signal: string) => {
     console.error(`\nShutting down SSE server gracefully (${signal})...`);
     await sse.closeAll();
@@ -1738,22 +1687,17 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
   process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
 }
 
-// Start Streamable HTTP server (stateless, hosted use).
 async function startHttp(config: { port?: number, host?: string }) {
   const env = process.env;
   const parseList = (value: string | undefined) =>
     value?.split(',').map((s) => s.trim()).filter(Boolean);
 
-  // Half-configured auth must not quietly fall through to "no auth" or "no access".
-  if (Boolean(env.CF_ACCESS_TEAM_DOMAIN) !== Boolean(env.CF_ACCESS_AUD)) {
-    console.error('Set both CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD, or neither.');
-    process.exit(1);
-  }
+  exitUnlessCloudflareAccessIsFullyConfiguredOrAbsent(env);
   const allowUnauthenticated = env.MCP_ALLOW_UNAUTHENTICATED?.toLowerCase() === 'true';
 
   try {
     await startHttpServer({
-      createServer: createMcpServer,
+      createServer: createMcpServerForOneConnection,
       port: config.port || 3000,
       host: config.host || (allowUnauthenticated ? '127.0.0.1' : '0.0.0.0'),
       verifyAccessJwt: env.CF_ACCESS_TEAM_DOMAIN && env.CF_ACCESS_AUD
@@ -1769,16 +1713,20 @@ async function startHttp(config: { port?: number, host?: string }) {
   }
 }
 
-// Start STDIO server
+function exitUnlessCloudflareAccessIsFullyConfiguredOrAbsent(env: NodeJS.ProcessEnv): void {
+  if (Boolean(env.CF_ACCESS_TEAM_DOMAIN) !== Boolean(env.CF_ACCESS_AUD)) {
+    console.error('Set both CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD, or neither.');
+    process.exit(1);
+  }
+}
+
 async function startStdioServer() {
-  // STDIO is a single-client transport, so one Server instance is correct here.
-  const server = createMcpServer();
+  const theOnlyServerForTheSingleStdioClient = createMcpServerForOneConnection();
   const transport = new StdioServerTransport();
-  await server.connect(transport);
+  await theOnlyServerForTheSingleStdioClient.connect(transport);
   console.error('Mindbody MCP Server v2.0 started (STDIO) - Complete yoga studio management');
 }
 
-// Main entry point
 async function main() {
   const config = parseArgs();
   

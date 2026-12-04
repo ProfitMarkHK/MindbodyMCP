@@ -178,13 +178,16 @@ interface InProcessServer {
   handler: SseRequestHandler;
   /** How many tools/call requests reached any Server built by the factory. */
   toolCalls: () => number;
+  serversBuilt: () => Server[];
   stop: () => Promise<void>;
 }
 
 async function startInProcess(token: string | undefined): Promise<InProcessServer> {
   let toolCalls = 0;
+  const serversBuilt: Server[] = [];
   const createMcpServer = () => {
     const server = new Server({ name: 'routing-stub', version: '0.0.0' }, { capabilities: { tools: {} } });
+    serversBuilt.push(server);
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: [{ name: 'echo', description: 'Echo the text back', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }],
     }));
@@ -214,6 +217,7 @@ async function startInProcess(token: string | undefined): Promise<InProcessServe
     port,
     handler,
     toolCalls: () => toolCalls,
+    serversBuilt: () => [...serversBuilt],
     stop: async () => {
       await handler.closeAll();
       httpServer.closeAllConnections();
@@ -280,6 +284,20 @@ for (const token of [TOKEN, undefined]) {
         // Give a misrouted response every chance to arrive before asserting.
         await Bun.sleep(150);
         expect(b.messages).toEqual([]);
+      } finally {
+        await a.close();
+        await b.close();
+      }
+    });
+
+    it('GHSA-345p-7cg4-v4c7: each session gets its own Server instance', async () => {
+      const before = server.serversBuilt().length;
+      const a = await openRawStream(server.port, auth);
+      const b = await openRawStream(server.port, auth);
+      try {
+        const built = server.serversBuilt().slice(before);
+        expect(built).toHaveLength(2);
+        expect(built[0]).not.toBe(built[1]);
       } finally {
         await a.close();
         await b.close();

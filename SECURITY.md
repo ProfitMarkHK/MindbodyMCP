@@ -52,8 +52,12 @@ When using Mindbody MCP:
 
 ## Design decisions
 
+Protections in the code that look removable but are not. Each is pinned by the named test.
+
 - **Ownership checks do not reveal the owner.** `updateAppointment`, `cancelAppointments`, `checkoutShoppingCart` (`appointmentIds`) and `cancelEnrollmentVisits` read the record as the requested client sees it. A record that belongs to another client, or whose owner cannot be read, is reported exactly like one that does not exist ("not found for this client"), so a guessed ID cannot be used to discover whose it is. Pinned by the "another client's appointment ... without naming the owner" tests in `tests/appointmentManagement.test.ts` and "treats a visit owned by another client exactly like a missing one" in `tests/enrollmentManagement.test.ts`.
 - **A rejected Cloudflare Access JWT is logged by reason, never by value.** The log names the `jose` error code so a wrong AUD or team domain can be diagnosed, and the token itself is never written. Test: `tests/http-server.test.ts`, "logs why a token was rejected, never the token itself".
+- **One MCP `Server` per connection.** A single `Server` shared by concurrent clients leaks per-session state between them (advisory [GHSA-345p-7cg4-v4c7](https://github.com/advisories/GHSA-345p-7cg4-v4c7)). `createMcpServerForOneConnection` in `src/index.ts` builds a new, fully configured `Server` on every call; the SSE transport calls it once per `GET /sse` and the Streamable HTTP transport once per request. Only STDIO, a single-client transport, builds one for the life of the process. Test: `tests/sse-routing.test.ts`, "GHSA-345p-7cg4-v4c7: each session gets its own Server instance".
+- **The SSE `Authorization` header is parsed without a regular expression.** The header is attacker-controlled, and CodeQL `js/polynomial-redos` flagged the backtracking pattern that used to parse it. `bearerCredentialParsedWithoutRegex` in `src/sseAuth.ts` reads it with linear string operations; keep it that way. The token is then compared in constant time (`timingSafeEqual`, after a length check). Test: `tests/sse-auth.test.ts`, "parses a long whitespace-padded header in linear time".
 
 ## Disclosure Policy
 
