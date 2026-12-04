@@ -1,4 +1,5 @@
-// Mindbody API Types
+type Minutes = number;
+type SiteDateWithUtcTimeOfDay = string;
 
 export interface PaginationResponse {
   PaginationResponse: {
@@ -50,11 +51,6 @@ export interface Class {
   IsCanceled: boolean;
   IsWaitlistAvailable: boolean;
   IsAvailable: boolean;
-  /**
-   * The wire field is `Substitute`, not `IsSubstitute` (C-6). The TypeScript
-   * field is spelled `Substitute` so the two cannot drift again; the tool
-   * output field is `substitute`.
-   */
   Substitute: boolean;
   MaxCapacity: number;
   TotalBooked: number;
@@ -91,7 +87,6 @@ export interface GetStaffResponse extends PaginationResponse {
   StaffMembers: Staff[];
 }
 
-// Helper types for our tools
 export interface TeacherSchedule {
   teacher: {
     id: number;
@@ -108,9 +103,8 @@ export interface TeacherSchedule {
     name: string;
     startTime: string;
     endTime: string;
-    duration: number; // in minutes
+    duration: Minutes;
     location: string;
-    /** From `Class.Substitute`; the output field is named after the wire field (C-6). */
     substitute: boolean;
     isCanceled: boolean;
     spotsAvailable: number;
@@ -123,7 +117,6 @@ export interface TeacherSchedule {
   };
 }
 
-// Additional request/response types
 export interface AddClientToClassRequest {
   ClientId: string;
   ClassId: number;
@@ -209,7 +202,6 @@ export interface GetEnrollmentsRequest {
   Limit?: number;
 }
 
-// Class Visits types
 export interface GetClassVisitsRequest {
   ClassId: number;
   LastModifiedDate?: string;
@@ -246,34 +238,23 @@ export interface GetClassVisitsResponse extends PaginationResponse {
   Visits: ClassVisit[];
 }
 
-// ---------------------------------------------------------------------------
-// Client domain (spec-derived from docs/openapi.json, `Mindbody.PublicApi.Dto
-// .Models.V6.*`). Field *types* are copied from the spec, not inferred from
-// neighbouring names; see the note on `ClientMembership.IconCode` for one place
-// the wire type is still in question.
-// ---------------------------------------------------------------------------
-
-/** `Liability` — a client's liability-waiver agreement. */
 export interface Liability {
   AgreementDate: string;
   IsReleased: boolean;
   ReleasedBy?: number;
 }
 
-/** `ClientCreditCard` — a stored card (only the fields the tools read). */
 export interface ClientCreditCard {
   CardType?: string;
   LastFour?: string;
 }
 
-/** `Program` — a service category. */
 export interface Program {
   Id?: number;
   Name?: string;
   ScheduleType?: string;
 }
 
-/** `Client` — a client record. Only the fields the client tools read are typed. */
 export interface Client {
   Id: string;
   FirstName: string;
@@ -300,19 +281,16 @@ export interface Client {
   ClientCreditCard?: ClientCreditCard;
 }
 
-/** `ClientSuspensionInfo`. */
 export interface ClientSuspensionInfo {
   BookingSuspended?: boolean;
   SuspensionStartDate?: string;
   SuspensionEndDate?: string;
 }
 
-/** `ClientWithSuspensionInfo` — `/client/clients` returns these (Client + suspension info). */
 export interface ClientWithSuspensionInfo extends Client {
   SuspensionInfo?: ClientSuspensionInfo;
 }
 
-/** `Visit` — a client-visit row from `/client/clientvisits`. */
 export interface Visit {
   Id: number;
   ClassId: number;
@@ -328,7 +306,6 @@ export interface Visit {
   ServiceName?: string;
 }
 
-/** `ClientMembership` — an active membership. */
 export interface ClientMembership {
   Id: number;
   Name: string;
@@ -338,15 +315,10 @@ export interface ClientMembership {
   PaymentDate?: string;
   Program?: Program;
   SiteId: number;
-  // Sandbox-verified (C-31): `IconCode` is a string on the wire (e.g. "6"), matching
-  // the spec ("text code that represents the MembershipIcon"). The integer
-  // `MembershipIcon` is a separate field on `Client`. The previous `number` typing
-  // was a type lie; aligned to the spec.
   IconCode?: string;
   Action?: string;
 }
 
-/** `ClientContract` — a client contract. */
 export interface ClientContract {
   Id: number;
   ContractID?: number;
@@ -361,10 +333,8 @@ export interface ClientContract {
   SiteId: number;
 }
 
-/** `FormulaNoteResponse` — one client formula note. */
 export interface ClientFormulaNote {
   Id: number;
-  /** The client's ID at the site where the note originated, not the requested ID. */
   ClientId?: string;
   AppointmentId?: number;
   EntryDate?: string;
@@ -376,7 +346,6 @@ export interface ClientFormulaNote {
   StaffDisplayName?: string;
 }
 
-/** `ClientServiceWithActivationType` — a purchased pricing option (`ClientServices`). No price field exists on the spec model. */
 export interface ClientServiceWithActivationType {
   Id: number;
   ProductId?: number;
@@ -393,7 +362,6 @@ export interface ClientServiceWithActivationType {
   CannotPayForClassesBeforeActivation?: boolean;
 }
 
-/** `ClientArrival` — an arrival program a client can use (`ClientArrivals`). */
 export interface ClientArrival {
   ArrivalProgramID: number;
   ArrivalProgramName?: string;
@@ -401,10 +369,6 @@ export interface ClientArrival {
   LocationsIDs?: number[];
 }
 
-/**
- * `GetClientCompleteInfoResponse` — `GET /client/clientcompleteinfo`. One object
- * with the four collections; there is no `PaginationResponse` envelope.
- */
 export interface GetClientCompleteInfoResponse {
   Client?: ClientWithSuspensionInfo;
   ClientServices?: ClientServiceWithActivationType[];
@@ -413,24 +377,20 @@ export interface GetClientCompleteInfoResponse {
   ClientArrivals?: ClientArrival[];
 }
 
-/** `AddClientResponse`. */
 export interface AddClientResponse {
   Client: Client;
   Status?: string;
 }
 
-/** `UpdateClientResponse`. */
 export interface UpdateClientResponse {
   Client: ClientWithSuspensionInfo;
 }
 
-/** `AddArrivalResponse` — note: the spec defines no `Message` field here. */
 export interface AddArrivalResponse {
   ArrivalAdded: boolean;
   ClientService?: unknown;
 }
 
-/** `PurchasedItem` on a `Sale` (GET /sale/sales). `IsService: false` is a retail product. */
 export interface PurchasedItem {
   Id: number;
   IsService?: boolean;
@@ -449,10 +409,9 @@ export interface SalePayment {
   Type?: string;
 }
 
-/** `Sale` from GET /sale/sales. `SaleDateTime` is the site-local date with a UTC time of day (D-11); `SalesRepId` is the credited rep. */
 export interface Sale {
   Id: number;
-  SaleDateTime?: string;
+  SaleDateTime?: SiteDateWithUtcTimeOfDay;
   SalesRepId?: number;
   ClientId?: string;
   LocationId?: number;
@@ -460,19 +419,16 @@ export interface Sale {
   Payments?: SalePayment[];
 }
 
-/** `PurchasedItem` fields that `GET /client/clientpurchases` reads beyond the `Sale` subset above. */
 export interface ClientPurchaseItem extends PurchasedItem {
   ContractId?: number;
   ExpDate?: string;
   ActiveDate?: string;
 }
 
-/** `SalePayment` with the `TransactionId` that `GET /client/clientpurchases` reads. */
 export interface ClientPurchasePayment extends SalePayment {
   TransactionId?: number;
 }
 
-/** `ClientPurchaseRecord` from `GET /client/clientpurchases` (list key `Purchases`). */
 export interface ClientPurchaseRecord {
   Sale?: Omit<Sale, 'PurchasedItems' | 'Payments'> & {
     PurchasedItems?: ClientPurchaseItem[];

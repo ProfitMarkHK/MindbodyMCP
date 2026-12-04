@@ -3,17 +3,11 @@ import { mindbodyAuth, MindbodyAuthError } from './auth.js';
 import { errorMessage } from '../utils/errors.js';
 import { PAGED_GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
 
-/** A request config that carries one page's `Limit` and `Offset`, as fetchAllPages sends them. */
 export interface PageRequestConfig extends AxiosRequestConfig {
   params: { Limit: number; Offset: number; [name: string]: unknown };
 }
 
-/**
- * The Mindbody API as tools see it. Paths are the spec's own (src/api/specPaths.ts),
- * so a path the spec lacks, or one built from a plain `string`, does not compile.
- */
 export interface IMindbodyClient {
-  /** A path the spec pages takes a `Limit`/`Offset` config: read it through `fetchAllPages`, never with one `get` (Gate 13). */
   get<T>(url: SingleGetPath, config?: AxiosRequestConfig): Promise<T>;
   get<T>(url: PagedGetPath, config: PageRequestConfig): Promise<T>;
   post<T>(url: PostPath, data?: unknown, config?: AxiosRequestConfig): Promise<T>;
@@ -21,11 +15,6 @@ export interface IMindbodyClient {
 
 const PAGED_PATHS: ReadonlySet<string> = new Set(PAGED_GET_PATHS);
 
-/**
- * Gate 13's runtime net, for what the types cannot see (a cast, an `any` receiver):
- * a GET to a path the spec pages must carry `Limit` and `Offset`, or it would
- * silently return the first page only. Throws before anything is sent.
- */
 export function assertPagedGet(method: string | undefined, url: string | undefined, params: unknown): void {
   if ((method ?? 'GET').toUpperCase() !== 'GET') return;
   const path = (url ?? '').split('?')[0].replace(/\/+$/, '').toLowerCase();
@@ -36,17 +25,20 @@ export function assertPagedGet(method: string | undefined, url: string | undefin
   }
 }
 
-/** Methods that are safe to replay: repeating one cannot change server state. */
 const REPLAYABLE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const isReplayable = (config: AxiosRequestConfig | undefined): boolean =>
   REPLAYABLE_METHODS.has((config?.method ?? 'GET').toUpperCase());
 
-/** Narrow an Axios error body to Mindbody's `{ Error: { Message?, Code? } }` shape. */
 function isMindbodyErrorBody(value: unknown): value is { Error: { Message?: string; Code?: unknown } } {
   if (typeof value !== 'object' || value === null) return false;
   const err = (value as { Error?: unknown }).Error;
   return typeof err === 'object' && err !== null;
+}
+
+async function attachAuthHeaders<C extends AxiosRequestConfig>(config: C): Promise<C> {
+  Object.assign(config.headers ?? {}, await mindbodyAuth.getAuthHeaders());
+  return config;
 }
 
 export class MindbodyApiClient implements IMindbodyClient {
@@ -63,28 +55,19 @@ export class MindbodyApiClient implements IMindbodyClient {
       timeout: 30000,
     });
 
-    // Add request interceptor to add auth headers
-    this.client.interceptors.request.use(async (config) => {
-      const headers = await mindbodyAuth.getAuthHeaders();
-      Object.assign(config.headers, headers);
-      return config;
-    });
-
-    // Add response interceptor for error handling
+    this.client.interceptors.request.use(attachAuthHeaders);
     this.client.interceptors.response.use(
       (response) => response,
-      async (error) => {
-        if (error.response?.status === 401 && !error.config._retried) {
-          // Token might be expired, reset and retry once
-          error.config._retried = true;
-          mindbodyAuth.resetTokenState();
-          const headers = await mindbodyAuth.getAuthHeaders();
-          Object.assign(error.config.headers, headers);
-          return this.client.request(error.config);
-        }
-        throw error;
-      }
+      (error) => this.retryOnceWithFreshTokenAfter401(error)
     );
+  }
+
+  private async retryOnceWithFreshTokenAfter401(error: any): Promise<unknown> {
+    if (error.response?.status !== 401 || error.config._retried) throw error;
+    error.config._retried = true;
+    mindbodyAuth.resetTokenState();
+    Object.assign(error.config.headers, await mindbodyAuth.getAuthHeaders());
+    return this.client.request(error.config);
   }
 
   private async request<T>(config: AxiosRequestConfig, retries = 0): Promise<T> {
@@ -111,14 +94,12 @@ export class MindbodyApiClient implements IMindbodyClient {
     }
   }
 
-  /** A lost response or a 5xx: the outcome of the request is unknown, or the server is faulting. */
   private isTransient(error: unknown): boolean {
-    // No request was sent, so there is nothing to retry or reconcile.
-    if (error instanceof MindbodyAuthError) return false;
-    // Not 401/403 auth errors, not 4xx: those are definitive answers.
-    if (!axios.isAxiosError(error)) return true;
-    if (!error.response) return true;
-    return error.response.status >= 500;
+    const neverSent = error instanceof MindbodyAuthError;
+    if (neverSent) return false;
+    if (!axios.isAxiosError(error) || !error.response) return true;
+    const isServerFault = error.response.status >= 500;
+    return isServerFault;
   }
 
   private delay(ms: number): Promise<void> {
@@ -161,79 +142,20 @@ export class MindbodyApiClient implements IMindbodyClient {
   }
 }
 
-/** Default `Limit` sent on every page. Callers may override it per call. */
 export const DEFAULT_PAGE_SIZE = 200;
 
-/**
- * Hard ceiling on the number of pages one `fetchAllPages` call will request.
- * Reaching it throws rather than returning a truncated list: at the default page
- * size that is 20,000 rows, far beyond any real studio's catalogue, so hitting it
- * means a misbehaving server or a runaway query, never "the data really ends here".
- */
 export const MAX_PAGES = 100;
 
 export interface FetchAllPagesOptions {
-  /**
-   * Called with every raw page response, in order, before its items are
-   * collected. For endpoints that return a second, non-list structure alongside
-   * the paged list (e.g. `SessionTypeActiveSessionTimes`), so it can be merged
-   * across pages instead of being read from page one only.
-   */
   onPage?: (page: any) => void;
-  /**
-   * Treat the endpoint as reporting no TotalResults, so the walk ends on a short
-   * page. Only for endpoints observed to report a wrong total while honouring
-   * Offset (e.g. /sale/custompaymentmethods answers TotalResults=0 with rows;
-   * /sale/sales counts sale-payment pairs while Offset counts sales).
-   */
   ignoreTotalResults?: boolean;
 }
 
-/** A non-negative integer from a PaginationResponse field, or undefined. */
 function paginationCount(value: unknown): number | undefined {
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
   return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : undefined;
 }
 
-/**
- * GET every page of a Mindbody list endpoint and return all of its rows.
- *
- * Every Mindbody GET that accepts `request.limit`/`request.offset` in
- * docs/openapi.json must be called through this function (enforced by
- * tests/pagination-gate.test.ts, Gate 13).
- *
- * Termination, in order of precedence:
- *   1. An empty page ends the walk, unless the total promised by the pages that
- *      returned rows (or, if no such page reported a total, by this page) is larger
- *      than the rows collected so far: that is a truncated read and throws. An empty page's own
- *      `TotalResults` does not replace that promise, so a `0` there cannot hide a
- *      truncation.
- *   2. When the server reports `PaginationResponse.TotalResults`, keep going
- *      until that many rows have been collected. The page length is NOT used as
- *      a stop signal here, so a server that silently caps `Limit` below what we
- *      asked for (200 asked, 100 served) is still read to the end.
- *   3. Without `TotalResults`, stop on the first page shorter than the effective
- *      page size: the smaller of `PaginationResponse.RequestedLimit` (when
- *      present) and the length of the first page. Using the first page's length
- *      as an upper bound is what makes a silent server cap safe here too.
- *      (`PageSize` is not consulted: per the spec it is the number of rows in
- *      that response, i.e. the page length itself, not a cap.)
- *
- * `Offset` advances by the number of rows actually received, never by `Limit`.
- *
- * Fails loudly instead of truncating or looping:
- *   - more than `MAX_PAGES` pages throws, naming the path and the row count;
- *   - an empty page before the promised `TotalResults` rows were collected throws
- *     (the error gives both the rows collected and the promised total);
- *   - more rows received than `TotalResults` claims throws: the claim is
- *     checked against the rows, never trusted on its own (a `TotalResults: 0`
- *     beside a non-empty first page would otherwise end the walk after page one);
- *   - a page made only of rows already received throws, because the server is
- *     ignoring `Offset` (verbatim replay, reordered, or wrapped around). A page
- *     that only shares some rows with earlier ones is accepted: duplicate rows in
- *     the source, a concurrent insert, or overlapping list keys do that. A
- *     one-row page is judged against the previous page alone.
- */
 export async function fetchAllPages<T>(
   client: IMindbodyClient,
   url: PagedGetPath,
@@ -277,11 +199,8 @@ export async function fetchAllPages<T>(
     const reportedTotal = options.ignoreTotalResults ? undefined : paginationCount(pagination?.TotalResults);
 
     if (pageItems.length === 0) {
-      // An empty page ends the walk only when nothing more was promised. The promise is the
-      // total from the pages that returned rows; this page's own total is used only when no
-      // earlier page reported one. An empty page can say TotalResults=0 beside a larger
-      // promise (seen on /sale/sales), and that must not cancel the promise.
-      const promised = totalResults ?? reportedTotal;
+      const totalPromisedByPagesWithRows = totalResults;
+      const promised = totalPromisedByPagesWithRows ?? reportedTotal;
       if (promised !== undefined && items.length < promised) {
         throw new Error(
           `fetchAllPages: GET ${url} returned an empty page at Offset=${offset} ` +
@@ -295,16 +214,8 @@ export async function fetchAllPages<T>(
       totalResults = reportedTotal;
     }
 
-    // Offset-ignored detection. A page made only of rows already received is a replay:
-    // verbatim, reordered or wrapped around. A page that merely shares a row or two with
-    // earlier ones is not: duplicate rows in the source, a row inserted between requests,
-    // or overlapping list keys all do that, and a valid read must survive them.
-    // shortcut: a one-row page is compared with the previous page only, because
-    // "seen anywhere" would reject any source that repeats a row; revisit if a
-    // server that ignores Offset while serving one-row pages shows up.
     const rows = pageItems.map((item) => JSON.stringify(item));
-    const isReplay = rows.length > 1 ? rows.every((row) => seen.has(row)) : previousPage.has(rows[0]);
-    if (isReplay) {
+    if (serverIgnoresOffset(rows, seen, previousPage)) {
       throw new Error(
         `fetchAllPages: GET ${url} returned a page at Offset=${offset} whose ${rows.length} row(s) were all received ` +
           `already; the server appears to ignore Offset (${items.length} items fetched before the repeat)`
@@ -313,9 +224,6 @@ export async function fetchAllPages<T>(
     rows.forEach((row) => seen.add(row));
     previousPage = new Set(rows);
 
-    // TotalResults is the server's claim; the rows received are the evidence. More
-    // rows than the claim means the claim is wrong (a stale `0` would otherwise end
-    // the walk after page one), so refuse the result instead of trusting either.
     if (totalResults !== undefined && items.length + pageItems.length > totalResults) {
       throw new Error(
         `fetchAllPages: GET ${url} returned ${items.length + pageItems.length} rows by Offset=${offset} ` +
@@ -344,6 +252,15 @@ export async function fetchAllPages<T>(
   }
 
   return { items, totalResults: totalResults ?? items.length };
+}
+
+function serverIgnoresOffset(
+  pageRows: string[],
+  everyRowSoFar: ReadonlySet<string>,
+  previousPageRows: ReadonlySet<string>
+): boolean {
+  if (pageRows.length === 1) return previousPageRows.has(pageRows[0]);
+  return pageRows.every((row) => everyRowSoFar.has(row));
 }
 
 export const mindbodyClient = new MindbodyApiClient();

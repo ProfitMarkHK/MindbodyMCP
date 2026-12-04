@@ -590,7 +590,7 @@ describe('OAuth user token — expiry skew (60s)', () => {
     //
     // Five issues for six API requests: `getClientVisits` also reads the
     // `/site/locations` and `/staff/staff` catalogues in parallel, and those two
-    // share one in-flight issue (see `pendingIssue` in src/api/auth.ts). Each request
+    // share one in-flight issue (see `issueSharedByConcurrentCallers` in src/api/auth.ts). Each request
     // still gets a freshly issued token, never one from inside the skew.
     expect(skewStub.tokenRequests.length - before).toBe(5);
 

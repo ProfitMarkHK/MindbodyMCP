@@ -1,10 +1,15 @@
 import axios from 'axios';
 import { errorMessage } from '../utils/errors.js';
 
+type IsoInstant = string;
+
+const FALLBACK_TOKEN_LIFETIME_MS = 23 * 60 * 60 * 1000;
+const EXPIRY_SAFETY_MARGIN_MS = 60_000;
+
 interface TokenResponse {
   TokenType: string;
   AccessToken: string;
-  Expires: string; // ISO date string, e.g. "2026-05-31T07:23:45.000Z"
+  Expires: IsoInstant;
 }
 
 interface UserToken {
@@ -12,11 +17,6 @@ interface UserToken {
   expiresAt: Date;
 }
 
-/**
- * Thrown when no user token can be had. Requests are never sent without one: a
- * call that falls back to the API key alone is answered with a different data set,
- * so it must fail instead. Marked so the client never retries it (see client.ts).
- */
 export class MindbodyAuthError extends Error {
   readonly isAuthError = true;
 
@@ -26,11 +26,6 @@ export class MindbodyAuthError extends Error {
   }
 }
 
-/**
- * `SiteId` header from MINDBODY_SITE_ID, omitted when unset/blank. Never send the
- * string "undefined": with no site configured the API key's default applies, and
- * `selectSite` (siteTime.ts) refuses to pick one when the key reaches several.
- */
 function siteIdHeader(): Record<string, string> {
   const siteId = process.env.MINDBODY_SITE_ID?.trim();
   return siteId ? { SiteId: siteId } : {};
@@ -38,8 +33,7 @@ function siteIdHeader(): Record<string, string> {
 
 class MindbodyAuth {
   private userToken: UserToken | null = null;
-  // Shared by concurrent callers so one expiry issues one token, not one per caller.
-  private pendingIssue: Promise<string> | null = null;
+  private issueSharedByConcurrentCallers: Promise<string> | null = null;
   private readonly apiUrl: string;
 
   constructor() {
@@ -50,7 +44,6 @@ class MindbodyAuth {
     return !!(process.env.MINDBODY_SOURCE_NAME && process.env.MINDBODY_SOURCE_PASSWORD);
   }
 
-  /** Returns a valid user token, issuing one if needed. Throws MindbodyAuthError when none can be had. */
   async getUserToken(): Promise<string> {
     if (!this.hasSourceCredentials()) {
       throw new MindbodyAuthError(
@@ -62,12 +55,10 @@ class MindbodyAuth {
       return this.userToken.token;
     }
 
-    // A failed issue clears pendingIssue too, so the next call tries again rather than
-    // reusing the failure.
-    this.pendingIssue ??= this.issueToken().finally(() => {
-      this.pendingIssue = null;
+    this.issueSharedByConcurrentCallers ??= this.issueToken().finally(() => {
+      this.issueSharedByConcurrentCallers = null;
     });
-    return this.pendingIssue;
+    return this.issueSharedByConcurrentCallers;
   }
 
   private async issueToken(): Promise<string> {
@@ -88,8 +79,8 @@ class MindbodyAuth {
       );
 
       const expiresAt = response.data.Expires
-        ? new Date(new Date(response.data.Expires).getTime() - 60_000)
-        : new Date(Date.now() + 23 * 60 * 60 * 1000); // fallback: 23 hours
+        ? new Date(new Date(response.data.Expires).getTime() - EXPIRY_SAFETY_MARGIN_MS)
+        : new Date(Date.now() + FALLBACK_TOKEN_LIFETIME_MS);
 
       this.userToken = {
         token: response.data.AccessToken,
@@ -107,10 +98,6 @@ class MindbodyAuth {
     }
   }
 
-  /**
-   * Drop the cached token so the next call issues a new one. Called after a 401,
-   * in case the token was revoked or expired early.
-   */
   resetTokenState(): void {
     this.userToken = null;
   }
