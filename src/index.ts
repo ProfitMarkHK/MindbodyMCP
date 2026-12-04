@@ -1089,7 +1089,7 @@ const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult
       case 'getClassSchedules':
         const schedulesResult = await getClassSchedulesTool(
           args.locationIds as number[] | undefined,
-          args.classDescriptionIds as number[] | undefined,
+          args.sessionTypeIds as number[] | undefined,
           args.staffIds as number[] | undefined,
           args.programIds as number[] | undefined
         );

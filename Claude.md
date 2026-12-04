@@ -193,9 +193,13 @@ Get recurring class schedules/templates.
 
 **Parameters:**
 - `locationIds` (optional): Filter by locations
-- `classDescriptionIds` (optional): Filter by class types
+- `sessionTypeIds` (optional): Filter by session type. There is no class-description filter on this endpoint.
 - `staffIds` (optional): Filter by instructors
 - `programIds` (optional): Filter by programs
+
+A legacy `classDescriptionIds` argument is ignored: the endpoint has no
+class-description filter, so its values were never a valid filter here. Send
+`sessionTypeIds` instead.
 
 #### `addClientToClass`
 Book a client into a class.

@@ -1873,6 +1873,34 @@ describe('pagination — multi-page walks through the real server', () => {
     expect(request.query.Offset).toBe('0');
   });
 
+  itE2E('getClassSchedules forwards sessionTypeIds as SessionTypeIds (#146)', async () => {
+    stub.resetLog();
+
+    const result = await client.callTool({
+      name: 'getClassSchedules',
+      arguments: { sessionTypeIds: [9] },
+    });
+    expect(result.isError).toBeFalsy();
+    expect(resultJson(result).totalSchedules).toBe(1);
+
+    const [request] = stub.requestsTo('/public/v6/class/classschedules', 'GET');
+    expect(request.queryAll['SessionTypeIds[]']).toEqual(['9']);
+  });
+
+  itE2E('getClassSchedules ignores the legacy classDescriptionIds argument (#146)', async () => {
+    stub.resetLog();
+
+    const result = await client.callTool({
+      name: 'getClassSchedules',
+      arguments: { classDescriptionIds: [10] },
+    });
+    expect(result.isError).toBeFalsy();
+    expect(resultJson(result).totalSchedules).toBe(1);
+
+    const [request] = stub.requestsTo('/public/v6/class/classschedules', 'GET');
+    expect(request.queryAll['SessionTypeIds[]']).toBeUndefined();
+  });
+
   itE2E('getLocations and getPrograms read the site catalogue through the pager', async () => {
     stub.resetLog();
 
