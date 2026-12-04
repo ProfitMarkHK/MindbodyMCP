@@ -128,7 +128,7 @@ Mindbody staff password — strictly worse than the OAuth staff flow for a hoste
 
 ## Local test harness
 
-[`scripts/oauth-probe.ts`](../scripts/oauth-probe.ts) drives the real flow. Its header lists every
+[`scripts/oauth-probe.ts`](../scripts/oauth-probe.ts) drives the real flow. Its `--help` lists every
 variable and exit code.
 
 ```bash

@@ -1,23 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Local MCP launcher: reads the 1Password SAT from the OS store, resolves the
- * op:// reference file with one short-lived `op inject`, then starts the server
- * itself with the resolved MINDBODY_* values.
- *
- * The SAT is set ONLY in the `op inject` child's environment, and that child exits
- * before the server starts. The server is never a child of `op`, so it never
- * inherits the SAT; an SAT inherited from the MCP host is removed from the
- * server's environment as well. No credential is logged. Production never calls
- * this script: hosted platforms inject plain MINDBODY_* variables and run
- * `bun run src/index.ts` directly.
- *
- * `--run <script> [args…]` runs an allowlisted dev script (DEV_SCRIPTS) in place of
- * the server, with the same resolved values and the same SAT isolation:
- *   bun run scripts/mcp-launch.ts sandbox --run scripts/oauth-probe.ts --url
- * On prod it also needs `--confirm-prod` before `--run`, and the script must be in
- * PROD_DEV_SCRIPTS:
- *   bun run scripts/mcp-launch.ts prod --confirm-prod --run scripts/oauth-probe.ts --url
- */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -32,10 +13,8 @@ import {
   type SatContext,
 } from "./op-sat.js";
 
-/** Explicit op:// reference file path; required for `prod`. */
 export const REF_FILE_ENV = "MINDBODY_OP_REF_FILE";
 
-/** MCP hosts do not guarantee a cwd; child commands always run at the repo root. */
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
 export interface LaunchContext extends SatContext {
@@ -46,19 +25,11 @@ export function defaultLaunchContext(): LaunchContext {
   return { ...defaultSatContext(), env: process.env };
 }
 
-/**
- * Pure resolution of the reference file path; an explicit value always wins.
- *
- * Both profiles default to `~/.config/mindbody/<profile>.env`, so every worktree
- * shares one copy and the sidecar reads the same file. A missing file is reported
- * by `launch` rather than failing later inside `op`.
- */
 export function refFilePath(profile: Profile, env: NodeJS.ProcessEnv, home: string = homedir()): string {
   const config = profileConfig(profile, home);
   return env[REF_FILE_ENV] || config.refFile;
 }
 
-/** Parse a hand-written ref file: `KEY=value` lines; comments and blank lines are ignored. */
 export function parseRefFile(text: string): Record<string, string> {
   const refs: Record<string, string> = {};
   for (const line of text.split(/\r?\n/)) {
@@ -74,7 +45,6 @@ export function parseRefFile(text: string): Record<string, string> {
   return refs;
 }
 
-/** Read a profile's ref file, naming the expected path when it is missing. */
 export function readRefFile(
   profile: Profile,
   env: NodeJS.ProcessEnv,
@@ -89,13 +59,6 @@ export function readRefFile(
   return parseRefFile(readFileSync(path, "utf8"));
 }
 
-/**
- * Pure `op inject` command. The template is written to a private file and named
- * with `--in-file`: on macOS Bun's child stdin is a socket, not a FIFO, and `op`
- * rejects anything that is not a pipe or a tty with "expected data on stdin but
- * none found". The template holds op:// references only, never a value. The SAT
- * is in this child's environment only; no reference or value is in `args`.
- */
 export function buildInjectSpec(inFilePath: string, sat: string): CommandSpec {
   return {
     command: "op",
@@ -105,66 +68,53 @@ export function buildInjectSpec(inFilePath: string, sat: string): CommandSpec {
   };
 }
 
-/** One `KEY={{ op://... }}` line per reference. */
 export function buildInjectTemplate(refs: Record<string, string>): string {
   return Object.entries(refs)
     .map(([key, ref]) => `${key}={{ ${ref} }}\n`)
     .join("");
 }
 
-/** Resolve every reference with one `op inject`. op's stderr names the failing ref, never a value. */
+function injectedValuesVerbatim(stdout: string, keys: string[]): Record<string, string> {
+  const lines = stdout.split(/\r?\n/);
+  return Object.fromEntries(
+    keys.flatMap((key) => {
+      const line = lines.find((candidate) => candidate.startsWith(`${key}=`));
+      return line === undefined ? [] : [[key, line.slice(key.length + 1)]];
+    })
+  );
+}
+
 export async function resolveRefs(
   refs: Record<string, string>,
   sat: string,
   runner: SatContext["runner"]
 ): Promise<Record<string, string>> {
-  // A 0600 template file in a private temp dir, removed even if `op` fails or is
-  // killed. It holds op:// pointers, not secrets; the resolved values stay in memory.
   const dir = mkdtempSync(join(tmpdir(), "mindbody-op-inject-"));
   try {
     const templatePath = join(dir, "refs.tpl");
     writeFileSync(templatePath, buildInjectTemplate(refs), { mode: 0o600 });
     const result = await runner.run(buildInjectSpec(templatePath, sat));
     if (result.exitCode !== 0) throw new Error(result.stderr.trim() || "op inject failed");
-    // Not parseRefFile: a secret may begin or end with a space or a quote, so pass it through as is.
-    const lines = result.stdout.split(/\r?\n/);
-    return Object.fromEntries(
-      Object.keys(refs).flatMap((key) => {
-        const line = lines.find((candidate) => candidate.startsWith(`${key}=`));
-        return line === undefined ? [] : [[key, line.slice(key.length + 1)]];
-      })
-    );
+    return injectedValuesVerbatim(result.stdout, Object.keys(refs));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-/** Dev scripts `--run` may start in place of the server. Each reads only its environment. */
 export const DEV_SCRIPTS: ReadonlySet<string> = new Set(["scripts/oauth-probe.ts"]);
 
-/**
- * Dev scripts allowed on prod, with `--confirm-prod`. The OAuth probe's only write is the
- * attribution note test, which needs a test client and deletes what it adds.
- */
 export const PROD_DEV_SCRIPTS: ReadonlySet<string> = new Set(["scripts/oauth-probe.ts"]);
 
 export const CONFIRM_PROD_FLAG = "--confirm-prod";
 
 export const LAUNCH_USAGE = "usage: mcp-launch <sandbox|prod> [--confirm-prod] [--run <dev script> [args…]]";
 
-/** A dev script to run instead of the server, with its own arguments. */
 export interface DevRun {
   script: string;
   args: string[];
-  /** Set only by parseLaunchArgs after `--confirm-prod`; launch refuses a prod run without it. */
   confirmedProd?: boolean;
 }
 
-/**
- * Parse `<profile> [--confirm-prod] [--run <script> [args…]]`. `--run` takes a DEV_SCRIPTS
- * entry, so the launcher cannot become a way to run arbitrary code with resolved
- * credentials. With prod values it also needs `--confirm-prod` and a PROD_DEV_SCRIPTS entry.
- */
 export function parseLaunchArgs(argv: string[]): { profile: Profile; run?: DevRun } {
   const [profile, ...rest] = argv;
   const confirmProd = rest[0] === CONFIRM_PROD_FLAG;
@@ -188,7 +138,6 @@ export function parseLaunchArgs(argv: string[]): { profile: Profile; run?: DevRu
   return { profile, run: { script: normalised, args, confirmedProd: true } };
 }
 
-/** Pure server plan: resolved values in the environment, never in `args`, and no SAT. */
 export function buildLaunchPlan(profile: Profile, values: Record<string, string>, home?: string, run?: DevRun): CommandSpec {
   return {
     command: process.execPath,

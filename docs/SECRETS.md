@@ -22,10 +22,10 @@ Store the SAT in the OS credential store for one profile at a time:
 bun run scripts/op-sat.ts install sandbox   # or: prod
 ```
 
-- **macOS: run the install command in an interactive terminal.** `security -w`
-  prompts on the terminal; the child process inherits stdio so the prompt reaches
-  the real tty. The `-w` flag is last and has no argument, so the SAT never
-  appears in argv or process listings.
+- **macOS:** the installer reads the SAT through its own masked prompt and pipes
+  it on stdin to a small Swift helper that writes it with `SecItemAdd`. It does
+  not use the `security add-generic-password -w` prompt, which truncated long
+  tokens at 128 characters. The SAT never appears in argv or process listings.
 - **Windows and Linux:** in an interactive terminal, paste the SAT at the
   masked prompt and press Enter. No Ctrl+Z is needed. When stdin is piped or
   redirected, the installer reads the SAT through EOF; use `--raw` if piping
@@ -41,7 +41,11 @@ bun run scripts/op-sat.ts install sandbox   # or: prod
   is available. The PowerShell command receives the path through an environment
   variable, not an argument.
 
-`read` prints the bare SAT to stdout and nothing else (no prefix, no logging):
+`read` prints the bare SAT to stdout and nothing else (no prefix, no logging).
+When the OS store refuses, the error leaves out the store command's stdout and
+stderr, since either could carry the token. An empty stored token is refused:
+with an empty `OP_SERVICE_ACCOUNT_TOKEN`, `op` falls back to the signed-in
+desktop session, which may see the prod vault.
 
 ```bash
 bun run scripts/op-sat.ts read sandbox
@@ -136,6 +140,13 @@ launcher then runs
 values in its environment. The server is never a child of `op`, so it never
 receives the SAT. An `OP_SERVICE_ACCOUNT_TOKEN` inherited from the MCP host is
 removed from the server's environment too. No credential is printed.
+Child commands always run at the repo root, because MCP hosts do not guarantee a
+working directory. Each resolved value is taken verbatim after `KEY=`, not
+re-parsed like a ref file, since a secret may begin or end with a space or a
+quote. If `op inject` fails, the launcher prints its stderr, which names the
+failing reference; a literal value left in a ref file could be quoted there, so a
+ref file must hold `op://` references only. The live E2E wrapper withholds that
+stderr for this reason and names only the offending key.
 
 `op run` is deliberately not used here: it passes its whole environment,
 including the SAT it needs, to the command it runs, and it has no option to
@@ -206,7 +217,10 @@ sandbox --run <script> [args…]`. The allowlist is `DEV_SCRIPTS` in
 oauth:probe`). On `prod`, `--run` also needs `--confirm-prod` before it and a
 script on `PROD_DEV_SCRIPTS` (`bun run oauth:probe:prod`); without the flag it
 is refused before the SAT is read. Each production run still needs the
-operator's approval.
+operator's approval. The OAuth probe is allowed on prod because its only write is
+the attribution note test, which needs a test client and deletes what it adds.
+`--run` takes only an allowlisted script, so the launcher cannot run arbitrary code
+with resolved credentials.
 
 The probe can keep a signed-in staff member's OAuth access token between runs
 (`--keep-token`, `--stored`, `--forget-token`). It uses the SAT's OS stores

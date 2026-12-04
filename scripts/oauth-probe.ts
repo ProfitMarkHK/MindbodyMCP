@@ -1,74 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Dev-only probe of Mindbody's OAuth 2.0 / OIDC sign-in, for the per-user identity investigation
- * (docs/oauth-investigation.md). It drives the real identity provider and Public API v6:
- *
- *   authorize -> callback -> code exchange -> userinfo -> introspection -> API v6 -> refresh -> API
- *
- * Secret handling. Every value comes from the environment, built by the local launcher
- * (scripts/mcp-launch.ts --run) from the sandbox ref file, which holds `op://` pointers only. The
- * launcher keeps the 1Password service account token out of this process. The probe reads no `.env` file. It never prints a token,
- * code or secret in full (12-character pawprints only), and it prints no personal claim: for
- * tokens and userinfo it lists the claim names and shows values only for routing claims (issuer,
- * audience, scope, user type, identity provider, and any claim naming a site, subscriber, staff or
- * studio). API answers are reduced to status, error code and row counts, never record contents.
- * The one exception is the attribution test, which prints the staff name a note is credited to.
- *
- * usage:
- *   bun run oauth:probe --url
- *   bun run oauth:probe --code <code> [--keep-token] [<target>]
- *   bun run oauth:probe --stored [<target>]
- *   bun run oauth:probe --forget-token
- *   bun run oauth:probe --control <target>
- *   bun run oauth:probe
- *   production: bun run oauth:probe:prod … (the launcher's prod --confirm-prod --run)
- *
- *   --url          print the authorize URL, save the PKCE state to a 0600 temp file, and stop
- *   --code <code>  exchange a code read from the browser URL, reusing the state saved by --url
- *   --keep-token   with --code: keep the access token in the OS secret store (as the SAT is kept),
- *                  one per site, until it expires (scripts/oauth-token-store.ts)
- *   --stored       no sign-in: reuse the kept token for MINDBODY_SITE_ID
- *   --forget-token delete the kept token for MINDBODY_SITE_ID
- *   --note-client <id>
- *                  the attribution test: add one formula note to that client with the token, read
- *                  back who Mindbody credits, then delete it. The client's first or last name must
- *                  contain the word "test", and an OAuth token must name the site it writes to.
- *                  This is the probe's only write.
- *   --note-appointment <id>
- *                  tie the note to that appointment, which must belong to the client. Mindbody
- *                  leaves a note's author fields empty without one (production, 2026-12-04)
- *   --contact-log  with --note-client: test a contact log instead of a formula note. Its CreatedBy is
- *                  documented as the creator. Sends a Test: true dry run only, which saves nothing
- *   --commit       with --contact-log: also add a real (complete, unassigned) log, read it back and
- *                  delete it
- *   --control      no OAuth: run the note test with the server's usual source-user token
- *                  (/usertoken/issue with MINDBODY_SOURCE_NAME and MINDBODY_SOURCE_PASSWORD)
- *   (neither)      listen on 127.0.0.1:MB_OAUTH_PORT for the callback. The developer portal only
- *                  accepts HTTPS redirect URIs, so this mode suits a client registered with a
- *                  loopback redirect, which the portal refused on 2026-11-18.
- *
- * Variables:
- *   MB_OAUTH_CLIENT_ID      (required) public client ID from the developer portal
- *   MB_OAUTH_CLIENT_TYPE    native (PKCE, default) | web
- *   MB_OAUTH_CLIENT_SECRET  web clients only; never a value in a file. The launcher resolves only
- *                           MINDBODY_* pointers, so a web client needs that filter widened first
- *   MB_OAUTH_REDIRECT_URI   default http://localhost:8787/callback
- *   MB_OAUTH_PORT           default 8787 (callback-listener mode)
- *   MB_OAUTH_SCOPE          default "openid email profile Mindbody.Api.Public.v6"
- *   MB_OAUTH_SUBSCRIBER_ID  site ID for a staff sign-in, e.g. -99
- *   MB_OAUTH_STAFF          true => staff=true on the authorize request
- *   MB_OAUTH_OMIT_SITE_ID   true => no SiteId header on the API calls
- *   MINDBODY_API_KEY        (required) API key for the v6 calls
- *   MINDBODY_SITE_ID        default -99 (the sandbox ref file pins no site)
- *   MINDBODY_API_URL        default https://api.mindbodyonline.com/public/v6
- *   MINDBODY_SOURCE_NAME, MINDBODY_SOURCE_PASSWORD   --control only
- *
- * Exit codes: 0 the flow ran; 1 a step failed; 2 a usage problem or a missing variable.
- *
- * Gate 13 rule 4 exempts this file, like scripts/mb-auth-check.ts: its job is to send a credential
- * outside the server's request path. It reads no list through pagination, so a truncated read
- * cannot reach a tool.
- */
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -87,7 +17,52 @@ export const STATE_FILE = join(tmpdir(), 'mindbody-mcp-oauth-probe-state.json');
 export const USAGE =
   'usage: oauth-probe [--url | --code <code> [--keep-token] [<target>] | --stored [<target>] | --forget-token | --control <target>]; target: --note-client <id> [--note-appointment <id> | --contact-log [--commit]]';
 
-/** The note the attribution test writes and deletes; it says what it is in case the delete fails. */
+export const HELP = [
+  USAGE,
+  '',
+  "Dev-only probe of Mindbody's OAuth 2.0 / OIDC sign-in (docs/oauth-investigation.md):",
+  '  authorize -> callback -> code exchange -> userinfo -> introspection -> API v6 -> refresh -> API',
+  'Run it through the launcher: bun run oauth:probe … (production: bun run oauth:probe:prod …).',
+  '',
+  '  --url              print the authorize URL, save the PKCE state to a 0600 temp file, and stop',
+  '  --code <code>      exchange a code read from the browser URL, reusing the state saved by --url',
+  '  --keep-token       with --code: keep the access token in the OS secret store, one per site,',
+  '                     until it expires',
+  '  --stored           no sign-in: reuse the kept token for MINDBODY_SITE_ID',
+  '  --forget-token     delete the kept token for MINDBODY_SITE_ID',
+  '  --note-client <id> the attribution test: add one formula note to that client, read back who',
+  '                     Mindbody credits, then delete it. The client\'s first or last name must',
+  '                     contain "test", and an OAuth token must name the site it writes to.',
+  "                     This is the probe's only write.",
+  '  --note-appointment <id>',
+  '                     tie the note to that appointment, which must belong to the client',
+  '  --contact-log      with --note-client: test a contact log instead (Test: true dry run only)',
+  '  --commit           with --contact-log: also add a real log, read it back and delete it',
+  "  --control          no OAuth: run the note test with the server's source-user token",
+  '  (none of these)    listen on 127.0.0.1:MB_OAUTH_PORT for the callback. The developer portal',
+  '                     accepts only HTTPS redirect URIs (it refused a loopback one, 2026-11-18)',
+  '',
+  'Variables:',
+  '  MB_OAUTH_CLIENT_ID      (required) public client ID from the developer portal',
+  '  MB_OAUTH_CLIENT_TYPE    native (PKCE, default) | web',
+  '  MB_OAUTH_CLIENT_SECRET  web clients only; the launcher resolves only MINDBODY_* pointers',
+  '  MB_OAUTH_REDIRECT_URI   default http://localhost:8787/callback',
+  '  MB_OAUTH_PORT           default 8787 (callback-listener mode)',
+  '  MB_OAUTH_SCOPE          default "openid email profile Mindbody.Api.Public.v6"',
+  '  MB_OAUTH_SUBSCRIBER_ID  site ID for a staff sign-in, e.g. -99',
+  '  MB_OAUTH_STAFF          true => staff=true on the authorize request',
+  '  MB_OAUTH_OMIT_SITE_ID   true => no SiteId header on the API calls',
+  '  MINDBODY_API_KEY        (required) API key for the v6 calls',
+  '  MINDBODY_SITE_ID        default -99 (the sandbox ref file pins no site)',
+  '  MINDBODY_API_URL        default https://api.mindbodyonline.com/public/v6',
+  '  MINDBODY_SOURCE_NAME, MINDBODY_SOURCE_PASSWORD   --control only',
+  '',
+  'Output never includes a full token, code or secret (12-character pawprints) or a personal',
+  'claim. The attribution test prints the staff name a note is credited to.',
+  '',
+  'Exit codes: 0 the flow ran; 1 a step failed; 2 a usage problem or a missing variable.',
+].join('\n');
+
 export const NOTE_PREFIX = 'MCP OAuth attribution probe';
 
 export interface ProbeConfig {
@@ -109,7 +84,6 @@ export interface ProbeConfig {
 
 export class UsageError extends Error {}
 
-/** Builds the config from the environment alone. Throws UsageError on a missing or bad value. */
 export function loadConfig(env: Record<string, string | undefined>): ProbeConfig {
   const get = (name: string, fallback = '') => env[name]?.trim() || fallback;
   const clientType = get('MB_OAUTH_CLIENT_TYPE', 'native').toLowerCase();
@@ -150,7 +124,6 @@ export interface ProbeArgs {
   forgetToken?: boolean;
 }
 
-/** The value after `flag`, or undefined when the flag is absent. A missing value is a usage error. */
 function flagValue(argv: string[], flag: string): string | undefined {
   const idx = argv.indexOf(flag);
   if (idx < 0) return undefined;
@@ -220,23 +193,20 @@ export function decodeJwt(token: string): Record<string, unknown> | undefined {
 
 const ROUTING_CLAIMS = new Set(['iss', 'aud', 'scope', 'UserType', 'idp', 'client_id', 'amr', 'exp', 'iat', 'nbf']);
 const ROUTING_PATTERN = /site|subscriber|staff|studio|location|tenant|role/i;
-/** Routing-looking claims whose value embeds the user's login name (seen 2026-12-02 on a staff token). */
-const IDENTIFYING_PATTERN = /unique/i;
+const CLAIM_NAMES_EMBEDDING_LOGIN_NAME = /unique/i;
 
-/** Claim names, with values only for routing claims. Profile claims (name, email, sub) stay hidden. */
 export function summariseClaims(claims: Record<string, unknown> | undefined): string {
   if (!claims) return '(not a readable JWT/JSON object)';
   const shown: Record<string, unknown> = {};
   const hidden: string[] = [];
   for (const [key, value] of Object.entries(claims)) {
-    if (IDENTIFYING_PATTERN.test(key)) hidden.push(key);
+    if (CLAIM_NAMES_EMBEDDING_LOGIN_NAME.test(key)) hidden.push(key);
     else if (ROUTING_CLAIMS.has(key) || ROUTING_PATTERN.test(key)) shown[key] = value;
     else hidden.push(key);
   }
   return `${JSON.stringify(shown)} | hidden claims: ${hidden.sort().join(', ') || '(none)'}`;
 }
 
-/** Status, error code and list sizes from a v6 answer, never the records themselves. */
 export function summariseApiBody(text: string): string {
   let body: unknown;
   try {
@@ -285,7 +255,6 @@ async function postForm(url: string, params: Record<string, string>): Promise<{ 
   }
 }
 
-/** The error fields of a token-endpoint answer, never its tokens. */
 const tokenError = (body: Record<string, unknown>) => JSON.stringify({ error: body.error, error_description: body.error_description });
 
 function waitForCallback(port: number): Promise<Record<string, string>> {
@@ -351,10 +320,8 @@ async function callApi(cfg: ProbeConfig, accessToken: string, path: string): Pro
   }
 }
 
-/** A site the probe may only write to with an explicit test client: anything but the -99 sandbox. */
 export const isProductionSite = (siteId: string) => siteId !== '-99';
 
-/** The site an OAuth token names, from its SubscriberId claim (any case), or undefined. */
 export function tokenSiteId(claims: Record<string, unknown> | undefined): string | undefined {
   if (!claims) return undefined;
   const key = Object.keys(claims).find((k) => k.toLowerCase() === 'subscriberid');
@@ -362,12 +329,10 @@ export function tokenSiteId(claims: Record<string, unknown> | undefined): string
   return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
 }
 
-/** True when a first or last name contains the word "test", so the note lands on a test client only. */
 export function isTestClient(client: Record<string, unknown>): boolean {
   return [client.FirstName, client.LastName].some((name) => typeof name === 'string' && /\btest\b/i.test(name));
 }
 
-/** The author fields of a formula note, the attribution evidence, and nothing of its text. */
 export function noteAuthor(note: Record<string, unknown>): Record<string, unknown> {
   return {
     Id: note.Id,
@@ -380,10 +345,6 @@ export function noteAuthor(note: Record<string, unknown>): Record<string, unknow
   };
 }
 
-/**
- * Guards shared by every write: the SiteId header is sent, an OAuth token names the site written
- * to, and the client is a test client. Prints the reason and returns false when one fails.
- */
 async function checkWriteTarget(cfg: ProbeConfig, accessToken: string, clientId: string, tokenSite?: string): Promise<boolean> {
   if (cfg.omitSiteId) {
     console.error('Refused: the attribution test needs the SiteId header; unset MB_OAUTH_OMIT_SITE_ID.');
@@ -407,7 +368,6 @@ async function checkWriteTarget(cfg: ProbeConfig, accessToken: string, clientId:
   return true;
 }
 
-/** Who a contact log names as its creator: the staff ID and names only, never its text. */
 export function contactLogCreator(log: Record<string, unknown> | undefined): Record<string, unknown> {
   const by = (log?.CreatedBy ?? undefined) as Record<string, unknown> | undefined;
   return {
@@ -417,11 +377,6 @@ export function contactLogCreator(log: Record<string, unknown> | undefined): Rec
   };
 }
 
-/**
- * The contact-log attribution test. `CreatedBy` on a contact log is documented as the staff member
- * who created it. The first add is a `Test: true` dry run, which saves nothing. Only with `commit`
- * is a real, already-complete, unassigned log added, read back and deleted.
- */
 export async function runContactLogTest(
   cfg: ProbeConfig,
   accessToken: string,
@@ -479,11 +434,6 @@ export async function runContactLogTest(
   return code;
 }
 
-/**
- * The attribution test: one formula note added with `accessToken`, read back for who Mindbody
- * credits, then deleted. Refuses before writing unless the client is a test client and, for an
- * OAuth token, the token names the site the note would be written to.
- */
 export async function runNoteTest(
   cfg: ProbeConfig,
   accessToken: string,
@@ -544,7 +494,6 @@ export async function runNoteTest(
   return code;
 }
 
-/** The server's usual staff token, from /usertoken/issue with the source credentials. */
 async function issueSourceUserToken(cfg: ProbeConfig): Promise<string> {
   if (!cfg.sourceName || !cfg.sourcePassword) throw new UsageError('--control needs MINDBODY_SOURCE_NAME and MINDBODY_SOURCE_PASSWORD.');
   const res = await fetch(`${cfg.apiUrl}/usertoken/issue`, {
@@ -580,10 +529,7 @@ function loadSavedState(): SavedState {
   return saved as SavedState;
 }
 
-/** The v6 reads and, when a target is given, the attribution test, all with one token. */
 async function exerciseToken(cfg: ProbeConfig, accessToken: string, args: ProbeArgs, label: string, tokenSite?: string): Promise<number> {
-  // /client/clients answers an empty 200 when the token does not unlock client data (AGENTS.md,
-  // defect class 4), so its TotalResults is the signal that matters, not its status.
   console.log('\n--- Public API v6 with the bearer token ---');
   for (const path of ['/site/sites', '/client/clients?limit=5', '/staff/staff?limit=5']) {
     console.log(`${path}: ${await callApi(cfg, accessToken, path)}`);
@@ -664,7 +610,7 @@ export async function runProbe(cfg: ProbeConfig, args: ProbeArgs, store: TokenSt
   else exchange.code_verifier = saved.verifier;
   if (cfg.subscriberId) exchange.subscriberId = cfg.subscriberId;
   const tokenRes = await postForm(TOKEN_URL, exchange);
-  rmSync(STATE_FILE, { force: true }); // a code is single-use, so the verifier is spent either way
+  discardPkceStateSpentBySingleUseCode();
   if (tokenRes.status !== 200) {
     console.error(`Token exchange failed: HTTP ${tokenRes.status} ${tokenError(tokenRes.body)}`);
     return 1;
@@ -732,10 +678,19 @@ export async function runProbe(cfg: ProbeConfig, args: ProbeArgs, store: TokenSt
   return result;
 }
 
+function discardPkceStateSpentBySingleUseCode(): void {
+  rmSync(STATE_FILE, { force: true });
+}
+
 if (import.meta.main) {
+  const argv = process.argv.slice(2);
+  if (argv.includes('-h') || argv.includes('--help')) {
+    console.log(HELP);
+    process.exit(0);
+  }
   let code: number;
   try {
-    code = await runProbe(loadConfig(process.env), parseArgs(process.argv.slice(2)));
+    code = await runProbe(loadConfig(process.env), parseArgs(argv));
   } catch (err) {
     if (err instanceof UsageError) {
       console.error(err.message);

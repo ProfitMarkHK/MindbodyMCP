@@ -1,20 +1,4 @@
 #!/usr/bin/env bun
-/**
- * Local-only tooling for the 1Password SERVICE ACCOUNT TOKEN (SAT).
- *
- * The SAT authorizes the `op` CLI. It is NOT a Mindbody token: the Mindbody API key,
- * source name and source password live in 1Password and are resolved by `op inject`
- * from the ref files described in docs/SECRETS.md.
- *
- * The SAT itself is kept in the operating system's credential store:
- *   macOS    Keychain via `security`
- *   Windows  DPAPI-protected file under %LOCALAPPDATA%
- *   Linux    secret-tool (libsecret)
- *
- * Nothing here contacts Mindbody or publishes anything to a cloud platform.
- * `read` prints the SAT to stdout and nothing else; every other command prints
- * statuses or names only. Never pass the SAT as a command-line argument.
- */
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,31 +7,19 @@ import { homedir, platform as hostPlatform } from "node:os";
 export type Profile = "prod" | "sandbox";
 export type SatOperation = "read" | "install";
 
-/** Service name under which the SAT is stored in the OS credential store. */
 export const SERVICE_NAME = "op-service-account";
-/** Name of the child-process variable `op` reads; never set on the parent process. */
 export const SAT_ENV_VAR = "OP_SERVICE_ACCOUNT_TOKEN";
-/** Linux secret-tool uses these fixed attribute names; the profile is the account. */
 export const LINUX_SERVICE_ATTR = "mindbody-op-sat";
 
 export interface ProfileConfig {
   profile: Profile;
   account: string;
   vault: string;
-  /**
-   * Default non-secret op:// reference file path for this profile. The launcher
-   * accepts an explicit `MINDBODY_OP_REF_FILE` instead (see mcp-launch.ts).
-   */
   refFile: string;
-  /** Script the launcher runs for this profile. */
   entry: string;
   label: string;
 }
 
-/**
- * Pure profile mapping. `home` is injectable so tests never touch the real home dir.
- * The account and vault values are names, not credentials.
- */
 export function profileConfig(
   profile: Profile,
   home: string = homedir(),
@@ -70,12 +42,10 @@ export function profileConfig(
   };
 }
 
-/** A command to spawn. `input` is always delivered on stdin, never in `args`. */
 export interface CommandSpec {
   command: string;
   args: string[];
   input?: string;
-  /** Merged over the parent's environment; a key set to `undefined` is removed from the child. */
   env?: Record<string, string | undefined>;
   stdio?: "pipe" | "inherit";
   cwd?: string;
@@ -91,20 +61,14 @@ export interface Runner {
   run(spec: CommandSpec): CommandResult | Promise<CommandResult>;
 }
 
-/**
- * Asynchronous runner: the child's stdin is written as a stream and the promise
- * settles on `close`. Bun's POSIX spawn hands the child a socket rather than a
- * FIFO, so a tool that insists on a real pipe (`op inject`) is fed through a
- * private file instead — see mcp-launch.ts. Here the stream serves the SAT
- * installers and the platform CLIs.
- */
+function ignoreStdinClosedByChildExitingEarly(): void {}
+
 export const defaultRunner: Runner = {
   run(spec) {
     return new Promise<CommandResult>((resolve, reject) => {
       const inherit = spec.stdio === "inherit";
       const child = spawn(spec.command, spec.args, {
         cwd: spec.cwd,
-        // spawn drops keys whose value is undefined, so an override can unset an inherited variable.
         env: spec.env ? { ...process.env, ...spec.env } : undefined,
         stdio: inherit ? "inherit" : ["pipe", "pipe", "pipe"],
       });
@@ -123,20 +87,16 @@ export const defaultRunner: Runner = {
       }
 
       child.once("error", reject);
-      // `close`, not `exit`, so piped stdout and stderr are complete when the promise settles.
       child.once("close", (code) => resolve({ exitCode: code ?? 1, stdout, stderr }));
 
       if (!inherit) {
-        // A child that exits before reading stdin (refused token, bad usage) breaks the
-        // pipe; that is the child's business, not a runner error.
-        child.stdin?.on("error", () => {});
+        child.stdin?.on("error", ignoreStdinClosedByChildExitingEarly);
         child.stdin?.end(spec.input ?? "");
       }
     });
   },
 };
 
-/** Everything environment-dependent is injectable; the CLI uses the real values. */
 export interface SatContext {
   runner: Runner;
   platform: NodeJS.Platform;
@@ -144,6 +104,11 @@ export interface SatContext {
   localAppData: string;
   readStdin: () => Promise<string>;
 }
+
+const CTRL_C = "\u0003";
+const CTRL_D = "\u0004";
+const CTRL_Z = "\u001a";
+const ESCAPE_SEQUENCE_START = "\u001b";
 
 function stripControlChars(value: string): string {
   return Array.from(value)
@@ -154,14 +119,12 @@ function stripControlChars(value: string): string {
     .join("");
 }
 
-/** Masked line prompt; exported for the live E2E wrapper's manual fallback. */
 export function askMasked(query: string): Promise<string> {
   return new Promise((resolve) => {
     const stdin = process.stdin;
-    // Prompts and echoed asterisks go to stderr so a redirected stdout is a clean log.
     const stderr = process.stderr;
     const isWindows = process.platform === "win32";
-    const eofChar = isWindows ? "\u001a" : "\u0004"; // Ctrl+Z on Windows, Ctrl+D on POSIX
+    const eofChar = isWindows ? CTRL_Z : CTRL_D;
     let password = "";
 
     stderr.write(query);
@@ -189,7 +152,7 @@ export function askMasked(query: string): Promise<string> {
         return;
       }
 
-      if (chunk === "\u0003") {
+      if (chunk === CTRL_C) {
         cleanup();
         stderr.write("\n");
         process.exit(130);
@@ -198,7 +161,6 @@ export function askMasked(query: string): Promise<string> {
       if (chunk === "\b" || chunk === "\x7f") {
         if (password.length > 0) {
           password = password.slice(0, -1);
-          // moveCursor/clearLine only exist on a TTY; stderr may be redirected.
           if (stderr.isTTY) {
             stderr.moveCursor(-1, 0);
             stderr.clearLine(1);
@@ -207,7 +169,7 @@ export function askMasked(query: string): Promise<string> {
         return;
       }
 
-      if (chunk.startsWith("\u001b")) return;
+      if (chunk.startsWith(ESCAPE_SEQUENCE_START)) return;
 
       const clean = stripControlChars(chunk);
       if (clean.length > 0) {
@@ -233,12 +195,6 @@ export function defaultSatContext(): SatContext {
   };
 }
 
-/**
- * macOS keychain write via Security.framework. `security add-generic-password -w`
- * (interactive prompt) truncates long tokens at 128 chars on macOS, so we read the
- * SAT through Bun's masked prompt and write it through SecItemAdd with the token on
- * stdin, never in argv.
- */
 export const MACOS_INSTALL_SWIFT = [
   "import Foundation",
   "import Security",
@@ -259,24 +215,18 @@ export const MACOS_INSTALL_SWIFT = [
   "}",
 ].join("\n");
 
-/** Where one secret lives in each OS store. The SAT and the OAuth probe's token use separate slots. */
 export interface SecretSlot {
-  /** macOS keychain service name. */
   macService: string;
-  /** macOS keychain account name. */
   macAccount: string;
   label: string;
-  /** Linux secret-tool `service` and `account` attributes. */
   linuxService: string;
   linuxAccount: string;
-  /** Windows: DPAPI-protected file under %LOCALAPPDATA%/<windowsDir>/<windowsFile>. */
   windowsDir: string;
   windowsFile: string;
 }
 
 export type SecretOperation = "read" | "install" | "delete";
 
-/** The SAT's slot for a profile; unchanged from before slots existed. */
 export function satSlot(profile: Profile, home: string = homedir()): SecretSlot {
   const config = profileConfig(profile, home);
   return {
@@ -290,10 +240,6 @@ export function satSlot(profile: Profile, home: string = homedir()): SecretSlot 
   };
 }
 
-/**
- * Pure command builder for one slot of the OS store. The secret is absent from `args` on every
- * platform; where a tool needs it, it is placed on stdin via `input`.
- */
 export function secretStoreCommand(
   operation: SecretOperation,
   slot: SecretSlot,
@@ -308,8 +254,6 @@ export function secretStoreCommand(
     if (operation === "delete") {
       return { command: "security", args: ["delete-generic-password", "-a", slot.macAccount, "-s", slot.macService] };
     }
-    // Piped on stdin to a Security.framework helper. Never in argv: the `security -w`
-    // prompt truncated long secrets at 128 chars.
     return { command: "swift", args: ["-e", MACOS_INSTALL_SWIFT, slot.macService, slot.macAccount, slot.label], ...input };
   }
   if (ctx.platform === "win32") {
@@ -347,7 +291,6 @@ export function secretStoreCommand(
   return { command: "secret-tool", args: ["store", "--label", slot.label, ...attributes], ...input };
 }
 
-/** The SAT's store command for a profile. */
 export function storeCommandFor(
   operation: SatOperation,
   profile: Profile,
@@ -357,7 +300,6 @@ export function storeCommandFor(
   return secretStoreCommand(operation, satSlot(profile, ctx.home), ctx, options);
 }
 
-/** `op vault list --format=json` must show exactly the profile's vault. */
 export function vaultListHasOnly(stdout: string, vault: string): boolean {
   try {
     const parsed = JSON.parse(stdout);
@@ -373,15 +315,12 @@ export async function readSat(
   ctx: SatContext = defaultSatContext(),
 ): Promise<string> {
   const result = await ctx.runner.run(storeCommandFor("read", profile, ctx));
-  // stdout/stderr are deliberately never included: either could carry a token.
   if (result.exitCode !== 0) {
     throw new Error(
       `Unable to read 1Password service account token (SAT) for ${profile} from the OS store`,
     );
   }
   const token = result.stdout.trim();
-  // An empty token makes `op` fall back to the signed-in desktop session,
-  // which may see the prod vault. Fail closed instead.
   if (!token) {
     throw new Error(
       `The 1Password service account token (SAT) for ${profile} is empty; refusing to fall back to the signed-in session`,
@@ -394,9 +333,6 @@ export async function installSat(
   profile: Profile,
   ctx: SatContext = defaultSatContext(),
 ): Promise<void> {
-  // Read the SAT through the masked prompt, then pipe it to the platform store on
-  // stdin. Never pass it in argv; the macOS `security -w` prompt truncated long
-  // SATs at 128 chars.
   const input = (await ctx.readStdin()).trim();
   const result = await ctx.runner.run(
     storeCommandFor("install", profile, ctx, { input }),
@@ -414,7 +350,6 @@ export interface DoctorStatus {
   expectedVault: boolean;
 }
 
-/** Statuses only: no token, no vault value, no `whoami` output is printed. */
 export async function doctor(
   profile: Profile,
   ctx: SatContext = defaultSatContext(),
