@@ -28,6 +28,9 @@
  *                  back who Mindbody credits, then delete it. The client's first or last name must
  *                  contain the word "test", and an OAuth token must name the site it writes to.
  *                  This is the probe's only write.
+ *   --note-appointment <id>
+ *                  tie the note to that appointment, which must belong to the client. Mindbody
+ *                  leaves a note's author fields empty without one (production, 2026-12-04)
  *   --control      no OAuth: run the note test with the server's usual source-user token
  *                  (/usertoken/issue with MINDBODY_SOURCE_NAME and MINDBODY_SOURCE_PASSWORD)
  *   (neither)      listen on 127.0.0.1:MB_OAUTH_PORT for the callback. The developer portal only
@@ -69,7 +72,8 @@ const USERINFO_URL = `${IDENTITY_BASE}/connect/userinfo`;
 const INTROSPECT_URL = `${IDENTITY_BASE}/connect/introspect`;
 export const STATE_FILE = join(tmpdir(), 'mindbody-mcp-oauth-probe-state.json');
 
-export const USAGE = 'usage: oauth-probe [--url | --code <code> [--note-client <id>] | --control --note-client <id>]';
+export const USAGE =
+  'usage: oauth-probe [--url | --code <code> [--note-client <id> [--note-appointment <id>]] | --control --note-client <id> [--note-appointment <id>]]';
 
 /** The note the attribution test writes and deletes; it says what it is in case the delete fails. */
 export const NOTE_PREFIX = 'MCP OAuth attribution probe';
@@ -125,6 +129,7 @@ export interface ProbeArgs {
   urlOnly: boolean;
   code?: string;
   noteClientId?: string;
+  noteAppointmentId?: string;
   control?: boolean;
 }
 
@@ -142,13 +147,24 @@ export function parseArgs(argv: string[]): ProbeArgs {
   const control = argv.includes('--control');
   const code = flagValue(argv, '--code');
   const noteClientId = flagValue(argv, '--note-client');
+  const noteAppointmentId = flagValue(argv, '--note-appointment');
   if ([urlOnly, Boolean(code), control].filter(Boolean).length > 1) throw new UsageError(USAGE);
   if (noteClientId !== undefined && !code && !control) throw new UsageError(`--note-client needs --code or --control. ${USAGE}`);
   if (control && noteClientId === undefined) throw new UsageError(`--control needs --note-client. ${USAGE}`);
   if (noteClientId !== undefined && !/^[1-9]\d*$/.test(noteClientId)) throw new UsageError(`--note-client takes a positive client ID, got ${noteClientId}`);
-  const known = new Set(['--url', '--control', '--code', code, '--note-client', noteClientId]);
+  if (noteAppointmentId !== undefined && noteClientId === undefined) throw new UsageError(`--note-appointment needs --note-client. ${USAGE}`);
+  if (noteAppointmentId !== undefined && !/^[1-9]\d*$/.test(noteAppointmentId)) {
+    throw new UsageError(`--note-appointment takes a positive appointment ID, got ${noteAppointmentId}`);
+  }
+  const known = new Set(['--url', '--control', '--code', code, '--note-client', noteClientId, '--note-appointment', noteAppointmentId]);
   if (argv.some((a) => !known.has(a))) throw new UsageError(USAGE);
-  return { urlOnly, code, ...(noteClientId ? { noteClientId } : {}), ...(control ? { control } : {}) };
+  return {
+    urlOnly,
+    code,
+    ...(noteClientId ? { noteClientId } : {}),
+    ...(noteAppointmentId ? { noteAppointmentId } : {}),
+    ...(control ? { control } : {}),
+  };
 }
 
 export const pawprint = (value: unknown) =>
@@ -341,9 +357,11 @@ export async function runNoteTest(
   accessToken: string,
   clientId: string,
   label: string,
-  tokenSite?: string
+  tokenSite?: string,
+  appointmentId?: string
 ): Promise<number> {
-  console.log(`\n--- Attribution test (${label}) on client ${clientId}, site ${cfg.siteId}${isProductionSite(cfg.siteId) ? ' [PRODUCTION]' : ''} ---`);
+  const where = appointmentId ? `client ${clientId}, appointment ${appointmentId}` : `client ${clientId}`;
+  console.log(`\n--- Attribution test (${label}) on ${where}, site ${cfg.siteId}${isProductionSite(cfg.siteId) ? ' [PRODUCTION]' : ''} ---`);
   if (cfg.omitSiteId) {
     console.error('Refused: the note test needs the SiteId header; unset MB_OAUTH_OMIT_SITE_ID.');
     return 1;
@@ -363,9 +381,27 @@ export async function runNoteTest(
     return 1;
   }
   console.log('Client is a test client (name not printed).');
+  if (appointmentId) {
+    const appt = await apiRequest(
+      cfg,
+      accessToken,
+      'GET',
+      `/appointment/staffappointments?AppointmentIds=${appointmentId}&StartDate=2000-01-01&EndDate=2100-12-31&Limit=2`
+    );
+    const appts = Array.isArray(appt.json?.Appointments) ? (appt.json.Appointments as Record<string, unknown>[]) : [];
+    if (appt.status !== 200 || appts.length !== 1 || String(appts[0].ClientId) !== clientId) {
+      console.error(`Refused: appointment ${appointmentId} was not found for client ${clientId} (HTTP ${appt.status}, ${appts.length} found).`);
+      return 1;
+    }
+    console.log(`Appointment ${appointmentId} belongs to the client; its staff ID is ${String(appts[0].StaffId)}.`);
+  }
 
   const note = `${NOTE_PREFIX} (${label}) ${new Date().toISOString()}; safe to delete`;
-  const added = await apiRequest(cfg, accessToken, 'POST', '/client/addclientformulanote', { ClientId: clientId, Note: note });
+  const added = await apiRequest(cfg, accessToken, 'POST', '/client/addclientformulanote', {
+    ClientId: clientId,
+    Note: note,
+    ...(appointmentId ? { AppointmentId: Number(appointmentId) } : {}),
+  });
   const noteId = added.json?.Id;
   if (added.status !== 200 || (typeof noteId !== 'number' && typeof noteId !== 'string')) {
     console.error(`Add failed: HTTP ${added.status} — ${summariseApiBody(added.text)}`);
@@ -435,7 +471,7 @@ export async function runProbe(cfg: ProbeConfig, args: ProbeArgs): Promise<numbe
     console.log('=== Mindbody OAuth probe: control (source-user token, no OAuth) ===');
     const token = await issueSourceUserToken(cfg);
     console.log(`Source-user token ${pawprint(token)}`);
-    return runNoteTest(cfg, token, args.noteClientId!, 'source user');
+    return runNoteTest(cfg, token, args.noteClientId!, 'source user', undefined, args.noteAppointmentId);
   }
   let saved: SavedState;
   if (args.code) {
@@ -541,7 +577,7 @@ export async function runProbe(cfg: ProbeConfig, args: ProbeArgs): Promise<numbe
 
   let result = 0;
   if (args.noteClientId) {
-    result = await runNoteTest(cfg, accessToken, args.noteClientId, 'OAuth staff', tokenSiteId(decodeJwt(accessToken)) ?? '(none)');
+    result = await runNoteTest(cfg, accessToken, args.noteClientId, 'OAuth staff', tokenSiteId(decodeJwt(accessToken)) ?? '(none)', args.noteAppointmentId);
   }
 
   console.log('\nDone. No full token, code or secret was printed; the only names printed are note authors.');

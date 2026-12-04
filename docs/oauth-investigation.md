@@ -158,9 +158,15 @@ the note's text or the client's name.
 Production needs a second staff login, which the sandbox cannot provide. `bun run oauth:probe:prod`
 is `scripts/mcp-launch.ts prod --confirm-prod --run scripts/oauth-probe.ts`; set
 `MB_OAUTH_SUBSCRIBER_ID` to the production site ID. Each production run needs the operator's
-approval. The sandbox caveat for notes without an appointment (`staffName` came back only for notes
-tied to one) is still to be checked; if the author fields are empty, the test needs a test
-appointment.
+approval.
+
+**Production, 2026-12-04, control run.** A note with no appointment, written with the source-user
+token on the test client, came back with `StaffDisplayName`, `StaffFirstName` and `StaffLastName`
+all `null`, on the add response and on the read-back; it was deleted (HTTP 204). So a note without
+an appointment records no author, as the sandbox suggested. `--note-appointment <id>` ties the note
+to an appointment of the same client (checked before the write). Whether the author fields then
+name the writer or the appointment's staff member is the next question: if the control and both
+OAuth notes show the same name, the field is the appointment's staff and proves nothing.
 
 `oauth:probe` is `scripts/mcp-launch.ts sandbox --run scripts/oauth-probe.ts`: the local launcher
 reads the service account token from the OS store, resolves `~/.config/mindbody/sandbox.env` with

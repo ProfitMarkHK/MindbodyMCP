@@ -61,6 +61,12 @@ describe('oauth-probe arguments', () => {
     expect(() => parseArgs(['--code', 'abc', '--note-client', '-5'])).toThrow(UsageError);
     expect(() => parseArgs(['--code', 'abc', '--note-client', '4x'])).toThrow(/positive client ID/);
   });
+
+  it('takes --note-appointment only with --note-client, and only a positive ID', () => {
+    expect(parseArgs(['--control', '--note-client', '42', '--note-appointment', '7'])).toMatchObject({ noteClientId: '42', noteAppointmentId: '7' });
+    expect(() => parseArgs(['--code', 'abc', '--note-appointment', '7'])).toThrow(/needs --note-client/);
+    expect(() => parseArgs(['--control', '--note-client', '42', '--note-appointment', '0'])).toThrow(/positive appointment ID/);
+  });
 });
 
 describe('oauth-probe note test guards', () => {
