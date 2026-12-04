@@ -259,88 +259,102 @@ export const MACOS_INSTALL_SWIFT = [
   "}",
 ].join("\n");
 
+/** Where one secret lives in each OS store. The SAT and the OAuth probe's token use separate slots. */
+export interface SecretSlot {
+  /** macOS keychain service name. */
+  macService: string;
+  /** macOS keychain account name. */
+  macAccount: string;
+  label: string;
+  /** Linux secret-tool `service` and `account` attributes. */
+  linuxService: string;
+  linuxAccount: string;
+  /** Windows: DPAPI-protected file under %LOCALAPPDATA%/<windowsDir>/<windowsFile>. */
+  windowsDir: string;
+  windowsFile: string;
+}
+
+export type SecretOperation = "read" | "install" | "delete";
+
+/** The SAT's slot for a profile; unchanged from before slots existed. */
+export function satSlot(profile: Profile, home: string = homedir()): SecretSlot {
+  const config = profileConfig(profile, home);
+  return {
+    macService: SERVICE_NAME,
+    macAccount: config.account,
+    label: config.label,
+    linuxService: LINUX_SERVICE_ATTR,
+    linuxAccount: profile,
+    windowsDir: "mindbody-op-sat",
+    windowsFile: `${profile}.bin`,
+  };
+}
+
 /**
- * Pure command builder for the OS store. The token is absent from `args` on every
+ * Pure command builder for one slot of the OS store. The secret is absent from `args` on every
  * platform; where a tool needs it, it is placed on stdin via `input`.
  */
+export function secretStoreCommand(
+  operation: SecretOperation,
+  slot: SecretSlot,
+  ctx: Pick<SatContext, "platform" | "localAppData">,
+  options: { input?: string } = {},
+): CommandSpec {
+  const input = options.input === undefined ? {} : { input: options.input };
+  if (ctx.platform === "darwin") {
+    if (operation === "read") {
+      return { command: "security", args: ["find-generic-password", "-a", slot.macAccount, "-s", slot.macService, "-w"] };
+    }
+    if (operation === "delete") {
+      return { command: "security", args: ["delete-generic-password", "-a", slot.macAccount, "-s", slot.macService] };
+    }
+    // Piped on stdin to a Security.framework helper. Never in argv: the `security -w`
+    // prompt truncated long secrets at 128 chars.
+    return { command: "swift", args: ["-e", MACOS_INSTALL_SWIFT, slot.macService, slot.macAccount, slot.label], ...input };
+  }
+  if (ctx.platform === "win32") {
+    if (!ctx.localAppData) {
+      throw new Error("LOCALAPPDATA is not set; cannot locate the Windows secret store");
+    }
+    const path = join(ctx.localAppData, slot.windowsDir, slot.windowsFile);
+    const scripts: Record<SecretOperation, string[]> = {
+      read: [
+        "Add-Type -AssemblyName System.Security",
+        "$e=[IO.File]::ReadAllBytes($env:MB_OP_SAT_PATH)",
+        "$b=[System.Security.Cryptography.ProtectedData]::Unprotect($e,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
+        "[Console]::Out.Write([System.Text.Encoding]::UTF8.GetString($b))",
+      ],
+      install: [
+        "Add-Type -AssemblyName System.Security",
+        "[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($env:MB_OP_SAT_PATH)) | Out-Null",
+        "$b=[System.Text.Encoding]::UTF8.GetBytes([Console]::In.ReadToEnd().Trim())",
+        "$e=[System.Security.Cryptography.ProtectedData]::Protect($b,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
+        "[IO.File]::WriteAllBytes($env:MB_OP_SAT_PATH,$e)",
+        'icacls $env:MB_OP_SAT_PATH /inheritance:r /grant:r "$($env:USERNAME):(F)" | Out-Null',
+      ],
+      delete: ["if (Test-Path -LiteralPath $env:MB_OP_SAT_PATH) { Remove-Item -LiteralPath $env:MB_OP_SAT_PATH -Force }"],
+    };
+    return {
+      command: "powershell.exe",
+      args: ["-NoProfile", "-NonInteractive", "-Command", scripts[operation].join("; ")],
+      env: { MB_OP_SAT_PATH: path },
+      ...input,
+    };
+  }
+  const attributes = ["service", slot.linuxService, "account", slot.linuxAccount];
+  if (operation === "read") return { command: "secret-tool", args: ["lookup", ...attributes] };
+  if (operation === "delete") return { command: "secret-tool", args: ["clear", ...attributes] };
+  return { command: "secret-tool", args: ["store", "--label", slot.label, ...attributes], ...input };
+}
+
+/** The SAT's store command for a profile. */
 export function storeCommandFor(
   operation: SatOperation,
   profile: Profile,
   ctx: Pick<SatContext, "platform" | "home" | "localAppData">,
   options: { input?: string } = {},
 ): CommandSpec {
-  const config = profileConfig(profile, ctx.home);
-  if (ctx.platform === "darwin") {
-    if (operation === "read") {
-      return {
-        command: "security",
-        args: [
-          "find-generic-password",
-          "-a",
-          config.account,
-          "-s",
-          SERVICE_NAME,
-          "-w",
-        ],
-      };
-    }
-    // The SAT is piped on stdin to a Security.framework helper. Never pass it in
-    // argv: the previous `security -w` prompt truncated long SATs at 128 chars.
-    return {
-      command: "swift",
-      args: ["-e", MACOS_INSTALL_SWIFT, SERVICE_NAME, config.account, config.label],
-      ...(options.input === undefined ? {} : { input: options.input }),
-    };
-  }
-  if (ctx.platform === "win32") {
-    if (!ctx.localAppData) {
-      throw new Error(
-        "LOCALAPPDATA is not set; cannot locate the Windows SAT store",
-      );
-    }
-    const path = join(ctx.localAppData, "mindbody-op-sat", `${profile}.bin`);
-    const script =
-      operation === "read"
-        ? [
-            "Add-Type -AssemblyName System.Security",
-            "$e=[IO.File]::ReadAllBytes($env:MB_OP_SAT_PATH)",
-            "$b=[System.Security.Cryptography.ProtectedData]::Unprotect($e,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
-            "[Console]::Out.Write([System.Text.Encoding]::UTF8.GetString($b))",
-          ].join("; ")
-        : [
-            "Add-Type -AssemblyName System.Security",
-            "[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($env:MB_OP_SAT_PATH)) | Out-Null",
-            "$b=[System.Text.Encoding]::UTF8.GetBytes([Console]::In.ReadToEnd().Trim())",
-            "$e=[System.Security.Cryptography.ProtectedData]::Protect($b,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
-            "[IO.File]::WriteAllBytes($env:MB_OP_SAT_PATH,$e)",
-            'icacls $env:MB_OP_SAT_PATH /inheritance:r /grant:r "$($env:USERNAME):(F)" | Out-Null',
-          ].join("; ");
-    return {
-      command: "powershell.exe",
-      args: ["-NoProfile", "-NonInteractive", "-Command", script],
-      env: { MB_OP_SAT_PATH: path },
-      ...(options.input === undefined ? {} : { input: options.input }),
-    };
-  }
-  if (operation === "read") {
-    return {
-      command: "secret-tool",
-      args: ["lookup", "service", LINUX_SERVICE_ATTR, "account", profile],
-    };
-  }
-  return {
-    command: "secret-tool",
-    args: [
-      "store",
-      "--label",
-      config.label,
-      "service",
-      LINUX_SERVICE_ATTR,
-      "account",
-      profile,
-    ],
-    ...(options.input === undefined ? {} : { input: options.input }),
-  };
+  return secretStoreCommand(operation, satSlot(profile, ctx.home), ctx, options);
 }
 
 /** `op vault list --format=json` must show exactly the profile's vault. */

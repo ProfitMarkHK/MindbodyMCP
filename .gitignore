@@ -21,6 +21,10 @@ bun.lockb
 # The glob covers the .prod variant. The launchers and scripts/mcp-sidecar.sh read
 # ~/.config/mindbody/ instead; scripts/worktree-setup.sh copies these into a worktree.
 .env.op-refs*
+# The OAuth probe (scripts/oauth-probe.ts) reads only its environment, but an
+# earlier version read .env.oauth, and one may still exist in a checkout. It
+# could hold a web client secret, so it must never reach a commit.
+.env.oauth*
 
 # Build output
 dist/

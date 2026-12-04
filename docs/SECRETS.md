@@ -191,6 +191,21 @@ The launcher pins its child's cwd to the repository root itself, so MCP hosts
 that ignore `cwd` still work.
 
 Equivalent shell commands: `bun run launch:sandbox` and `bun run launch:prod`.
+
+The sandbox profile can also start an allowlisted dev script in place of the
+server, with the same resolved values and no SAT: `bun run scripts/mcp-launch.ts
+sandbox --run <script> [args…]`. The allowlist is `DEV_SCRIPTS` in
+`scripts/mcp-launch.ts`, currently only `scripts/oauth-probe.ts` (`bun run
+oauth:probe`). On `prod`, `--run` also needs `--confirm-prod` before it and a
+script on `PROD_DEV_SCRIPTS` (`bun run oauth:probe:prod`); without the flag it
+is refused before the SAT is read. Each production run still needs the
+operator's approval.
+
+The probe can keep a signed-in staff member's OAuth access token between runs
+(`--keep-token`, `--stored`, `--forget-token`). It uses the SAT's OS stores
+through `secretStoreCommand` in `scripts/op-sat.ts`, in its own slot per site
+(`mindbody-oauth-token`), and the token never reaches a file in the repo, argv
+or the output. It expires after an hour; there is no refresh token.
 The older `dev`, `dev:sse`, `start:*` and `node:*` scripts remain available; they
 still expect `op://` references exported directly in the shell environment.
 
