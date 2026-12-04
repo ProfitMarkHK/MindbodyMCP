@@ -16,8 +16,7 @@ const SITE_TZ = "Asia/Hong_Kong";
 const ENROLLMENT_PROGRAM = { Id: 10, Name: "Boot Camp", ScheduleType: "Enrollment" };
 const DROP_IN_PROGRAM = { Id: 3, Name: "Yoga", ScheduleType: "Class" };
 
-/** Site-local wall time `hours` from now. */
-const inHours = (hours: number) => epochMsToSiteLocal(Date.now() + hours * 3_600_000, SITE_TZ);
+const siteLocalHoursFromNow = (hours: number) => epochMsToSiteLocal(Date.now() + hours * 3_600_000, SITE_TZ);
 
 function visitRow(id: number, startDateTime: string, overrides: Record<string, unknown> = {}) {
   return {
@@ -36,11 +35,6 @@ function visitRow(id: number, startDateTime: string, overrides: Record<string, u
   };
 }
 
-/**
- * A stub Mindbody, validated against docs/openapi.json. Serves the schedule,
- * classes, appointments and catalogues; records every POST body. `postFailure`
- * makes the next POST reject; `onPost` lets a test change state as the write lands.
- */
 class StubClient implements IMindbodyClient {
   readonly cache = new SimpleCache(5);
   readonly gets: Array<{ url: string; params: Record<string, any> }> = [];
@@ -52,7 +46,6 @@ class StubClient implements IMindbodyClient {
   postFailure?: Error;
   onPost?: (body: any) => void;
   postResult?: (url: string, body: any) => unknown;
-  /** Served by GET /client/clientcompleteinfo. */
   wallet: { AccountBalance?: number; ClientServices: any[]; ClientMemberships: any[] } = { AccountBalance: 0, ClientServices: [], ClientMemberships: [] };
   walletFailsAfter = Infinity;
   private readonly validator = new SpecValidatingClient(spec, {});
@@ -107,21 +100,21 @@ class StubClient implements IMindbodyClient {
 }
 
 function dropIn(client: StubClient, hoursOut: number, visitId = 5001, classId = 201) {
-  const start = inHours(hoursOut);
+  const start = siteLocalHoursFromNow(hoursOut);
   client.visits.push(visitRow(visitId, start, { ClassId: classId, Name: "Vinyasa" }));
   client.classes.push({ Id: classId, ClassScheduleId: 900, StartDateTime: start, ClassDescription: { Id: 7, Name: "Vinyasa", Program: DROP_IN_PROGRAM } });
   return start;
 }
 
 function enrollment(client: StubClient, hoursOut: number, visitId = 6001, classId = 301) {
-  const start = inHours(hoursOut);
+  const start = siteLocalHoursFromNow(hoursOut);
   client.visits.push(visitRow(visitId, start, { ClassId: classId, Name: "Boot Camp wk 1" }));
   client.classes.push({ Id: classId, ClassScheduleId: 950, StartDateTime: start, ClassDescription: { Id: 8, Name: "Boot Camp", Program: ENROLLMENT_PROGRAM } });
   return start;
 }
 
 function appointment(client: StubClient, hoursOut: number, appointmentId = 8001, visitId = 7001) {
-  const start = inHours(hoursOut);
+  const start = siteLocalHoursFromNow(hoursOut);
   client.visits.push(visitRow(visitId, start, { AppointmentId: appointmentId, AppointmentStatus: "Booked", Name: "Massage" }));
   client.appointments.push({ Id: appointmentId, ClientId: CLIENT, StartDateTime: start, Status: "Booked" });
   return start;
@@ -353,8 +346,7 @@ describe("cancelClientBookingTool: failed POST", () => {
     client.postFailure = timeout();
     const result = await run(client, { classId: 201 });
     expect(client.posts).toHaveLength(1);
-    // The resolver's read, the delegate's seat check before the POST, then the re-read.
-    expect(client.schedulePageOneReads()).toBe(3);
+    expect(client.schedulePageOneReads(), "the resolver's read, the delegate's seat check before the POST, then the re-read").toBe(3);
     expect(result).toMatchObject({ success: false, outcome: "still-booked", mode: "late" });
     expect(result.reconcile!.booking).toMatchObject({ visitId: 5001 });
     expect(result.receipt).toMatchObject({ request: client.posts[0].body, error: expect.stringContaining("timeout") });
@@ -384,8 +376,8 @@ describe("cancelClientBookingTool: failed POST", () => {
     const client = new StubClient();
     dropIn(client, 3);
     client.postFailure = timeout();
-    // The resolver's read and the delegate's seat check succeed; the re-read fails.
-    client.scheduleFailsAfter = 2;
+    const resolverReadAndDelegateSeatCheckSucceed = 2;
+    client.scheduleFailsAfter = resolverReadAndDelegateSeatCheckSucceed;
     const result = await run(client, { classId: 201 });
     expect(client.posts).toHaveLength(1);
     expect(result).toMatchObject({ success: false, outcome: "unknown", reconcile: { booking: null, error: expect.stringContaining("timed out") } });
@@ -397,7 +389,6 @@ describe("cancelClientBookingTool: observeBalance impact", () => {
   const pack = (remaining: number | undefined) => ({ Id: TEN_PACK, Name: "10 Class Pack", Count: 10, Remaining: remaining, Current: true });
   const completeInfoReads = (client: StubClient) => client.gets.filter((g) => g.url === "/client/clientcompleteinfo").length;
 
-  /** A drop-in class paid by the 10-pack; `onWrite` changes the wallet as the cancel lands. */
   function paidDropIn(hoursOut: number, onWrite: (wallet: StubClient["wallet"]) => void = () => {}) {
     const client = new StubClient();
     dropIn(client, hoursOut);
@@ -539,7 +530,6 @@ describe("cancelClientBookingTool: observeBalance impact", () => {
 
 describe("cancelClientBookingTool: per-service late-cancel rules (issue #21)", () => {
   const ISSUE_RULES = JSON.stringify([{ serviceId: 10, hours: 2 }, { programId: 3, hours: 24 }]);
-  /** A drop-in (program 3) paid by pricing option `productId`. */
   function paidDropIn(client: StubClient, hoursOut: number, productId: number) {
     dropIn(client, hoursOut);
     Object.assign(client.visits.at(-1), { ServiceId: 9000 + productId, ProductId: productId });
@@ -593,7 +583,8 @@ describe("cancelClientBookingTool: per-service late-cancel rules (issue #21)", (
 
   it("refuses an omitted lateCancel when a rule cannot be decided, rather than guessing", async () => {
     const client = new StubClient();
-    dropIn(client, 10); // no ProductId on the visit, and rule 0 keys on serviceId
+    dropIn(client, 10);
+    expect(client.visits[0].ProductId, "no ProductId on the visit, and rule 0 keys on serviceId").toBeUndefined();
     const result = await run(client, { classId: 201 });
     expect(client.posts).toEqual([]);
     expect(result).toMatchObject({ success: false, outcome: "refused" });

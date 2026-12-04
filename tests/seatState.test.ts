@@ -1,8 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { seatState, type SeatState } from "../src/tools/seatState.js";
 
-describe("seatState", () => {
-  // Every combination of the three flags; precedence waitlisted > late-cancelled > signed-in > booked.
+describe("seatState: every flag combination, precedence waitlisted > late-cancelled > signed-in > booked", () => {
   const table: Array<[waitlistId: number | null, signedIn: boolean, lateCancelled: boolean, expected: SeatState]> = [
     [null, false, false, "booked"],
     [null, true, false, "signed-in"],

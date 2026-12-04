@@ -10,17 +10,15 @@ import {
 
 const spec = JSON.parse(readFileSync(resolve(__dirname, "../docs/openapi.json"), "utf-8"));
 
-// The target table from issue #101, written out independently of the source. ALL is a
-// literal, so a new action added to the source fails here until someone decides its cells.
-const ALL: AppointmentAction[] = [
+const ALL_ACTIONS_WRITTEN_OUT_BY_HAND: AppointmentAction[] = [
   "details", "reschedule", "sessionType", "applyPayment", "confirm",
   "unconfirm", "arrive", "unarrive", "complete", "cancel",
 ];
-const EXPECTED: Record<string, AppointmentAction[]> = {
-  Booked: ALL,
-  Confirmed: ALL,
-  Requested: ALL,
-  Arrived: ALL.filter((a) => a !== "cancel"),
+const ISSUE_101_TARGET_TABLE: Record<string, AppointmentAction[]> = {
+  Booked: ALL_ACTIONS_WRITTEN_OUT_BY_HAND,
+  Confirmed: ALL_ACTIONS_WRITTEN_OUT_BY_HAND,
+  Requested: ALL_ACTIONS_WRITTEN_OUT_BY_HAND,
+  Arrived: ALL_ACTIONS_WRITTEN_OUT_BY_HAND.filter((a) => a !== "cancel"),
   Completed: ["details"],
   NoShow: ["details"],
   Cancelled: [],
@@ -31,14 +29,14 @@ const EXPECTED: Record<string, AppointmentAction[]> = {
 
 describe("appointment status table (#101)", () => {
   it("lists exactly the actions the table was decided for", () => {
-    expect([...APPOINTMENT_ACTIONS].sort()).toEqual([...ALL].sort());
+    expect([...APPOINTMENT_ACTIONS].sort()).toEqual([...ALL_ACTIONS_WRITTEN_OUT_BY_HAND].sort());
   });
 
   it("covers every status in the spec enum, plus one outside it", () => {
-    expect(Object.keys(EXPECTED).sort()).toEqual([...APPOINTMENT_STATUSES, "Not A Status"].sort());
+    expect(Object.keys(ISSUE_101_TARGET_TABLE).sort()).toEqual([...APPOINTMENT_STATUSES, "Not A Status"].sort());
   });
 
-  for (const [status, allowed] of Object.entries(EXPECTED)) {
+  for (const [status, allowed] of Object.entries(ISSUE_101_TARGET_TABLE)) {
     for (const action of APPOINTMENT_ACTIONS) {
       const allow = allowed.includes(action);
       it(`${status} × ${action}: ${allow ? "allowed" : "refused"}`, () => {

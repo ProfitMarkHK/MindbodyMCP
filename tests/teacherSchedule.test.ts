@@ -13,15 +13,14 @@ function staff(Id: number, FirstName: string, LastName: string, Name = `${FirstN
   return { Id, FirstName, LastName, Name };
 }
 
-/** Match `name` against this staff list, with a fresh cache so no earlier test leaks in. */
-function match(name: string, staffMembers: ReturnType<typeof staff>[]) {
+function matchWithFreshCache(name: string, staffMembers: ReturnType<typeof staff>[]) {
   const client = new SpecValidatingClient(spec, { StaffMembers: staffMembers });
   return findTeacherByName(name, client, new SimpleCache(5));
 }
 
 describe("findTeacherByName (issue #4)", () => {
   it("matches a full name to the right staff member", async () => {
-    const result = await match("Maria Garcia", [
+    const result = await matchWithFreshCache("Maria Garcia", [
       staff(1, "Alexia", "Bauer"),
       staff(2, "Maria", "Garcia"),
       staff(3, "Sam", "Lee"),
@@ -29,9 +28,8 @@ describe("findTeacherByName (issue #4)", () => {
     expect(result?.Id).toBe(2);
   });
 
-  it("matches case-insensitively", async () => {
-    // A single-name teacher: Mindbody's Name is just "Alexia".
-    const result = await match("ALEXIA", [
+  it("matches case-insensitively, including a single-name teacher whose Mindbody Name is just the first name", async () => {
+    const result = await matchWithFreshCache("ALEXIA", [
       staff(1, "Maria", "Garcia"),
       staff(2, "Alexia", "", "Alexia"),
     ]);
@@ -39,14 +37,14 @@ describe("findTeacherByName (issue #4)", () => {
   });
 
   it("matches FirstName + LastName when Name differs", async () => {
-    const result = await match("maria garcia", [
+    const result = await matchWithFreshCache("maria garcia", [
       staff(1, "Maria", "Garcia", "Maria G."),
     ]);
     expect(result?.Id).toBe(1);
   });
 
   it("does not resolve an ambiguous first name to either staff member", async () => {
-    const result = await match("Maria", [
+    const result = await matchWithFreshCache("Maria", [
       staff(1, "Maria", "Garcia"),
       staff(2, "Maria", "Lopez"),
     ]);
@@ -54,12 +52,12 @@ describe("findTeacherByName (issue #4)", () => {
   });
 
   it("does not resolve a first name to a staff member whose full name is longer", async () => {
-    const result = await match("Maria", [staff(1, "Maria", "Garcia")]);
+    const result = await matchWithFreshCache("Maria", [staff(1, "Maria", "Garcia")]);
     expect(result).toBeNull();
   });
 
   it("returns null when no staff member matches", async () => {
-    const result = await match("Nobody Here", [
+    const result = await matchWithFreshCache("Nobody Here", [
       staff(1, "Maria", "Garcia"),
       staff(2, "Alexia", "Bauer"),
     ]);
@@ -73,8 +71,8 @@ describe("findTeacherByName (issue #4)", () => {
       staff(3, "Maria", "Garcia"),
       staff(4, "Maria", "Garcias"),
     ];
-    expect((await match("Maria Garcia", similar))?.Id).toBe(3);
-    expect((await match("Mariah Garcia", similar))?.Id).toBe(1);
-    expect((await match("Maria Garcia-Lopez", similar))?.Id).toBe(2);
+    expect((await matchWithFreshCache("Maria Garcia", similar))?.Id).toBe(3);
+    expect((await matchWithFreshCache("Mariah Garcia", similar))?.Id).toBe(1);
+    expect((await matchWithFreshCache("Maria Garcia-Lopez", similar))?.Id).toBe(2);
   });
 });

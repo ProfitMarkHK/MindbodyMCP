@@ -37,7 +37,6 @@ function siteLocal(offsetMs: number): string {
 const ENROLLMENT_PROGRAM = { Id: 10, Name: "Boot Camp", ScheduleType: "Enrollment" };
 const DROP_IN_PROGRAM = { Id: 3, Name: "Yoga", ScheduleType: "Class" };
 
-/** A Class row as GET /class/classes returns it (shape from the sandbox). */
 function classRow(id: number, startDateTime: string, program = ENROLLMENT_PROGRAM, scheduleId = SCHEDULE_ID) {
   return {
     Id: id,
@@ -52,7 +51,6 @@ function classRow(id: number, startDateTime: string, program = ENROLLMENT_PROGRA
   };
 }
 
-/** A VisitWithWaitlistInfo row as GET /client/clientschedule returns it. */
 function visitRow(id: number, classId: number, startDateTime: string, overrides: Record<string, unknown> = {}) {
   return {
     Id: id,
@@ -73,13 +71,6 @@ function visitRow(id: number, classId: number, startDateTime: string, overrides:
   };
 }
 
-/**
- * Records every call and validates GET params against docs/openapi.json.
- * Responses are chosen by URL: /site/sites gives a site in `siteZone`,
- * /client/clientschedule gives `visits`, /class/classes gives the subset of
- * `classes` whose Id is in `ClassIds`, /enrollment/enrollments gives
- * `enrollments`. POSTs are answered by `onPost`, which may throw.
- */
 class RecordingClient implements IMindbodyClient {
   readonly gets: Array<{ url: string; params: Record<string, unknown> }> = [];
   readonly posts: Array<{ url: string; data: any }> = [];
@@ -134,7 +125,10 @@ class RecordingClient implements IMindbodyClient {
   }
 }
 
-/** A client holding one enrollment with sessions at the given day offsets. */
+const WINDOW_HOURS_COVERING_BOTH_SESSIONS_72H_AND_240H = "300";
+const WINDOW_HOURS_COVERING_THE_72H_SESSION_NOT_THE_240H_ONE = "100";
+const SESSION_72H_OUT_VISIT_ID = 100002;
+
 function clientWithEnrollment(client: RecordingClient) {
   const past = siteLocal(-7 * DAY_MS);
   const a = siteLocal(3 * DAY_MS);
@@ -326,9 +320,8 @@ describe("addClientToEnrollmentTool", () => {
       expect(forward.message).toContain("already holds 1 of the requested session(s)");
       expect(forward.message).toContain("100003");
 
-      // Session c is held only as a waitlist entry (100004) and a late-cancelled visit (100005): neither is a seat.
-      const open = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, undefined, [c], false, false, false, undefined, client, client.cache);
-      expect(open.success).toBe(true);
+      const openSessionHeldOnlyAsWaitlistEntryAndLateCancelledVisit = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, undefined, [c], false, false, false, undefined, client, client.cache);
+      expect(openSessionHeldOnlyAsWaitlistEntryAndLateCancelledVisit.success, "a waitlist entry (100004) and a late-cancelled visit (100005) are not seats").toBe(true);
       expect(client.posts).toHaveLength(1);
     });
 
@@ -384,10 +377,9 @@ describe("getClientEnrollmentsTool", () => {
     expect(enrollment.sessions[4]).toMatchObject({ visitId: 100004, startDateTime: c, isWaitlisted: true, waitlistEntryId: 5601 });
     expect(enrollment.sessions.map((s) => s.startDateTime)).toEqual([past, a, b, b, c]);
 
-    // The drop-in (ClassId 101) and the appointment (no ClassId) are gone.
     const ids = enrollment.sessions.map((s) => s.visitId);
-    expect(ids).not.toContain(100006);
-    expect(ids).not.toContain(100007);
+    expect(ids, "the drop-in (ClassId 101) is gone").not.toContain(100006);
+    expect(ids, "the appointment (no ClassId) is gone").not.toContain(100007);
   });
 
   it("asks for waitlist entries, pages the schedule, and resolves classes by ClassIds within the window", async () => {
@@ -541,7 +533,7 @@ describe("cancelEnrollmentVisitsTool — writes", () => {
   it("posts /class/removeclientfromclass per visit with ClientId, ClassId, VisitId, LateCancel, SendEmail", async () => {
     const client = new RecordingClient();
     const { a, b } = clientWithEnrollment(client);
-    process.env[LATE_CANCEL_WINDOW_ENV] = "300"; // sessions start in 3 and 10 days (72h, 240h)
+    process.env[LATE_CANCEL_WINDOW_ENV] = WINDOW_HOURS_COVERING_BOTH_SESSIONS_72H_AND_240H;
     const result = await cancelEnrollmentVisitsTool(CLIENT, [100002, 100003], true, true, client, client.cache);
 
     expect(result).toEqual({
@@ -562,7 +554,7 @@ describe("cancelEnrollmentVisitsTool — writes", () => {
   it("refuses a late cancel outside the window, whole request, with no write", async () => {
     const client = new RecordingClient();
     clientWithEnrollment(client);
-    process.env[LATE_CANCEL_WINDOW_ENV] = "100"; // 100002 is inside (72h), 100003 outside (240h)
+    process.env[LATE_CANCEL_WINDOW_ENV] = WINDOW_HOURS_COVERING_THE_72H_SESSION_NOT_THE_240H_ONE;
     const result = await cancelEnrollmentVisitsTool(CLIENT, [100002, 100003], true, false, client, client.cache);
     expect(result.success).toBe(false);
     expect(result.rejected).toHaveLength(1);
@@ -624,7 +616,7 @@ describe("cancelEnrollmentVisitsTool — per-service late-cancel rules (issue #2
     clientWithEnrollment(client);
     process.env[LATE_CANCEL_WINDOW_ENV] = "24";
     process.env[LATE_CANCEL_RULES_ENV] = JSON.stringify([{ programId: ENROLLMENT_PROGRAM.Id, hours: 100 }]);
-    const result = await cancelEnrollmentVisitsTool(CLIENT, [100002], true, false, client, client.cache); // 72h out
+    const result = await cancelEnrollmentVisitsTool(CLIENT, [SESSION_72H_OUT_VISIT_ID], true, false, client, client.cache);
     expect(result.success).toBe(true);
     expect(client.posts[0].data.LateCancel).toBe(true);
   });

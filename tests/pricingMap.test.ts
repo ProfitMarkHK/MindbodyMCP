@@ -21,7 +21,6 @@ const STAFF = [
   { Id: 111, FirstName: "Ana", LastName: "Lee", Name: "Ana" },
   { Id: 222, FirstName: "Ben", LastName: "Ko", Name: "Ben" },
 ];
-// Services as GET /sale/services returns them, plus the session types each is offered for.
 const SERVICES: Array<{ Id: number; Name: string; Price: number; Count: number; sessionTypes: number[] }> = [
   { Id: 14527, Name: "Colour & Finish - Creative Stylist", Price: 1450, Count: 1, sessionTypes: [277] },
   { Id: 15671, Name: "Colour & Finish - Emerging Stylist", Price: 990, Count: 1, sessionTypes: [277] },

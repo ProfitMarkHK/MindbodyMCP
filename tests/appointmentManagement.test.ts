@@ -29,31 +29,24 @@ const spec = JSON.parse(readFileSync(resolve(__dirname, "../docs/openapi.json"),
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const CLIENT = "C-100";
-/** The site's zone as GET /site/sites reports it (the sandbox's real zone). */
-const SITE_TZ = "America/Los_Angeles";
+const SANDBOX_SITE_ZONE = "America/Los_Angeles";
 
-/** Site-local wall-clock time with no offset, as Mindbody returns it. */
-function siteLocal(offsetMs: number, timeZone: string = SITE_TZ): string {
+function siteLocal(offsetMs: number, timeZone: string = SANDBOX_SITE_ZONE): string {
   return epochMsToSiteLocal(Date.now() + offsetMs, timeZone);
 }
 
+const ROW_STARTS_IN_HOURS = 48;
+const WINDOW_HOURS_COVERING_ROW_START = String(ROW_STARTS_IN_HOURS + 24);
+
 function row(id: number, overrides: Record<string, unknown> = {}) {
-  return { Id: id, ClientId: CLIENT, Status: "Booked", StartDateTime: siteLocal(2 * DAY_MS), ...overrides };
+  return { Id: id, ClientId: CLIENT, Status: "Booked", StartDateTime: siteLocal(ROW_STARTS_IN_HOURS * HOUR_MS), ...overrides };
 }
 
-/**
- * Records every call. GETs are first validated against docs/openapi.json (so an
- * undocumented query parameter such as `ClientIds` throws). GET /site/sites is
- * answered with a site whose TimeZone is `siteZone` (`null` = no zone); every
- * other GET is answered with `rows`. POSTs are answered by `onPost`, which may
- * throw to simulate a failure. Each client carries its own fresh `cache`, so the
- * cached site record never leaks between tests.
- */
 class RecordingClient implements IMindbodyClient {
   readonly gets: Array<{ url: string; params: Record<string, unknown> }> = [];
   readonly posts: Array<{ url: string; data: any }> = [];
   readonly cache = new SimpleCache(5);
-  siteZone: string | null = SITE_TZ;
+  siteZone: string | null = SANDBOX_SITE_ZONE;
   private readonly validator = new SpecValidatingClient(spec, {});
 
   constructor(
@@ -67,12 +60,10 @@ class RecordingClient implements IMindbodyClient {
     return this.gets.length + this.posts.length;
   }
 
-  /** GET /site/sites calls. */
   get siteGets() {
     return this.gets.filter((get) => get.url === "/site/sites");
   }
 
-  /** Every GET except the site lookup. */
   get dataGets() {
     return this.gets.filter((get) => get.url !== "/site/sites");
   }
@@ -143,8 +134,8 @@ describe("cancelAppointmentsTool — verification guards make no writes", () => 
     const { params } = client.gets[1];
     expect(params.AppointmentIds).toEqual([1]);
     expect(params.ClientId).toBe(CLIENT);
-    expect(params.StartDate).toBe(siteDateString(new Date(), SITE_TZ));
-    expect(params.EndDate).toBe(siteDateStringPlusDays(new Date(), SITE_TZ, 730));
+    expect(params.StartDate).toBe(siteDateString(new Date(), SANDBOX_SITE_ZONE));
+    expect(params.EndDate).toBe(siteDateStringPlusDays(new Date(), SANDBOX_SITE_ZONE, 730));
     expect(params.StaffIds).toBeUndefined();
   });
 
@@ -236,8 +227,8 @@ describe("cancelAppointmentsTool — verification guards make no writes", () => 
     });
   }
 
-  it("rejects an Arrived appointment that has not started yet, plain or late, and says how to proceed", async () => {
-    process.env[LATE_CANCEL_WINDOW_ENV] = "72"; // the window must not let an arrived client through
+  it("rejects an Arrived appointment that has not started yet, plain or late (even inside the window), and says how to proceed", async () => {
+    process.env[LATE_CANCEL_WINDOW_ENV] = WINDOW_HOURS_COVERING_ROW_START;
     try {
       for (const lateCancel of [false, true]) {
         const client = new RecordingClient([row(1, { Status: "Arrived" })]);
@@ -277,7 +268,6 @@ describe("cancelAppointmentsTool — verification guards make no writes", () => 
   });
 });
 
-/** Run `fn` with the process timezone set to `tz`, restoring it afterwards. */
 async function withProcessTz<T>(tz: string, fn: () => Promise<T>): Promise<T> {
   const saved = process.env.TZ;
   process.env.TZ = tz;
@@ -289,24 +279,17 @@ async function withProcessTz<T>(tz: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Minutes the host's local time is behind UTC on 15 January (Date#getTimezoneOffset). */
-const JANUARY_OFFSET_MINUTES: Record<string, number> = {
+const HOST_MINUTES_BEHIND_UTC_ON_15_JANUARY: Record<string, number> = {
   "Asia/Hong_Kong": -480,
   "America/Los_Angeles": 480,
 };
 
-describe("cancelAppointmentsTool — the start-time guard uses the SITE's zone, not the process's", () => {
-  // Every combination where the process zone differs from (or equals) the site
-  // zone. With the old process-local parse, a Los Angeles site seen from a Hong
-  // Kong process put "+2h" 15 hours in the past (wrongly rejected), and a Hong
-  // Kong site seen from a Los Angeles process put "-2h" 13 hours in the future
-  // (wrongly accepted).
+describe("cancelAppointmentsTool — the start-time guard uses the SITE's zone, not the process's (a process-local parse put an LA site's +2h in the past from HK, and an HK site's -2h in the future from LA)", () => {
   for (const processTz of ["Asia/Hong_Kong", "America/Los_Angeles"]) {
     for (const siteTz of ["America/Los_Angeles", "Asia/Hong_Kong"]) {
       it(`process TZ=${processTz}, site ${siteTz}: +2h is accepted, -2h is rejected`, async () => {
         await withProcessTz(processTz, async () => {
-          // Prove the process zone really switched, so the case is meaningful.
-          expect(new Date(2026, 0, 15).getTimezoneOffset()).toBe(JANUARY_OFFSET_MINUTES[processTz]);
+          expect(new Date(2026, 0, 15).getTimezoneOffset(), "the process zone really switched").toBe(HOST_MINUTES_BEHIND_UTC_ON_15_JANUARY[processTz]);
 
           const future = new RecordingClient([row(1, { StartDateTime: siteLocal(2 * HOUR_MS, siteTz) })]);
           future.siteZone = siteTz;
@@ -322,8 +305,7 @@ describe("cancelAppointmentsTool — the start-time guard uses the SITE's zone, 
           expect(rejected.rejected).toEqual([{ id: 2, reason: "appointment has already started or is in the past" }]);
           expect(past.posts).toHaveLength(0);
 
-          // The lookup window starts on the site's calendar date.
-          expect(past.dataGets[0].params.StartDate).toBe(siteDateString(new Date(), siteTz));
+          expect(past.dataGets[0].params.StartDate, "the lookup window starts on the site's calendar date").toBe(siteDateString(new Date(), siteTz));
         });
       });
     }
@@ -511,14 +493,14 @@ describe("cancelAppointmentsTool — fails closed without a site timezone", () =
   });
 
   it("refuses to write on an ambiguous multi-site key even with MINDBODY_SITE_TIMEZONE set", async () => {
-    process.env[SITE_TIMEZONE_ENV] = SITE_TZ;
+    process.env[SITE_TIMEZONE_ENV] = SANDBOX_SITE_ZONE;
     const savedSiteId = process.env.MINDBODY_SITE_ID;
     delete process.env.MINDBODY_SITE_ID;
     try {
       const client = new RecordingClient([row(1)]);
       client.get = async () =>
         ({
-          Sites: [{ Id: 1, Name: "A", TimeZone: SITE_TZ }, { Id: 2, Name: "B", TimeZone: SITE_TZ }],
+          Sites: [{ Id: 1, Name: "A", TimeZone: SANDBOX_SITE_ZONE }, { Id: 2, Name: "B", TimeZone: SANDBOX_SITE_ZONE }],
           PaginationResponse: { RequestedLimit: 200, RequestedOffset: 0, PageSize: 2, TotalResults: 2 },
         }) as any;
       const result = await cancelAppointmentsTool(CLIENT, [1], false, false, undefined, client, client.cache);
@@ -565,7 +547,7 @@ describe("cancelAppointmentsTool — execution", () => {
   });
 
   it("reports LateCancelled and the verified start despite placeholder echoes (issue #82)", async () => {
-    process.env[LATE_CANCEL_WINDOW_ENV] = "72"; // row() starts in 48h
+    process.env[LATE_CANCEL_WINDOW_ENV] = WINDOW_HOURS_COVERING_ROW_START;
     try {
       const start = siteLocal(2 * DAY_MS);
       const client = new RecordingClient([row(1, { StartDateTime: start })], () => ({
@@ -625,7 +607,7 @@ describe("cancelAppointmentsTool — execution", () => {
   });
 
   it("sends Execute latecancel and honours sendEmail", async () => {
-    process.env[LATE_CANCEL_WINDOW_ENV] = "72"; // row() starts in 48h
+    process.env[LATE_CANCEL_WINDOW_ENV] = WINDOW_HOURS_COVERING_ROW_START;
     try {
       const start = siteLocal(2 * DAY_MS);
       const client = new RecordingClient([row(1, { StartDateTime: start })]);
@@ -655,8 +637,7 @@ describe("cancelAppointmentsTool — execution", () => {
     expect(result.cancelled).toEqual([{ id: 1, status: "Cancelled", startDateTime: start1 }]);
     expect(result.rejected).toEqual([{ id: 2, reason: "Mindbody API Error: nope (Code: 400)" }]);
     expect(result.message).toContain("Not attempted: 3");
-    // Appointment 3 was never attempted.
-    expect(client.posts.map((post) => post.data.AppointmentId)).toEqual([1, 2]);
+    expect(client.posts.map((post) => post.data.AppointmentId), "appointment 3 was never attempted").toEqual([1, 2]);
   });
 
   it("with two ids, a failure on the second leaves one cancelled and one rejected", async () => {
@@ -716,9 +697,8 @@ describe("updateAppointmentTool — ownership is verified before any write", () 
     expect(params.AppointmentIds).toEqual([1]);
     expect(params.ClientId).toBe(CLIENT);
     expect("ClientIds" in params).toBe(false);
-    // A completed appointment may be annotated, so the window must reach into the past.
-    expect(params.StartDate).toBe(siteDateStringPlusDays(new Date(), SITE_TZ, -365));
-    expect(params.EndDate).toBe(siteDateStringPlusDays(new Date(), SITE_TZ, 730));
+    expect(params.StartDate, "a completed appointment may be annotated, so the window reaches into the past").toBe(siteDateStringPlusDays(new Date(), SANDBOX_SITE_ZONE, -365));
+    expect(params.EndDate).toBe(siteDateStringPlusDays(new Date(), SANDBOX_SITE_ZONE, 730));
     expect(client.posts).toHaveLength(1);
   });
 
@@ -803,8 +783,7 @@ describe("updateAppointmentTool — status guards make no writes", () => {
   }
 
   for (const status of ["Completed", "NoShow"]) {
-    it(`refuses execute on a ${status} appointment but still allows a note`, async () => {
-      // confirm/unconfirm included: the docs said "no status action" before the code did (#101).
+    it(`refuses every execute on a ${status} appointment, confirm/unconfirm included (#101), but still allows a note`, async () => {
       for (const verb of ["confirm", "unconfirm", "arrive", "unarrive", "complete"]) {
         const client = new RecordingClient([row(1, { Status: status })]);
         const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, verb as any, undefined, undefined, client, client.cache);
@@ -934,7 +913,6 @@ describe("updateAppointmentTool — sessionTypeId (issue #29)", () => {
   const changed = (_url: string, data: any) => ({
     Appointment: { Id: data.AppointmentId, Status: "Arrived", SessionTypeId: data.SessionTypeId, StartDateTime: "s", EndDateTime: "e-new", Staff: { Name: "Ada" } },
   });
-  /** Only sessionTypeId (and optionally applyPayment) set; every other field omitted. */
   const changeType = (client: RecordingClient, sessionTypeId: unknown, applyPayment?: boolean) =>
     updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, applyPayment, undefined, sessionTypeId as any, undefined, client, client.cache);
 
@@ -1026,7 +1004,6 @@ describe("updateAppointmentTool — test (dry run, issue #30)", () => {
   const echoed = (_url: string, data: any) => ({
     Appointment: { Id: data.AppointmentId, Status: "Booked", Notes: data.Notes, StartDateTime: "s", EndDateTime: "e", Staff: { Name: "Ada" } },
   });
-  /** notes, reschedule, applyPayment and test set positionally; everything else omitted. */
   const update = (
     client: RecordingClient,
     opts: { notes?: string; startDateTime?: string; applyPayment?: boolean; test?: unknown }
@@ -1043,8 +1020,7 @@ describe("updateAppointmentTool — test (dry run, issue #30)", () => {
     expect(result.message).toContain("Dry run");
     expect(result.message).toContain("saved nothing");
     expect(result.message).not.toMatch(/updated|successfully/i);
-    // The echoed appointment is not presented as the appointment's new state.
-    expect(result.appointment).toBeUndefined();
+    expect(result.appointment, "the echoed appointment is not presented as its new state").toBeUndefined();
   });
 
   it("omits Test when test is not given, and is not labelled a dry run", async () => {
@@ -1131,7 +1107,7 @@ describe("addAppointmentTool", () => {
   });
 
   it("does not send Test on a real booking", async () => {
-    const booked = {
+    const bookedResponseWithIdsAndNoNameObjects = {
       Appointment: {
         Id: 8003,
         Status: "Booked",
@@ -1142,7 +1118,7 @@ describe("addAppointmentTool", () => {
         LocationId: 1,
       },
     };
-    const client = new RecordingClient([], () => booked);
+    const client = new RecordingClient([], () => bookedResponseWithIdsAndNoNameObjects);
     const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, undefined, false, false, false, client);
     expect("Test" in client.posts[0].data).toBe(false);
     expect(result.appointment?.id).toBe(8003);
@@ -1204,8 +1180,8 @@ describe("getStaffAppointmentsTool", () => {
         const client = new RecordingClient([]);
         await getStaffAppointmentsTool([42], undefined, undefined, undefined, undefined, undefined, client, client.cache);
         expect(client.siteGets).toHaveLength(1);
-        expect(client.dataGets[0].params.StartDate).toBe(siteDateString(new Date(), SITE_TZ));
-        expect(client.dataGets[0].params.EndDate).toBe(siteDateStringPlusDays(new Date(), SITE_TZ, 7));
+        expect(client.dataGets[0].params.StartDate).toBe(siteDateString(new Date(), SANDBOX_SITE_ZONE));
+        expect(client.dataGets[0].params.EndDate).toBe(siteDateStringPlusDays(new Date(), SANDBOX_SITE_ZONE, 7));
       });
     });
   }
@@ -1271,7 +1247,6 @@ describe("checkoutShoppingCartTool — appointment reconciliation", () => {
   });
 });
 
-/** Answers every GET with `response` and records the params; no spec validation. */
 class FixedResponseClient implements IMindbodyClient {
   readonly gets: Array<{ url: string; params: Record<string, unknown> }> = [];
   constructor(private readonly response: unknown) {}
@@ -1288,8 +1263,7 @@ class FixedResponseClient implements IMindbodyClient {
 }
 
 describe("getActiveSessionTimesTool", () => {
-  // The shape GET /appointment/activesessiontimes returns on the -99 sandbox.
-  const realShape = {
+  const sandboxResponseShape = {
     PaginationResponse: { RequestedLimit: 100, RequestedOffset: 0, PageSize: 3, TotalResults: 3 },
     ActiveSessionTimes: ["06:00:00", "06:30:00", "07:00:00"],
     SessionTypeActiveSessionTimes: [
@@ -1299,7 +1273,7 @@ describe("getActiveSessionTimesTool", () => {
   };
 
   it("maps the plain time strings overall and per session type", async () => {
-    const client = new FixedResponseClient(realShape);
+    const client = new FixedResponseClient(sandboxResponseShape);
     const result = await getActiveSessionTimesTool("Appointment", [23, 24], undefined, undefined, client);
     expect(result).toEqual({
       activeTimes: ["06:00:00", "06:30:00", "07:00:00"],
@@ -1314,7 +1288,7 @@ describe("getActiveSessionTimesTool", () => {
   });
 
   it("sends only the documented query params and never a Days filter, defaulting ScheduleType to All", async () => {
-    const client = new FixedResponseClient(realShape);
+    const client = new FixedResponseClient(sandboxResponseShape);
     await getActiveSessionTimesTool(undefined, [23], "06:00:00", "09:00:00", client);
     expect(client.gets[0].params).toEqual({
       ScheduleType: "All",
@@ -1327,17 +1301,15 @@ describe("getActiveSessionTimesTool", () => {
     expect("Days" in client.gets[0].params).toBe(false);
   });
 
-  it("passes spec validation, and the validator rejects the Days filter it used to send", async () => {
-    // The request the tool itself builds must satisfy docs/openapi.json ...
-    const validator = new SpecValidatingClient(spec, realShape);
+  it("passes spec validation, and the validator rejects the Days filter it used to send (the sandbox silently ignored it, C-3)", async () => {
+    const validator = new SpecValidatingClient(spec, sandboxResponseShape);
     const result = await getActiveSessionTimesTool("Class", [23], "06:00:00", "09:00:00", validator);
     expect(result.totalActiveTimes).toBe(3);
-    // ... and `Days`, which the sandbox silently ignored, is not a parameter.
     await expect(
-      new SpecValidatingClient(spec, realShape).get("/appointment/activesessiontimes", { params: { Days: ["Monday"] } })
+      new SpecValidatingClient(spec, sandboxResponseShape).get("/appointment/activesessiontimes", { params: { Days: ["Monday"] } })
     ).rejects.toThrow(SpecValidationError);
     await expect(
-      new SpecValidatingClient(spec, realShape).get("/appointment/activesessiontimes", { params: { Days: ["Monday"] } })
+      new SpecValidatingClient(spec, sandboxResponseShape).get("/appointment/activesessiontimes", { params: { Days: ["Monday"] } })
     ).rejects.toThrow('Unrecognised query parameter "Days"');
   });
 
@@ -1365,9 +1337,6 @@ describe("getActiveSessionTimesTool", () => {
   });
 
   it("D-1: pages over ActiveSessionTimes and merges SessionTypeActiveSessionTimes by SessionTypeId across pages", async () => {
-    // Two pages of two times each. Session type 23 appears on both pages with an
-    // overlapping time, so a page-one-only read would lose 07:00:00 and a naive
-    // concatenation would emit 23 twice and 06:30:00 twice.
     const pages = [
       {
         PaginationResponse: { RequestedLimit: 2, RequestedOffset: 0, PageSize: 2, TotalResults: 4 },
@@ -1394,7 +1363,7 @@ describe("getActiveSessionTimesTool", () => {
     };
     const result = await getActiveSessionTimesTool("Appointment", [23, 24], undefined, undefined, client);
     expect(offsets).toEqual([0, 2]);
-    expect(result).toEqual({
+    expect(result, "a page-one-only read would lose 07:00:00; a naive concatenation would emit type 23 and 06:30:00 twice").toEqual({
       activeTimes: ["06:00:00", "06:30:00", "07:00:00", "07:30:00"],
       bySessionType: [
         { sessionTypeId: 23, activeTimes: ["06:00:00", "06:30:00", "07:00:00"] },
@@ -1414,13 +1383,6 @@ describe("getActiveSessionTimesTool", () => {
   });
 });
 
-// ── C-1, C-2, C-4, C-5: the spec's own models, read field by field ─────────────
-
-/**
- * `SpecValidatingClient` that also records what it validated, so one client
- * proves both halves of a request: it satisfies docs/openapi.json (the
- * validator throws otherwise) and it sent the parameters the test asserts on.
- */
 class RecordingValidatingClient implements IMindbodyClient {
   readonly gets: Array<{ url: string; params: Record<string, unknown> }> = [];
   readonly posts: Array<{ url: string; data: any }> = [];
@@ -1436,7 +1398,6 @@ class RecordingValidatingClient implements IMindbodyClient {
   }
 
   async get<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
-    // Validate first: a rejected request is never recorded as sent.
     const response = await this.validator.get<T>(url, config);
     this.gets.push({ url, params: config?.params ?? {} });
     return response;
@@ -1448,30 +1409,18 @@ class RecordingValidatingClient implements IMindbodyClient {
     return response;
   }
 
-  /** Every GET except the site lookup, which these tests never need. */
   get dataGets() {
     return this.gets.filter((get) => get.url !== "/site/sites");
   }
 }
 
-/**
- * One row from each catalogue the tools resolve names through, with ids that
- * match the appointment rows below. `sessionTypeNames()` reads `SessionTypes`,
- * `locationNames()` reads `Locations` and `staffNames()` reads `StaffMembers`.
- */
 const CATALOGUES = {
   SessionTypes: [{ Id: 9, Name: "Personal Training", DefaultTimeLength: 60, NumDeducted: 1 }],
   Locations: [{ Id: 1, Name: "Main Studio" }],
   StaffMembers: [{ Id: 42, Name: "Ada Lovelace", FirstName: "Ada", LastName: "Lovelace", DisplayName: "Ada Lovelace" }],
 };
 
-/**
- * An `Appointment` with exactly the keys `Appointment` documents in
- * docs/openapi.json — which is also exactly what the sandbox returned in the
- * audit. No `Client`, `SessionType`, `Location` or `Confirmed` key, because the
- * model has none.
- */
-const APPOINTMENT_ROW = {
+const APPOINTMENT_ROW_WITH_ONLY_SPEC_KEYS_NO_CLIENT_SESSIONTYPE_LOCATION_OR_CONFIRMED = {
   GenderPreference: "None",
   Duration: 60,
   ProviderId: "prov-1",
@@ -1496,8 +1445,7 @@ const APPOINTMENT_ROW = {
   OnlineDescription: null,
 };
 
-/** Explicit dates keep these calls off `/site/sites`. */
-const WINDOW = { startDate: "2026-03-05", endDate: "2026-03-06" } as const;
+const EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP = { startDate: "2026-03-05", endDate: "2026-03-06" } as const;
 
 describe("getStaffAppointmentsTool — maps the spec's Appointment model (C-1)", () => {
   function appointmentsFixture(rows: unknown[]) {
@@ -1509,9 +1457,9 @@ describe("getStaffAppointmentsTool — maps the spec's Appointment model (C-1)",
   }
 
   it("resolves session type and location names from the catalogues and reports the client by id alone", async () => {
-    const client = new RecordingValidatingClient(appointmentsFixture([APPOINTMENT_ROW]));
+    const client = new RecordingValidatingClient(appointmentsFixture([APPOINTMENT_ROW_WITH_ONLY_SPEC_KEYS_NO_CLIENT_SESSIONTYPE_LOCATION_OR_CONFIRMED]));
     const result = await getStaffAppointmentsTool(
-      [42], [1], WINDOW.startDate, WINDOW.endDate, undefined, undefined, client, client.cache
+      [42], [1], EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate, undefined, undefined, client, client.cache
     );
 
     expect(result).toEqual({
@@ -1540,18 +1488,16 @@ describe("getStaffAppointmentsTool — maps the spec's Appointment model (C-1)",
       totalAppointments: 1,
     });
 
-    // `Appointment` carries ClientId and nothing else about the client, so the
-    // three fields that read a client object are gone rather than empty.
     const [appointment] = result.appointments;
     expect(appointment.clientId).toBe("c-1001");
     for (const dropped of ["clientName", "clientEmail", "clientPhone"]) {
-      expect(dropped in appointment).toBe(false);
+      expect(dropped in appointment, "Appointment carries ClientId and nothing else about the client").toBe(false);
     }
   });
 
   it("reads both catalogues through the documented, paged endpoints", async () => {
-    const client = new RecordingValidatingClient(appointmentsFixture([APPOINTMENT_ROW]));
-    await getStaffAppointmentsTool([42], [1], WINDOW.startDate, WINDOW.endDate, undefined, undefined, client, client.cache);
+    const client = new RecordingValidatingClient(appointmentsFixture([APPOINTMENT_ROW_WITH_ONLY_SPEC_KEYS_NO_CLIENT_SESSIONTYPE_LOCATION_OR_CONFIRMED]));
+    await getStaffAppointmentsTool([42], [1], EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate, undefined, undefined, client, client.cache);
 
     expect(client.gets.map((get) => get.url).sort()).toEqual([
       "/appointment/staffappointments",
@@ -1560,12 +1506,11 @@ describe("getStaffAppointmentsTool — maps the spec's Appointment model (C-1)",
     ]);
     expect(client.gets.find((get) => get.url === "/site/sessiontypes")?.params).toEqual({ Limit: 200, Offset: 0 });
     expect(client.gets.find((get) => get.url === "/site/locations")?.params).toEqual({ Limit: 200, Offset: 0 });
-    // Only spec-defined query parameters: the validator throws on anything else.
-    expect(client.dataGets[0].params).toEqual({
+    expect(client.dataGets[0].params, "only spec-defined query parameters: the validator throws on anything else").toEqual({
       StaffIds: [42],
       LocationIds: [1],
-      StartDate: WINDOW.startDate,
-      EndDate: WINDOW.endDate,
+      StartDate: EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate,
+      EndDate: EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate,
       Limit: 200,
       Offset: 0,
     });
@@ -1574,9 +1519,9 @@ describe("getStaffAppointmentsTool — maps the spec's Appointment model (C-1)",
   it("derives `confirmed` from Status; there is no Confirmed flag to read", async () => {
     const statuses = ["Booked", "Confirmed", "Arrived", "Completed", "NoShow", "Cancelled"];
     const client = new RecordingValidatingClient(
-      appointmentsFixture(statuses.map((status, index) => ({ ...APPOINTMENT_ROW, Id: 9000 + index, Status: status })))
+      appointmentsFixture(statuses.map((status, index) => ({ ...APPOINTMENT_ROW_WITH_ONLY_SPEC_KEYS_NO_CLIENT_SESSIONTYPE_LOCATION_OR_CONFIRMED, Id: 9000 + index, Status: status })))
     );
-    const result = await getStaffAppointmentsTool([42], undefined, WINDOW.startDate, WINDOW.endDate, undefined, undefined, client, client.cache);
+    const result = await getStaffAppointmentsTool([42], undefined, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate, undefined, undefined, client, client.cache);
     expect(result.appointments.map((appointment) => appointment.confirmed)).toEqual([
       false,
       true,
@@ -1588,17 +1533,17 @@ describe("getStaffAppointmentsTool — maps the spec's Appointment model (C-1)",
   });
 
   it("prefers DisplayName, falls back to first + last, and reports undefined — never '' — when neither is there", async () => {
-    const { StaffId: _droppedStaffId, Staff: _droppedStaff, ...withoutStaff } = APPOINTMENT_ROW;
+    const { StaffId: _droppedStaffId, Staff: _droppedStaff, ...withoutStaff } = APPOINTMENT_ROW_WITH_ONLY_SPEC_KEYS_NO_CLIENT_SESSIONTYPE_LOCATION_OR_CONFIRMED;
     const client = new RecordingValidatingClient(
       appointmentsFixture([
-        { ...APPOINTMENT_ROW, Id: 1, Staff: { Id: 42, FirstName: "Ada", LastName: "Lovelace" } },
-        { ...APPOINTMENT_ROW, Id: 2, Staff: { Id: 42, FirstName: "Ada" } },
-        { ...APPOINTMENT_ROW, Id: 3, Staff: { Id: 42, DisplayName: "  Ada L.  " } },
-        { ...APPOINTMENT_ROW, Id: 4, Staff: { Id: 42 } },
+        { ...APPOINTMENT_ROW_WITH_ONLY_SPEC_KEYS_NO_CLIENT_SESSIONTYPE_LOCATION_OR_CONFIRMED, Id: 1, Staff: { Id: 42, FirstName: "Ada", LastName: "Lovelace" } },
+        { ...APPOINTMENT_ROW_WITH_ONLY_SPEC_KEYS_NO_CLIENT_SESSIONTYPE_LOCATION_OR_CONFIRMED, Id: 2, Staff: { Id: 42, FirstName: "Ada" } },
+        { ...APPOINTMENT_ROW_WITH_ONLY_SPEC_KEYS_NO_CLIENT_SESSIONTYPE_LOCATION_OR_CONFIRMED, Id: 3, Staff: { Id: 42, DisplayName: "  Ada L.  " } },
+        { ...APPOINTMENT_ROW_WITH_ONLY_SPEC_KEYS_NO_CLIENT_SESSIONTYPE_LOCATION_OR_CONFIRMED, Id: 4, Staff: { Id: 42 } },
         { ...withoutStaff, Id: 5 },
       ])
     );
-    const result = await getStaffAppointmentsTool([42], undefined, WINDOW.startDate, WINDOW.endDate, undefined, undefined, client, client.cache);
+    const result = await getStaffAppointmentsTool([42], undefined, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate, undefined, undefined, client, client.cache);
     expect(result.appointments.map((appointment) => appointment.staffName)).toEqual([
       "Ada Lovelace",
       "Ada",
@@ -1606,15 +1551,14 @@ describe("getStaffAppointmentsTool — maps the spec's Appointment model (C-1)",
       undefined,
       undefined,
     ]);
-    // StaffId still falls back to the embedded Staff.Id when the row omits it.
-    expect(result.appointments.map((appointment) => appointment.staffId)).toEqual([42, 42, 42, 42, undefined]);
+    expect(result.appointments.map((appointment) => appointment.staffId), "StaffId falls back to the embedded Staff.Id").toEqual([42, 42, 42, 42, undefined]);
   });
 
   it("leaves the names undefined when a catalogue does not contain the id, and still reports the id", async () => {
     const client = new RecordingValidatingClient(
-      appointmentsFixture([{ ...APPOINTMENT_ROW, SessionTypeId: 777, LocationId: 888 }])
+      appointmentsFixture([{ ...APPOINTMENT_ROW_WITH_ONLY_SPEC_KEYS_NO_CLIENT_SESSIONTYPE_LOCATION_OR_CONFIRMED, SessionTypeId: 777, LocationId: 888 }])
     );
-    const result = await getStaffAppointmentsTool([42], undefined, WINDOW.startDate, WINDOW.endDate, undefined, undefined, client, client.cache);
+    const result = await getStaffAppointmentsTool([42], undefined, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate, undefined, undefined, client, client.cache);
     const [appointment] = result.appointments;
     expect(appointment.sessionTypeId).toBe(777);
     expect(appointment.locationId).toBe(888);
@@ -1623,7 +1567,7 @@ describe("getStaffAppointmentsTool — maps the spec's Appointment model (C-1)",
   });
 
   it("still returns the appointments when a catalogue read fails", async () => {
-    const client = new RecordingValidatingClient(appointmentsFixture([APPOINTMENT_ROW]));
+    const client = new RecordingValidatingClient(appointmentsFixture([APPOINTMENT_ROW_WITH_ONLY_SPEC_KEYS_NO_CLIENT_SESSIONTYPE_LOCATION_OR_CONFIRMED]));
     const validated = client.get.bind(client);
     client.get = async <T,>(url: string, config?: AxiosRequestConfig): Promise<T> => {
       if (url === "/site/locations") throw new Error("Mindbody API Error: locations down (Code: 500)");
@@ -1631,7 +1575,7 @@ describe("getStaffAppointmentsTool — maps the spec's Appointment model (C-1)",
     };
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});
     try {
-      const result = await getStaffAppointmentsTool([42], undefined, WINDOW.startDate, WINDOW.endDate, undefined, undefined, client, client.cache);
+      const result = await getStaffAppointmentsTool([42], undefined, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate, undefined, undefined, client, client.cache);
       expect(result.appointments).toHaveLength(1);
       expect(result.appointments[0].sessionTypeName).toBe("Personal Training");
       expect(result.appointments[0].locationName).toBeUndefined();
@@ -1643,8 +1587,7 @@ describe("getStaffAppointmentsTool — maps the spec's Appointment model (C-1)",
 });
 
 describe("addAppointmentTool — maps the spec's Appointment model (C-2)", () => {
-  /** A booked appointment as AddAppointmentResponse returns it: ids, no name objects. */
-  const booked = {
+  const bookedResponseWithIdsAndNoNameObjects = {
     Appointment: {
       Id: 8003,
       Status: "Booked",
@@ -1661,9 +1604,7 @@ describe("addAppointmentTool — maps the spec's Appointment model (C-2)", () =>
   };
 
   it("returns sessionTypeId and locationId, because the response carries no names", async () => {
-    // `SpecValidatingClient` checks the path and method of a POST but not its
-    // body, which is all C-2 needs: the defect was in the response mapping.
-    const client = new RecordingValidatingClient(booked);
+    const client = new RecordingValidatingClient(bookedResponseWithIdsAndNoNameObjects);
     const result = await addAppointmentTool(
       "c-1001", 42, 1, 9, "2026-03-06T09:00:00", undefined, undefined, undefined, undefined, false, undefined, undefined, client
     );
@@ -1685,17 +1626,16 @@ describe("addAppointmentTool — maps the spec's Appointment model (C-2)", () =>
     for (const dropped of ["sessionTypeName", "locationName"]) {
       expect(dropped in (result.appointment ?? {})).toBe(false);
     }
-    // No catalogue read: the tool echoes the ids the caller sent.
-    expect(client.gets).toHaveLength(0);
+    expect(client.gets, "no catalogue read: the tool echoes the ids the caller sent").toHaveLength(0);
   });
 
   it("reads the staff name off the embedded Staff and leaves it undefined when the row has none", async () => {
     const rows = [
-      { ...booked.Appointment, Id: 1, Staff: { Id: 42, FirstName: "Ada", LastName: "Lovelace" } },
-      { ...booked.Appointment, Id: 2, Staff: undefined },
+      { ...bookedResponseWithIdsAndNoNameObjects.Appointment, Id: 1, Staff: { Id: 42, FirstName: "Ada", LastName: "Lovelace" } },
+      { ...bookedResponseWithIdsAndNoNameObjects.Appointment, Id: 2, Staff: undefined },
     ];
     for (const [index, appointment] of rows.entries()) {
-      const client = new RecordingValidatingClient({ ...booked, Appointment: appointment });
+      const client = new RecordingValidatingClient({ ...bookedResponseWithIdsAndNoNameObjects, Appointment: appointment });
       const result = await addAppointmentTool(
         "c-1001", 42, 1, 9, "2026-03-06T09:00:00", undefined, undefined, undefined, undefined, false, undefined, undefined, client
       );
@@ -1707,12 +1647,6 @@ describe("addAppointmentTool — maps the spec's Appointment model (C-2)", () =>
 });
 
 describe("getScheduleItemsTool — emits the spec's three lists (C-4, C-5)", () => {
-  /**
-   * `StaffMembers[]` is `Staff`, so its `Appointments`, `Availabilities` and
-   * `Unavailabilities` are `Appointment`, `Availability` and `Unavailability`.
-   * The staff name comes from the member's own `Name`, so no staff catalogue is
-   * read here; the session type and location catalogues are.
-   */
   function scheduleItemsFixture(staffMembers: unknown[]) {
     return {
       ...CATALOGUES,
@@ -1758,7 +1692,7 @@ describe("getScheduleItemsTool — emits the spec's three lists (C-4, C-5)", () 
 
   it("emits appointments, availabilities and unavailabilities from the three spec lists", async () => {
     const client = new RecordingValidatingClient(scheduleItemsFixture([member]));
-    const result = await getScheduleItemsTool([1], [42], WINDOW.startDate, WINDOW.endDate, false, client, client.cache);
+    const result = await getScheduleItemsTool([1], [42], EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate, false, client, client.cache);
 
     expect(result).toEqual({
       appointments: [
@@ -1799,12 +1733,9 @@ describe("getScheduleItemsTool — emits the spec's three lists (C-4, C-5)", () 
           description: "Lunch",
         },
       ],
-      // The paged total is the number of staff members the endpoint returned.
       totalItems: 1,
     });
-    // The one flattened row type is gone, and with it the fields `Appointment`
-    // does not have.
-    expect("scheduleItems" in result).toBe(false);
+    expect("scheduleItems" in result, "the one flattened row type is gone").toBe(false);
     const [appointment] = result.appointments;
     for (const dropped of ["isAvailable", "isUnavailable"]) {
       expect(dropped in appointment).toBe(false);
@@ -1813,14 +1744,14 @@ describe("getScheduleItemsTool — emits the spec's three lists (C-4, C-5)", () 
 
   it("sends IgnorePrepFinishTimes, the parameter the spec names, and the request passes validation", async () => {
     const client = new RecordingValidatingClient(scheduleItemsFixture([member]));
-    await getScheduleItemsTool([1], [42], WINDOW.startDate, WINDOW.endDate, true, client, client.cache);
+    await getScheduleItemsTool([1], [42], EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate, true, client, client.cache);
     const request = client.dataGets[0];
     expect(request.url).toBe("/appointment/scheduleitems");
     expect(request.params).toEqual({
       LocationIds: [1],
       StaffIds: [42],
-      StartDate: WINDOW.startDate,
-      EndDate: WINDOW.endDate,
+      StartDate: EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate,
+      EndDate: EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate,
       IgnorePrepFinishTimes: true,
       Limit: 200,
       Offset: 0,
@@ -1844,7 +1775,7 @@ describe("getScheduleItemsTool — emits the spec's three lists (C-4, C-5)", () 
     const client = new RecordingValidatingClient(
       scheduleItemsFixture([member, { Id: 43, Name: "Grace Hopper", FirstName: "Grace", LastName: "Hopper" }])
     );
-    const result = await getScheduleItemsTool(undefined, [42, 43], WINDOW.startDate, WINDOW.endDate, false, client, client.cache);
+    const result = await getScheduleItemsTool(undefined, [42, 43], EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate, false, client, client.cache);
     expect(result.appointments).toHaveLength(1);
     expect(result.availabilities).toHaveLength(1);
     expect(result.unavailabilities).toHaveLength(1);
@@ -1855,7 +1786,7 @@ describe("getScheduleItemsTool — emits the spec's three lists (C-4, C-5)", () 
     const client = new RecordingValidatingClient(
       scheduleItemsFixture([{ ...member, Appointments: [{ ...member.Appointments[0], SessionTypeId: 777, LocationId: 888 }] }])
     );
-    const result = await getScheduleItemsTool(undefined, [42], WINDOW.startDate, WINDOW.endDate, false, client, client.cache);
+    const result = await getScheduleItemsTool(undefined, [42], EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate, false, client, client.cache);
     const [appointment] = result.appointments;
     expect(appointment.sessionTypeId).toBe(777);
     expect(appointment.locationId).toBe(888);

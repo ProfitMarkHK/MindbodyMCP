@@ -20,8 +20,7 @@ function classRow(id: number, program: typeof ENROLLMENT_PROGRAM) {
   return { Id: id, ClassScheduleId: 900 + id, ClassDescription: { Id: 7, Name: "x", Program: program } };
 }
 
-/** A VisitWithWaitlistInfo row as GET /client/clientschedule returns it. */
-function visitRow(id: number, overrides: Record<string, unknown> = {}) {
+function clientScheduleVisitRow(id: number, overrides: Record<string, unknown> = {}) {
   return {
     Id: id,
     ClassId: 0,
@@ -42,11 +41,6 @@ function visitRow(id: number, overrides: Record<string, unknown> = {}) {
   };
 }
 
-/**
- * Records every call and validates it against docs/openapi.json. Serves
- * /client/clientschedule a page at a time (Limit/Offset honoured, TotalResults
- * the full count), /class/classes filtered by ClassIds, and the catalogues.
- */
 class RecordingClient implements IMindbodyClient {
   readonly gets: Array<{ url: string; params: Record<string, any> }> = [];
   readonly posts: string[] = [];
@@ -94,13 +88,12 @@ class RecordingClient implements IMindbodyClient {
   }
 }
 
-/** One drop-in class, one enrollment session, one appointment and one waitlist entry. */
-function fourKinds(client: RecordingClient) {
+function seedOneBookingOfEachKind(client: RecordingClient) {
   client.visits = [
-    visitRow(5001, { ClassId: 201, Name: "Vinyasa", StartDateTime: "2026-12-01T09:00:00" }),
-    visitRow(5002, { ClassId: 202, Name: "Boot Camp wk 1", StartDateTime: "2026-12-02T09:00:00" }),
-    visitRow(5003, { AppointmentId: 8001, AppointmentStatus: "Booked", Name: "Massage", StartDateTime: "2026-12-03T09:00:00" }),
-    visitRow(5004, { ClassId: 203, Name: "Vinyasa", StartDateTime: "2026-12-04T09:00:00", WaitlistInfo: { WaitlistId: 6101, WaitlistOrderNumber: 1 } }),
+    clientScheduleVisitRow(5001, { ClassId: 201, Name: "Vinyasa", StartDateTime: "2026-12-01T09:00:00" }),
+    clientScheduleVisitRow(5002, { ClassId: 202, Name: "Boot Camp wk 1", StartDateTime: "2026-12-02T09:00:00" }),
+    clientScheduleVisitRow(5003, { AppointmentId: 8001, AppointmentStatus: "Booked", Name: "Massage", StartDateTime: "2026-12-03T09:00:00" }),
+    clientScheduleVisitRow(5004, { ClassId: 203, Name: "Vinyasa", StartDateTime: "2026-12-04T09:00:00", WaitlistInfo: { WaitlistId: 6101, WaitlistOrderNumber: 1 } }),
   ];
   client.classes = [classRow(201, DROP_IN_PROGRAM), classRow(202, ENROLLMENT_PROGRAM), classRow(203, DROP_IN_PROGRAM)];
 }
@@ -108,7 +101,7 @@ function fourKinds(client: RecordingClient) {
 describe("getClientScheduleTool", () => {
   it("returns one row per booking with kind class, enrollment, appointment and waitlist", async () => {
     const client = new RecordingClient();
-    fourKinds(client);
+    seedOneBookingOfEachKind(client);
     const result = await getClientScheduleTool(CLIENT, "2026-12-01", "2026-12-31", client, client.cache);
 
     expect(result.totalBookings).toBe(4);
@@ -152,8 +145,8 @@ describe("getClientScheduleTool", () => {
   it("ranks waitlist over appointment over enrollment", async () => {
     const client = new RecordingClient();
     client.visits = [
-      visitRow(1, { ClassId: 202, AppointmentId: 9, WaitlistInfo: { WaitlistId: 7, WaitlistOrderNumber: 1 } }),
-      visitRow(2, { ClassId: 202, AppointmentId: 9 }),
+      clientScheduleVisitRow(1, { ClassId: 202, AppointmentId: 9, WaitlistInfo: { WaitlistId: 7, WaitlistOrderNumber: 1 } }),
+      clientScheduleVisitRow(2, { ClassId: 202, AppointmentId: 9 }),
     ];
     client.classes = [classRow(202, ENROLLMENT_PROGRAM)];
     const { bookings } = await getClientScheduleTool(CLIENT, "2026-12-01", "2026-12-31", client, client.cache);
@@ -162,7 +155,7 @@ describe("getClientScheduleTool", () => {
 
   it("sends ClientId, the given dates unchanged and IncludeWaitlistEntries, and pages until TotalResults is reached", async () => {
     const client = new RecordingClient();
-    client.visits = Array.from({ length: 450 }, (_, i) => visitRow(10000 + i, { AppointmentId: 20000 + i }));
+    client.visits = Array.from({ length: 450 }, (_, i) => clientScheduleVisitRow(10000 + i, { AppointmentId: 20000 + i }));
     const result = await getClientScheduleTool(CLIENT, "2026-12-01", "2027-01-15", client, client.cache);
 
     const calls = client.getsTo("/client/clientschedule");
@@ -188,14 +181,14 @@ describe("getClientScheduleTool", () => {
 
   it("keeps the raw id and leaves the name undefined when a catalogue does not hold it", async () => {
     const client = new RecordingClient();
-    client.visits = [visitRow(1, { AppointmentId: 9, StaffId: 999, LocationId: 888 })];
+    client.visits = [clientScheduleVisitRow(1, { AppointmentId: 9, StaffId: 999, LocationId: 888 })];
     const { bookings } = await getClientScheduleTool(CLIENT, "2026-12-01", "2026-12-31", client, client.cache);
     expect(bookings[0]).toMatchObject({ staffId: 999, staffName: undefined, locationId: 888, locationName: undefined });
   });
 
   it("leaves a class the lookup does not return as kind class with no program", async () => {
     const client = new RecordingClient();
-    client.visits = [visitRow(1, { ClassId: 404 })];
+    client.visits = [clientScheduleVisitRow(1, { ClassId: 404 })];
     const { bookings } = await getClientScheduleTool(CLIENT, "2026-12-01", "2026-12-31", client, client.cache);
     expect(bookings[0]).toMatchObject({ kind: "class", classId: 404, programId: undefined, programName: undefined });
   });
@@ -211,7 +204,7 @@ describe("getClientScheduleTool", () => {
 
   it("never POSTs", async () => {
     const client = new RecordingClient();
-    fourKinds(client);
+    seedOneBookingOfEachKind(client);
     await getClientScheduleTool(CLIENT, undefined, undefined, client, client.cache);
     expect(client.posts).toEqual([]);
   });

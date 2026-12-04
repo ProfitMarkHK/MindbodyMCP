@@ -31,8 +31,7 @@ describe("late-cancel windows: no rules configured (unchanged behaviour)", () =>
     expect(lateCancelRefusalFor({}, config, NOW + 30 * HOUR_MS, NOW)).toBe(
       "late cancel refused: it starts more than 24 hour(s) from now, outside the site's late-cancel window; cancel without lateCancel"
     );
-    // The two-argument form callers used before rules existed gives the same text.
-    expect(lateCancelWindowRefusal(NOW + 30 * HOUR_MS, NOW, 24)).toBe(lateCancelRefusalFor({}, config, NOW + 30 * HOUR_MS, NOW));
+    expect(lateCancelWindowRefusal(NOW + 30 * HOUR_MS, NOW, 24), "the two-argument form callers used before rules existed gives the same text").toBe(lateCancelRefusalFor({}, config, NOW + 30 * HOUR_MS, NOW));
   });
 
   it("treats an empty rules variable as no rules", () => {
