@@ -288,6 +288,7 @@ Each entry: the wrong field(s), the correct field(s), evidence, and a one-line f
 - **Correct:** `Service` has no per-service session type or prerequisite field. Session-type applicability is a request filter (`sessionTypeIds`). `Service.Priority` is a string, `High`, `Medium` or `Low`.
 - **Evidence:** `GET /sale/services` 21 rows: `hasSessionTypeId: false, hasPrerequisite: false`.
 - **Fix:** Drop both output fields.
+- **Related:** the spec types `Service.Priority` as the string `"High"`, `"Medium"` or `"Low"`. The tool once coerced it with `Number()`, which turned it into `NaN`; it now passes the string through.
 
 ### C-20. `getPackages` sends an undefined filter and reads six phantom fields
 

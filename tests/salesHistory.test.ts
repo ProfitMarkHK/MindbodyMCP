@@ -9,10 +9,6 @@ import { SimpleCache } from "../src/cache/index.js";
 
 const spec = JSON.parse(readFileSync(resolve(__dirname, "../docs/openapi.json"), "utf-8"));
 
-/**
- * Routes each GET to a spec-validating fixture by path, so every request is
- * checked against docs/openapi.json and paged like Mindbody pages it.
- */
 class RoutedClient implements IMindbodyClient {
   calls: Array<{ url: string; params: Record<string, unknown> }> = [];
   readonly cache = new SimpleCache(5);
@@ -61,22 +57,22 @@ const service = (id: number, total: number) => ({
   Id: id, IsService: true, Description: `Service ${id}`, UnitPrice: total, Quantity: 1, TotalAmount: total, Returned: false,
 });
 
-const SALES = [
-  // Rep 7: shampoo x2 plus a haircut, and a returned conditioner that must not count.
-  // No `Z` on these stamps, so they pass through unconverted; "sale stamps (D-11)" below covers the wire shape.
-  { Id: 1, SaleDateTime: "2026-11-03T10:15:00", SalesRepId: 7, ClientId: "c1", LocationId: 1,
+const REP_7_TWO_PRODUCTS_A_SERVICE_AND_A_RETURNED_PRODUCT = 1;
+const REP_8_SERVICE_ONLY = 2;
+const NO_REP_PRODUCT_ONLY_APPOINTMENT_MATCH_CAN_ATTRIBUTE = 3;
+
+const SALES_WITH_UNCONVERTED_STAMPS_NO_Z = [
+  { Id: REP_7_TWO_PRODUCTS_A_SERVICE_AND_A_RETURNED_PRODUCT, SaleDateTime: "2026-11-03T10:15:00", SalesRepId: 7, ClientId: "c1", LocationId: 1,
     PurchasedItems: [product(101, 40, { Quantity: 2 }), service(201, 90), product(102, 25, { Returned: true })],
     Payments: [{ Id: 9, Amount: 155, Method: 1, Type: "Cash" }] },
-  // Rep 8: service only.
-  { Id: 2, SaleDateTime: "2026-11-04T12:00:00", SalesRepId: 8, ClientId: "c2", LocationId: 1,
+  { Id: REP_8_SERVICE_ONLY, SaleDateTime: "2026-11-04T12:00:00", SalesRepId: 8, ClientId: "c2", LocationId: 1,
     PurchasedItems: [service(202, 60)], Payments: [] },
-  // No rep set: a product sale that only the appointment match can attribute.
-  { Id: 3, SaleDateTime: "2026-11-05T16:30:00", ClientId: "c3", LocationId: 1,
+  { Id: NO_REP_PRODUCT_ONLY_APPOINTMENT_MATCH_CAN_ATTRIBUTE, SaleDateTime: "2026-11-05T16:30:00", ClientId: "c3", LocationId: 1,
     PurchasedItems: [product(103, 18.5)], Payments: [] },
 ];
 
 const salesClient = (extra: Record<string, unknown> = {}) =>
-  new RoutedClient({ "/sale/sales": page("Sales", SALES), "/staff/staff": STAFF, ...extra });
+  new RoutedClient({ "/sale/sales": page("Sales", SALES_WITH_UNCONVERTED_STAMPS_NO_Z), "/staff/staff": STAFF, ...extra });
 
 const run = (client: RoutedClient, options = {}) =>
   getSalesTool({ startDate: "2026-11-01", endDate: "2026-11-11", ...options }, client, client.cache);
@@ -92,9 +88,8 @@ describe("getSalesTool", () => {
     const saleCalls = client.calls.filter((c) => c.url === "/sale/sales");
     expect(saleCalls.length).toBe(3);
     expect(saleCalls[0].params).toMatchObject({ StartSaleDateTime: "2026-11-01T00:00:00", EndSaleDateTime: "2026-11-11T23:59:59" });
-    // Explicit dates need no site lookup; staff names are one request.
-    expect(client.urls().filter((u) => u === "/staff/staff").length).toBe(1);
-    expect(client.urls()).not.toContain("/site/sites");
+    expect(client.urls().filter((u) => u === "/staff/staff").length, "staff names are one request").toBe(1);
+    expect(client.urls(), "explicit dates need no site lookup").not.toContain("/site/sites");
   });
 
   it("maps sales to camelCase and groups product sales by credited rep", async () => {
@@ -149,13 +144,13 @@ describe("getSalesTool", () => {
   });
 
   it("matchAppointments credits product sales to same-client same-day appointment staff", async () => {
+    const SAME_CLIENT_OTHER_DAY_NO_MATCH = 52;
+    const OTHER_CLIENT_SALE_DAY_NO_MATCH = 53;
     const appointments = page("Appointments", [
       { Id: 50, ClientId: "c3", StaffId: 8, StartDateTime: "2026-11-05T14:00:00", Status: "Completed" },
       { Id: 51, ClientId: "c3", StaffId: 7, StartDateTime: "2026-11-05T09:00:00", Status: "Completed" },
-      // Same client, other day: no match.
-      { Id: 52, ClientId: "c1", StaffId: 8, StartDateTime: "2026-11-02T09:00:00", Status: "Completed" },
-      // Other client on the sale day: no match.
-      { Id: 53, ClientId: "c9", StaffId: 8, StartDateTime: "2026-11-03T09:00:00", Status: "Completed" },
+      { Id: SAME_CLIENT_OTHER_DAY_NO_MATCH, ClientId: "c1", StaffId: 8, StartDateTime: "2026-11-02T09:00:00", Status: "Completed" },
+      { Id: OTHER_CLIENT_SALE_DAY_NO_MATCH, ClientId: "c9", StaffId: 8, StartDateTime: "2026-11-03T09:00:00", Status: "Completed" },
     ]);
     const client = salesClient({ "/appointment/staffappointments": appointments });
     const result = await run(client, { matchAppointments: true });
@@ -164,8 +159,7 @@ describe("getSalesTool", () => {
       { staffId: 7, staffName: "Lena Ko", saleCount: 1, productItemCount: 1, productTotal: 18.5 },
       { staffId: 8, staffName: "Ana Ruiz", saleCount: 1, productItemCount: 1, productTotal: 18.5 },
     ]);
-    // Sale 1 has products but no same-day appointment; sale 2 has no products.
-    expect(result.unmatchedProductSales).toBe(1);
+    expect(result.unmatchedProductSales, "sale 1 has products but no same-day appointment; sale 2 has no products").toBe(1);
     expect(result.appointmentMatchNote).toBe(APPOINTMENT_MATCH_NOTE);
     expect(client.calls.find((c) => c.url === "/appointment/staffappointments")?.params).toMatchObject({
       StartDate: "2026-11-01", EndDate: "2026-11-11",
@@ -196,25 +190,20 @@ describe("getSalesTool", () => {
     });
 
     it("uses the offset in force when the sale happened, across a DST change", async () => {
-      // 20:00 PDT on 8 March is 03:00Z on 9 March; at 03:00Z on 8 March Los Angeles was still on PST.
-      expect(await convert("America/Los_Angeles", "2026-03-08T03:00:00Z")).toBe("2026-03-08T20:00:00");
+      expect(await convert("America/Los_Angeles", "2026-03-08T03:00:00Z"), "at 03:00Z on 8 March Los Angeles was still on PST (20:00 PDT would be 03:00Z on the 9th)").toBe("2026-03-08T20:00:00");
     });
 
     it("applies the offset of the previous UTC day's moment, east of UTC across a DST change", async () => {
-      // Sydney springs forward at 02:00 on 4 October, so 00:30 that day is still UTC+10: 14:30Z on 3 October.
-      expect(await convert("Australia/Sydney", "2026-10-04T14:30:00Z")).toBe("2026-10-04T00:30:00");
+      expect(await convert("Australia/Sydney", "2026-10-04T14:30:00Z"), "Sydney springs forward at 02:00 on 4 October, so 00:30 that day is still UTC+10").toBe("2026-10-04T00:30:00");
     });
 
     it("takes the earlier instant when a 25-hour day fits the time of day twice", async () => {
-      // West of UTC: 00:30 and 23:30 on 1 November in Los Angeles both read 07:30Z.
-      expect(await convert("America/Los_Angeles", "2026-11-01T07:30:00Z")).toBe("2026-11-01T00:30:00");
-      // East of UTC: 00:30 and 23:30 on 25 October in London both read 23:30Z.
-      expect(await convert("Europe/London", "2026-10-25T23:30:00Z")).toBe("2026-10-25T00:30:00");
+      expect(await convert("America/Los_Angeles", "2026-11-01T07:30:00Z"), "west of UTC: 00:30 and 23:30 on 1 November in Los Angeles both read 07:30Z").toBe("2026-11-01T00:30:00");
+      expect(await convert("Europe/London", "2026-10-25T23:30:00Z"), "east of UTC: 00:30 and 23:30 on 25 October in London both read 23:30Z").toBe("2026-10-25T00:30:00");
     });
 
     it("keeps the date when the stamped time of day does not occur on a 23-hour day", async () => {
-      // Havana springs forward at midnight, so 8 March there runs from 05:00Z to 04:00Z the next day.
-      expect(await convert("America/Havana", "2026-03-08T04:30:00Z")).toBe("2026-03-08T23:30:00");
+      expect(await convert("America/Havana", "2026-03-08T04:30:00Z"), "Havana springs forward at midnight, so 8 March there runs from 05:00Z to 04:00Z the next day").toBe("2026-03-08T23:30:00");
     });
 
     it("leaves a null stamp empty among stamps it converts", async () => {
@@ -245,11 +234,9 @@ describe("getSalesTool", () => {
     });
 
     it("pins issue #100's hybrid contract: site date, UTC time of day and same-day appointment match", async () => {
-      // The stamp's date is the site's date; 17:30 is its UTC time of day.
-      // Stripping Z would report 17:30; reading the stamp as an instant would move
-      // the sale to 2026-11-06. Neither is what getSales promises (D-11).
+      const siteDateWithUtcTimeOfDay = "2026-11-05T17:30:00Z";
       const client = new RoutedClient({
-        "/sale/sales": page("Sales", [stamped("2026-11-05T17:30:00Z")]),
+        "/sale/sales": page("Sales", [stamped(siteDateWithUtcTimeOfDay)]),
         "/staff/staff": STAFF,
         "/site/sites": sites("Asia/Hong_Kong"),
         "/appointment/staffappointments": page("Appointments", [
@@ -300,12 +287,7 @@ describe("getSalesTool", () => {
   });
 });
 
-/**
- * Issue #36: on the sandbox, /sale/sales reports TotalResults as the number of
- * sale-payment pairs while Offset counts sales. This stub serves 2 sales per page
- * whatever Limit asks for (a silent server cap) and reports a chosen total.
- */
-class PairCountedSalesClient implements IMindbodyClient {
+class PairCountedTwoSalesPerPageClient implements IMindbodyClient {
   readonly cache = new SimpleCache(5);
   salesCalls = 0;
 
@@ -344,33 +326,31 @@ const pairSale = (id: number, payments: number) => ({
 const pairs = (sales: Array<{ Payments: unknown[] }>) => sales.reduce((n, s) => n + s.Payments.length, 0);
 
 describe("getSalesTool with a pair-counted TotalResults (issue #36)", () => {
-  const runPaired = (client: PairCountedSalesClient) =>
+  const runPaired = (client: PairCountedTwoSalesPerPageClient) =>
     getSalesTool({ startDate: "2026-11-01", endDate: "2026-11-11" }, client, client.cache);
 
   it("returns all 3 split-payment sales when every page, the empty last one included, reports TotalResults 6", async () => {
     const sales = [pairSale(1, 2), pairSale(2, 2), pairSale(3, 2)];
-    const client = new PairCountedSalesClient(sales, () => pairs(sales));
+    const client = new PairCountedTwoSalesPerPageClient(sales, () => pairs(sales));
     const result = await runPaired(client);
 
     expect(result.sales.map((s) => s.id)).toEqual([1, 2, 3]);
     expect(result.totalSales).toBe(3);
     expect(result.sales.every((s) => s.payments.length === 2)).toBe(true);
-    // Two full pages of 2 then a short page of 1: the short page ends the walk.
-    expect(client.salesCalls).toBe(2);
+    expect(client.salesCalls, "a full page of 2 then a short page of 1: the short page ends the walk").toBe(2);
   });
 
   it("D-12: returns all sales when the empty last page reports TotalResults 0, as the sandbox does", async () => {
     const sales = [pairSale(1, 2), pairSale(2, 2), pairSale(3, 2), pairSale(4, 1)];
-    const client = new PairCountedSalesClient(sales, (rows) => (rows.length ? pairs(sales) : 0));
+    const client = new PairCountedTwoSalesPerPageClient(sales, (rows) => (rows.length ? pairs(sales) : 0));
     const result = await runPaired(client);
 
     expect(result.sales.map((s) => s.id)).toEqual([1, 2, 3, 4]);
   });
 
-  it("does not stop early when sales without payments make the pair count smaller than the sale count", async () => {
-    // Pairs: 1 + 1 + 0 + 0 + 0 = 2, reached after the first page of 2 sales.
+  it("does not stop early when sales without payments make the pair count smaller than the sale count (2 pairs, reached after the first page)", async () => {
     const sales = [pairSale(1, 1), pairSale(2, 1), pairSale(3, 0), pairSale(4, 0), pairSale(5, 0)];
-    const client = new PairCountedSalesClient(sales, () => pairs(sales));
+    const client = new PairCountedTwoSalesPerPageClient(sales, () => pairs(sales));
     const result = await runPaired(client);
 
     expect(result.sales.map((s) => s.id)).toEqual([1, 2, 3, 4, 5]);
