@@ -209,7 +209,13 @@ needs that filter widened before the probe can read it. Unlike `op run`, the lau
 secret values in output, so the probe's own redaction is the only guard.
 
 - `--url` saves the PKCE verifier and state to a mode-0600 temp file; `--code` reuses it and deletes
-  it after the exchange.
+  it after the exchange. The sign-in code is single use (RFC 6749 §4.1.2); the access token is not:
+  it lasts `expires_in` (3600 s) and serves any number of calls.
+- `--code <code> --keep-token` keeps the access token in the OS secret store, in the same stores
+  as the 1Password SAT (Windows DPAPI file, macOS Keychain, Linux libsecret), one slot per site
+  (`scripts/oauth-token-store.ts`). `--stored` reuses it without a new sign-in until a minute before
+  it expires; an expired or mismatched entry is deleted when found. `--forget-token` deletes it.
+  The token goes in on stdin and comes back on a child's stdout, never in argv or a log.
 - Config comes from the environment only, built by the launcher. The probe reads no `.env` file. `MINDBODY_SITE_ID` defaults to `-99`, because the sandbox ref file pins no site.
 - Output never includes a full token, code or secret (12-character pawprints), any personal claim
   (token and userinfo claims show values only for routing claims such as issuer, scope, user type

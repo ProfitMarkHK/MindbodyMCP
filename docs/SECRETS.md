@@ -200,6 +200,12 @@ oauth:probe`). On `prod`, `--run` also needs `--confirm-prod` before it and a
 script on `PROD_DEV_SCRIPTS` (`bun run oauth:probe:prod`); without the flag it
 is refused before the SAT is read. Each production run still needs the
 operator's approval.
+
+The probe can keep a signed-in staff member's OAuth access token between runs
+(`--keep-token`, `--stored`, `--forget-token`). It uses the SAT's OS stores
+through `secretStoreCommand` in `scripts/op-sat.ts`, in its own slot per site
+(`mindbody-oauth-token`), and the token never reaches a file in the repo, argv
+or the output. It expires after an hour; there is no refresh token.
 The older `dev`, `dev:sse`, `start:*` and `node:*` scripts remain available; they
 still expect `op://` references exported directly in the shell environment.
 

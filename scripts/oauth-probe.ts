@@ -16,13 +16,19 @@
  *
  * usage:
  *   bun run oauth:probe --url
- *   bun run oauth:probe --code <code> [--note-client <id>]
- *   bun run oauth:probe --control --note-client <id>
+ *   bun run oauth:probe --code <code> [--keep-token] [<target>]
+ *   bun run oauth:probe --stored [<target>]
+ *   bun run oauth:probe --forget-token
+ *   bun run oauth:probe --control <target>
  *   bun run oauth:probe
  *   production: bun run oauth:probe:prod … (the launcher's prod --confirm-prod --run)
  *
  *   --url          print the authorize URL, save the PKCE state to a 0600 temp file, and stop
  *   --code <code>  exchange a code read from the browser URL, reusing the state saved by --url
+ *   --keep-token   with --code: keep the access token in the OS secret store (as the SAT is kept),
+ *                  one per site, until it expires (scripts/oauth-token-store.ts)
+ *   --stored       no sign-in: reuse the kept token for MINDBODY_SITE_ID
+ *   --forget-token delete the kept token for MINDBODY_SITE_ID
  *   --note-client <id>
  *                  the attribution test: add one formula note to that client with the token, read
  *                  back who Mindbody credits, then delete it. The client's first or last name must
@@ -68,6 +74,8 @@ import { createServer } from 'node:http';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { defaultSatContext } from './op-sat.ts';
+import { forgetToken, loadToken, saveToken, type TokenStoreContext } from './oauth-token-store.ts';
 
 const IDENTITY_BASE = 'https://signin.mindbodyonline.com';
 const AUTH_URL = `${IDENTITY_BASE}/connect/authorize`;
@@ -77,7 +85,7 @@ const INTROSPECT_URL = `${IDENTITY_BASE}/connect/introspect`;
 export const STATE_FILE = join(tmpdir(), 'mindbody-mcp-oauth-probe-state.json');
 
 export const USAGE =
-  'usage: oauth-probe [--url | --code <code> <target>] | --control <target>]; target: --note-client <id> [--note-appointment <id> | --contact-log [--commit]]';
+  'usage: oauth-probe [--url | --code <code> [--keep-token] [<target>] | --stored [<target>] | --forget-token | --control <target>]; target: --note-client <id> [--note-appointment <id> | --contact-log [--commit]]';
 
 /** The note the attribution test writes and deletes; it says what it is in case the delete fails. */
 export const NOTE_PREFIX = 'MCP OAuth attribution probe';
@@ -137,6 +145,9 @@ export interface ProbeArgs {
   contactLog?: boolean;
   commit?: boolean;
   control?: boolean;
+  keepToken?: boolean;
+  stored?: boolean;
+  forgetToken?: boolean;
 }
 
 /** The value after `flag`, or undefined when the flag is absent. A missing value is a usage error. */
@@ -151,11 +162,15 @@ function flagValue(argv: string[], flag: string): string | undefined {
 export function parseArgs(argv: string[]): ProbeArgs {
   const urlOnly = argv.includes('--url');
   const control = argv.includes('--control');
+  const stored = argv.includes('--stored');
+  const forget = argv.includes('--forget-token');
+  const keepToken = argv.includes('--keep-token');
   const code = flagValue(argv, '--code');
   const noteClientId = flagValue(argv, '--note-client');
   const noteAppointmentId = flagValue(argv, '--note-appointment');
-  if ([urlOnly, Boolean(code), control].filter(Boolean).length > 1) throw new UsageError(USAGE);
-  if (noteClientId !== undefined && !code && !control) throw new UsageError(`--note-client needs --code or --control. ${USAGE}`);
+  if ([urlOnly, Boolean(code), control, stored, forget].filter(Boolean).length > 1) throw new UsageError(USAGE);
+  if (keepToken && !code) throw new UsageError(`--keep-token needs --code. ${USAGE}`);
+  if (noteClientId !== undefined && !code && !control && !stored) throw new UsageError(`--note-client needs --code, --stored or --control. ${USAGE}`);
   if (control && noteClientId === undefined) throw new UsageError(`--control needs --note-client. ${USAGE}`);
   if (noteClientId !== undefined && !/^[1-9]\d*$/.test(noteClientId)) throw new UsageError(`--note-client takes a positive client ID, got ${noteClientId}`);
   if (noteAppointmentId !== undefined && noteClientId === undefined) throw new UsageError(`--note-appointment needs --note-client. ${USAGE}`);
@@ -168,7 +183,7 @@ export function parseArgs(argv: string[]): ProbeArgs {
   if (contactLog && noteAppointmentId !== undefined) throw new UsageError(`--contact-log takes no --note-appointment. ${USAGE}`);
   if (commit && !contactLog) throw new UsageError(`--commit needs --contact-log. ${USAGE}`);
   const known = new Set([
-    '--url', '--control', '--contact-log', '--commit', '--code', code, '--note-client', noteClientId, '--note-appointment', noteAppointmentId,
+    '--url', '--control', '--stored', '--forget-token', '--keep-token', '--contact-log', '--commit', '--code', code, '--note-client', noteClientId, '--note-appointment', noteAppointmentId,
   ]);
   if (argv.some((a) => !known.has(a))) throw new UsageError(USAGE);
   return {
@@ -179,6 +194,9 @@ export function parseArgs(argv: string[]): ProbeArgs {
     ...(contactLog ? { contactLog } : {}),
     ...(commit ? { commit } : {}),
     ...(control ? { control } : {}),
+    ...(keepToken ? { keepToken } : {}),
+    ...(stored ? { stored } : {}),
+    ...(forget ? { forgetToken: forget } : {}),
   };
 }
 
@@ -562,7 +580,39 @@ function loadSavedState(): SavedState {
   return saved as SavedState;
 }
 
-export async function runProbe(cfg: ProbeConfig, args: ProbeArgs): Promise<number> {
+/** The v6 reads and, when a target is given, the attribution test, all with one token. */
+async function exerciseToken(cfg: ProbeConfig, accessToken: string, args: ProbeArgs, label: string, tokenSite?: string): Promise<number> {
+  // /client/clients answers an empty 200 when the token does not unlock client data (AGENTS.md,
+  // defect class 4), so its TotalResults is the signal that matters, not its status.
+  console.log('\n--- Public API v6 with the bearer token ---');
+  for (const path of ['/site/sites', '/client/clients?limit=5', '/staff/staff?limit=5']) {
+    console.log(`${path}: ${await callApi(cfg, accessToken, path)}`);
+  }
+  if (!args.noteClientId) return 0;
+  return args.contactLog
+    ? runContactLogTest(cfg, accessToken, args.noteClientId, label, tokenSite, Boolean(args.commit))
+    : runNoteTest(cfg, accessToken, args.noteClientId, label, tokenSite, args.noteAppointmentId);
+}
+
+export async function runProbe(cfg: ProbeConfig, args: ProbeArgs, store: TokenStoreContext = defaultSatContext()): Promise<number> {
+  if (args.forgetToken) {
+    await forgetToken(cfg.siteId, store);
+    console.log(`Deleted any kept OAuth token for site ${cfg.siteId}.`);
+    return 0;
+  }
+  if (args.stored) {
+    console.log(`=== Mindbody OAuth probe: kept token for site ${cfg.siteId} ===`);
+    const kept = await loadToken(cfg.siteId, store);
+    if ('problem' in kept) {
+      console.error(`No usable kept token: ${kept.problem}. Sign in again with --url, then --code <code> --keep-token.`);
+      return 1;
+    }
+    console.log(`Kept token ${pawprint(kept.accessToken)} | expires ${kept.expiresAt}`);
+    console.log(`access_token claims: ${summariseClaims(decodeJwt(kept.accessToken))}`);
+    const result = await exerciseToken(cfg, kept.accessToken, args, 'OAuth staff', tokenSiteId(decodeJwt(kept.accessToken)) ?? '(none)');
+    console.log('\nDone. No full token or secret was printed.');
+    return result;
+  }
   if (args.control) {
     console.log('=== Mindbody OAuth probe: control (source-user token, no OAuth) ===');
     const token = await issueSourceUserToken(cfg);
@@ -651,13 +701,6 @@ export async function runProbe(cfg: ProbeConfig, args: ProbeArgs): Promise<numbe
   });
   console.log(`HTTP ${intro.status} | ${intro.status === 200 ? summariseClaims(intro.body) : tokenError(intro.body)}`);
 
-  // /client/clients answers an empty 200 when the token does not unlock client data (AGENTS.md,
-  // defect class 4), so its TotalResults is the signal that matters, not its status.
-  console.log('\n--- Public API v6 with the OAuth bearer token ---');
-  for (const path of ['/site/sites', '/client/clients?limit=5', '/staff/staff?limit=5']) {
-    console.log(`${path}: ${await callApi(cfg, accessToken, path)}`);
-  }
-
   const refreshToken = tokenRes.body.refresh_token;
   if (typeof refreshToken === 'string' && refreshToken) {
     console.log('\n--- Refresh token grant ---');
@@ -673,13 +716,17 @@ export async function runProbe(cfg: ProbeConfig, args: ProbeArgs): Promise<numbe
     console.log(`/client/clients?limit=5 after refresh: ${await callApi(cfg, newAccess, '/client/clients?limit=5')}`);
   }
 
-  let result = 0;
-  if (args.noteClientId) {
-    const site = tokenSiteId(decodeJwt(accessToken)) ?? '(none)';
-    result = args.contactLog
-      ? await runContactLogTest(cfg, accessToken, args.noteClientId, 'OAuth staff', site, Boolean(args.commit))
-      : await runNoteTest(cfg, accessToken, args.noteClientId, 'OAuth staff', site, args.noteAppointmentId);
+  const site = tokenSiteId(decodeJwt(accessToken)) ?? '(none)';
+  if (args.keepToken) {
+    if (site !== cfg.siteId) {
+      console.error(`Not kept: the token names site ${site}, not ${cfg.siteId}.`);
+      return 1;
+    }
+    const kept = await saveToken(accessToken, cfg.siteId, Number(tokenRes.body.expires_in), store);
+    console.log(`\nKept the token in the OS secret store for site ${cfg.siteId} until ${kept.expiresAt}; reuse it with --stored.`);
   }
+
+  const result = await exerciseToken(cfg, accessToken, args, 'OAuth staff', site);
 
   console.log('\nDone. No full token, code or secret was printed; the only names printed are note authors.');
   return result;

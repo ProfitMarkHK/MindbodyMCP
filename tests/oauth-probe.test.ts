@@ -55,12 +55,23 @@ describe('oauth-probe arguments', () => {
   it('takes --note-client only with --code or --control, and only a positive ID', () => {
     expect(parseArgs(['--code', 'abc', '--note-client', '42'])).toEqual({ urlOnly: false, code: 'abc', noteClientId: '42' });
     expect(parseArgs(['--control', '--note-client', '42'])).toEqual({ urlOnly: false, code: undefined, noteClientId: '42', control: true });
-    expect(() => parseArgs(['--note-client', '42'])).toThrow(/needs --code or --control/);
+    expect(() => parseArgs(['--note-client', '42'])).toThrow(/needs --code, --stored or --control/);
     expect(() => parseArgs(['--url', '--note-client', '42'])).toThrow(UsageError);
     expect(() => parseArgs(['--control'])).toThrow(/needs --note-client/);
     expect(() => parseArgs(['--control', '--code', 'abc', '--note-client', '42'])).toThrow(UsageError);
     expect(() => parseArgs(['--code', 'abc', '--note-client', '-5'])).toThrow(UsageError);
     expect(() => parseArgs(['--code', 'abc', '--note-client', '4x'])).toThrow(/positive client ID/);
+  });
+
+  it('keeps a token only from --code, and runs --stored or --forget-token alone', () => {
+    expect(parseArgs(['--code', 'abc', '--keep-token'])).toMatchObject({ code: 'abc', keepToken: true });
+    expect(parseArgs(['--stored', '--note-client', '42', '--contact-log'])).toMatchObject({ stored: true, noteClientId: '42', contactLog: true });
+    expect(parseArgs(['--forget-token'])).toMatchObject({ forgetToken: true });
+    expect(() => parseArgs(['--keep-token'])).toThrow(/needs --code/);
+    expect(() => parseArgs(['--stored', '--keep-token'])).toThrow(UsageError);
+    expect(() => parseArgs(['--stored', '--code', 'abc'])).toThrow(UsageError);
+    expect(() => parseArgs(['--stored', '--forget-token'])).toThrow(UsageError);
+    expect(() => parseArgs(['--url', '--stored'])).toThrow(UsageError);
   });
 
   it('takes --note-appointment only with --note-client, and only a positive ID', () => {
