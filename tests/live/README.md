@@ -137,6 +137,10 @@ missing:
 | `GET /sale/contracts` | `LocationId` | `getLocations` (every location is tried) |
 | `GET /appointment/bookableitems` | `SessionTypeIds` | `getSessionTypes`, filtered to the `Appointment` types (first 15) |
 
+`-99` has about 66 Appointment-type session types, and the first 15 already
+return over a hundred availabilities, so the suite sends at most 15
+(`BOOKABLE_SESSION_TYPE_LIMIT`).
+
 Both are derived **at run time** from this environment. A literal id seen in one
 probe would be meaningless in another Mindbody environment — `-99` is shared
 and resettable — so none is hardcoded anywhere in the suite.
@@ -144,7 +148,9 @@ and resettable — so none is hardcoded anywhere in the suite.
 If a discovery read fails, the dependent test does **not** send the request with
 a null: it prints a `LIVE SKIP (loud)` block naming the value it lacked and why,
 and `afterAll` prints a `LIVE E2E INCOMPLETE` summary listing every test that
-did not run. Bun counts such an early return as a pass, which is precisely why
+did not run. A real skip is not possible: Bun decides `it.skip` and `it.skipIf`
+while collecting the file, before any discovery test has run, so the only
+run-time option is an early return. Bun counts such an early return as a pass, which is precisely why
 that summary exists — **read it before trusting a green run.** The discovery
 failure that caused it is itself a red test in the same run.
 
@@ -259,7 +265,9 @@ Two resources are written. They are cleaned up differently:
 - **Clients cannot be deleted.** v6 exposes no delete or archive endpoint. The
   full endpoint list has `client/mergeclients`, `client/terminatecontract` and
   `client/suspendcontract`, but nothing that removes a profile. The client is
-  renamed to a `LEFTOVER` marker and its id is printed by `afterAll`. This is a
+  renamed to a `LEFTOVER` marker and its id is printed by `afterAll`. `Client`
+  has an `Active` flag, but no v6 write endpoint sets it, and `updateClient`
+  does not pass it through. This is a
   limitation of the Mindbody v6 API surface, not an oversight.
 - **Appointments are cancelled.** The cleanup test calls the guarded
   `cancelAppointments` tool for this run's appointment and verifies the cancel
@@ -392,10 +400,9 @@ the suite; none is hardcoded as an id.
   `The appointment must start on an active time. (InvalidBookingTime)`: a start
   must also be one of the session type's active session times (for session type
   23, `06:00:00` to `21:00:00` every 30 minutes). The suite reads those from
-  `GET /appointment/activesessiontimes` **directly**, as a discovery aid,
-  because the MCP `getActiveSessionTimes` tool maps each entry as an object
-  while the sandbox returns plain time strings (a `src/` defect; the suite does
-  not assert on that tool).
+  `GET /appointment/activesessiontimes` **directly**, as a discovery aid; the
+  sandbox returns plain time strings there. The suite does not assert on the
+  MCP `getActiveSessionTimes` tool.
 - **Availability includes staff who cannot take the booking.** Some windows
   belong to staff without a pay rate for the service, refused with "The staff
   member is not an instructor for the requested service". Only a booking

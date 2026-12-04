@@ -1,71 +1,3 @@
-/**
- * LIVE end-to-end acceptance tests — opt-in, second tier, real Mindbody API.
- *
- * ── Why this file is not named `*.test.ts` ───────────────────────────────────
- * Bun auto-collects `*.test.ts`, `*_test.ts`, `*.spec.ts` and `*_spec.ts` into a
- * bare `bun test`. This tier must never be picked up by that run: it needs real
- * credentials, it writes records, and it talks to a rate-limited third-party API.
- * The `.e2e.ts` suffix matches none of Bun's patterns, so `bun test` ignores the
- * file entirely and the default suite stays hermetic and fast.
- *
- * Run it deliberately:
- *
- *   bun test ./tests/live/mindbody-live.e2e.ts
- *
- * ── How it differs from tests/e2e-mcp-server.test.ts ────────────────────────
- * Everything mechanical is the same, deliberately: `src/index.ts` is spawned as
- * a real subprocess over STDIO, the MCP SDK client speaks real JSON-RPC to it,
- * and `beforeAll`/`afterAll` own the lifecycle with teardown in `finally`. The
- * single substitution is the API under test — `tests/support/mindbody-stub.ts`
- * here becomes the real Mindbody environment.
- *
- * ── Skip vs fail ────────────────────────────────────────────────────────────
- * See `live-config.ts` for the full policy. In short: exactly two automatic
- * skips ("no credentials", "explicitly disabled"); everything else fails. There
- * is deliberately no third "the network is down, never mind" escape hatch.
- *
- * ── STATUS: RUN AGAINST THE -99 SANDBOX, AUTHENTICATED ─────────────────────
- * This file has been run end to end against the Mindbody `-99` sandbox. The
- * sandbox facts it depends on were learned from those runs and are recorded in
- * tests/live/README.md ("Sandbox facts"). The ones that shape the code below:
- *
- *   - `addClient` requires a birth date on this site (MissingRequiredFields:
- *     Birthday), so the client is created with one.
- *   - Appointment inventory is discovered FROM availability: one
- *     `/appointment/bookableitems` call over the Appointment-type session types,
- *     with no staff or location filter, and staff, session type, location and
- *     start time are all taken from the same returned item. Choosing them
- *     independently lands on combinations with no availability.
- *   - `/appointment/staffappointments` does not return Cancelled appointments,
- *     so "cancelled" is verified as "returned as Cancelled, OR no longer
- *     returned at all, having been returned before the cancel".
- *   - Every date-time Mindbody returns is SITE-local with no offset. The site
- *     time zone is read from `getSites` and every "today" is computed in it;
- *     date-times are compared as strings, never through `new Date`, because
- *     the host running this file need not share the site's zone.
- *   - Only a pricing option tied to the booked appointment's session type can
- *     pay for it. An unfiltered `getServices` leads with a class package, and
- *     checking that out against an appointment fails with
- *     `ServiceDoesNotPayForAppointment`. The checkout therefore uses the service
- *     returned by `getServices` filtered by `sessionTypeIds` + `locationId`.
- *   - `/sale/purchasecontract` refuses the request unless one of CreditCardInfo,
- *     StoredCardInfo, UseDirectDebit or UseAccountCredit is present. Only the
- *     last one is not a payment instrument: it bills the client's account
- *     balance, and the sandbox accepts it against a zero balance. The
- *     `purchaseContract` tool exposes that one and no other, so the test runs
- *     with no card, no bank details and no payment method of any kind.
- *   - `/sale/contracts` lists contracts a location cannot actually sell: on `-99`
- *     9 of the 11 contracts at location 1 answer "Contract <id> cannot be
- *     purchased at location 1". Purchasability is not readable from any field of
- *     the contract, so `purchaseContract` walks the discovered list and keeps the
- *     first one the API accepts; every refusal before it writes nothing.
- *
- * Two Mindbody v6 endpoints in this file declare required parameters that a
- * bare call omits (`LocationId` on `/sale/contracts`, `SessionTypeIds` on
- * `/appointment/bookableitems`, both answering HTTP 400 "<param> is a required
- * parameter."). Their parameters are discovered from the live environment at run
- * time, never hardcoded — see `requireDiscovered`.
- */
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdtempSync, existsSync, readdirSync, rmSync } from 'node:fs';
@@ -78,28 +10,20 @@ import { buildLiveChildEnv, resolveLiveTier, type LiveConfig } from './live-conf
 const SERVER_ENTRY = resolve(__dirname, '../../src/index.ts');
 const BUN_BINARY = process.execPath;
 
-/** Live API calls are slow and the client retries 5xx with 1s+2s+4s backoff. */
 const CALL_TIMEOUT_MS = 60_000;
-/** How many clients the read-only formula note test checks before giving up. */
-const FORMULA_NOTE_CLIENT_SCAN = 40;
-/** Clients getClientSchedule walks before it reports a loud skip (a booking-less site cannot run long). */
-const SCHEDULE_CLIENT_SCAN = 40;
-/** How many clients the read-only purchase history test checks before giving up. */
-const PURCHASE_CLIENT_SCAN = 20;
+const MAX_CLIENTS_SCANNED_FOR_FORMULA_NOTES = 40;
+const MAX_CLIENTS_SCANNED_FOR_BOOKINGS = 40;
+const MAX_CLIENTS_SCANNED_FOR_PURCHASES = 20;
 const CONNECT_TIMEOUT_MS = 60_000;
+const MINDBODY_CLIENT_IDS_PER_REQUEST_CAP = 20;
+const CLIENT_IDS_SPANNING_THREE_BATCHES = 45;
+const SYNTHETIC_BIRTH_DATE_THE_SANDBOX_REQUIRES = '1990-01-01';
+const SCHEDULE_SCAN_LOOKBACK_DAYS = 365;
+const RAW_API_CALL_TIMEOUT_MS = 30_000;
 
-/**
- * A token unique to this run, embedded in every record this suite creates.
- *
- * Two jobs: it makes a leftover record identifiable by eye in the Mindbody UI,
- * and it makes a stale leftover distinguishable from a fresh one. `@example.invalid`
- * is an RFC 2606 reserved TLD that can never resolve, so no mail can be delivered
- * to it even if a sandbox ignores `SendAccountEmails`.
- */
 const RUN_TOKEN = `livee2e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-const TEST_EMAIL = `${RUN_TOKEN}@example.invalid`;
-
-// ── Suite-wide state ──────────────────────────────────────────────────────────
+const UNDELIVERABLE_EMAIL_DOMAIN = 'example.invalid';
+const TEST_EMAIL = `${RUN_TOKEN}@${UNDELIVERABLE_EMAIL_DOMAIN}`;
 
 let decision = resolveLiveTier();
 let config: LiveConfig | null = null;
@@ -109,102 +33,26 @@ let transport: StdioClientTransport | null = null;
 let client: Client | null = null;
 let serverStderr: string[] = [];
 
-/**
- * Live endpoint shapes captured during the read tests, reused by the write tests.
- *
- * Nothing here is hardcoded. Every id is discovered at run time by calling the
- * same read endpoint the corresponding test needs it for, because a literal id
- * captured from one Mindbody environment is meaningless in another — the
- * `-99` sandbox is shared, resettable, and not the only sandbox.
- *
- * ORDERING: the `live tier — service definitions` describe block below is what
- * fills these in, and it is declared before every block that reads them. Bun
- * runs the tests in a file in declaration order, so the values are populated by
- * the time a consumer runs. Consumers still guard with `requireDiscovered`,
- * because a discovery test that failed leaves them null and sending a null to a
- * parameter Mindbody marks required produces a confusing HTTP 400 rather than a
- * clear statement of what went wrong.
- */
 const discovered = {
-  /**
-   * The site's IANA time zone, from `getSites`. Mindbody date-times are
-   * site-local with no offset, so every "today" this file sends is computed in
-   * this zone, not the host's.
-   */
   siteTimeZone: null as string | null,
-  /** Every location id, from `getLocations`; `getContracts` is tried at each. */
   locationIds: null as number[] | null,
-  /**
-   * The location the appointment write tests use. Starts as the first location
-   * and is REPLACED by the location of the bookable slot that
-   * `getBookableItems` discovers, so staff, session type, location and start
-   * time always come from one availability item.
-   */
   locationId: null as number | null,
   staffId: null as number | null,
   sessionTypeId: null as number | null,
-  /**
-   * Every Appointment-type session type, not just one.
-   *
-   * `/appointment/bookableitems` requires `SessionTypeIds` and is only
-   * meaningful for session types that can be booked as appointments; a Class
-   * type id in that list buys nothing. Passing all of them costs one request
-   * and removes the need to guess which of the environment's types is bookable.
-   */
   appointmentSessionTypeIds: null as number[] | null,
-  /** The first service of the UNFILTERED `getServices` read; shape check only. */
-  serviceId: null as number | null,
-  /**
-   * The pricing option that can pay for the booked appointment, from
-   * `getServices` filtered by the booked session type and location. The
-   * checkout must use this, not `serviceId`: on the -99 sandbox the first
-   * unfiltered service is a class package, and Mindbody refuses it with
-   * `ServiceDoesNotPayForAppointment`. Null when the filtered read returns none.
-   */
+  firstUnfilteredServiceId: null as number | null,
   appointmentServiceId: null as number | null,
-  /** That service's price, when the read exposes one; the Comp payment amount. */
   appointmentServicePrice: null as number | null,
-  /** The first custom payment method, from `getCustomPaymentMethods`; the Custom checkout pays with it. */
   customPaymentMethodId: null as number | null,
   contractId: null as number | null,
-  /** The location `contractId` was found at; `purchaseContract` sends it. */
   contractLocationId: null as number | null,
-  /**
-   * EVERY contract id at `contractLocationId`, in the order the API returned
-   * them — not just `contractId`.
-   *
-   * The first contract is not necessarily purchasable there: `-99` lists 11 at
-   * location 1 and refuses 9 of them with "Contract <id> cannot be purchased at
-   * location 1", and no field of the contract says which is which.
-   * `purchaseContract` therefore walks this list and keeps the first the API
-   * accepts. Each refusal writes nothing, so trying one cannot leave a record.
-   */
   contractIds: null as number[] | null,
-  /** Default length in minutes of each session type, from `getSessionTypes`. */
   sessionTypeMinutes: null as Map<number, number> | null,
-  /**
-   * Bookable candidates derived from availability, in the order to try them.
-   * See `getBookableItems discovers…` for how they are built.
-   */
   bookingCandidates: null as BookingCandidate[] | null,
-  /** The start the booking succeeded at (one of the candidates). */
   bookableStart: null as string | null,
-  /**
-   * A second valid start for the same staff member, session type and location,
-   * used as the reschedule target. Null when the environment offers none, in
-   * which case the reschedule test skips loudly rather than "moving" the
-   * appointment to the time it already has.
-   */
   bookableStartAlt: null as string | null,
 };
 
-/**
- * One concrete booking the sandbox's availability says should be accepted.
- *
- * `startDateTime` is an ACTIVE SESSION TIME inside an availability window, not
- * the window's own start (see `getBookableItems discovers…`). `alternativeStart`
- * is another such time for the same staff, session type and location.
- */
 interface BookingCandidate {
   staffId: number;
   sessionTypeId: number;
@@ -213,47 +61,16 @@ interface BookingCandidate {
   alternativeStart: string | null;
 }
 
-/**
- * The contract this run bought, and the id of the ClientContract it created.
- *
- * Nothing in v6 deletes or archives a ClientContract, so this is a leftover on
- * the LEFTOVERS banner — alongside the client, which is itself undeletable. Null
- * when `purchaseContract` did not run or did not commit.
- */
 let purchasedContract: { contractId: number; clientContractId: number } | null = null;
 
 let createdClientId: string | null = null;
 let createdAppointmentId: number | null = null;
-/** The start time the appointment was booked at, before any reschedule. */
 let createdAppointmentStart: string | null = null;
 
-/**
- * How the appointment cleanup ended, for the LEFTOVERS banner.
- *
- *   cancelled -> the guarded `cancelAppointments` tool cancelled it; nothing to purge.
- *   leftover  -> it could not be cancelled (see `reason`) and was re-noted instead.
- *   null      -> cleanup never ran or failed; treat the id as a leftover.
- */
 let appointmentCleanup: { outcome: 'cancelled' | 'leftover'; reason?: string } | null = null;
 
-/**
- * Tests that returned early this run because a required input was unavailable.
- *
- * Surfaced by name in `afterAll`, so a run cannot finish quietly having tested
- * less than it appears to.
- */
 const loudSkips: string[] = [];
 
-// ── Reporting ─────────────────────────────────────────────────────────────────
-
-/**
- * A banner, printed before any test runs.
- *
- * Bun prints nothing for a skipped test beyond a `(skip)` marker, and a bare
- * `bun test` never sees this file at all. Without this line, "the live tier
- * skipped" and "the live tier passed" are indistinguishable in a CI log, which is
- * exactly the confusion this tier must not create.
- */
 console.log(
   [
     '',
@@ -270,17 +87,6 @@ console.log(
   ].join('\n')
 );
 
-/**
- * `it` that degrades according to the environment decision.
- *
- *   run     -> a normal test
- *   skip    -> `it.skip`, so Bun reports it as skipped, with the reason printed
- *   refuse  -> a FAILING test carrying the configuration error
- *
- * `refuse` deliberately does not skip. A SiteId pointing at a live business is a
- * misconfiguration someone must fix; silently skipping it would leave a red flag
- * looking like a green light.
- */
 function itLive(name: string, fn: () => void | Promise<unknown>, timeout = CALL_TIMEOUT_MS) {
   if (decision.kind === 'run') {
     return it(name, fn, timeout);
@@ -293,22 +99,14 @@ function itLive(name: string, fn: () => void | Promise<unknown>, timeout = CALL_
   return it.skip(name, fn);
 }
 
-/**
- * Record a test that returned early this run, and say so where it cannot be
- * missed: a multi-line block at the point of the skip, and a named entry in the
- * `afterAll` summary.
- *
- * `lines[0]` is the reason proper; the rest is supporting detail. Both are
- * printed, indented, and never contain a credential value.
- */
-function announceLoudSkip(name: string, lines: string[]): void {
-  loudSkips.push(`${name} — ${lines[0]}`);
+function announceLoudSkip(name: string, lines: [reason: string, ...detail: string[]]): void {
+  const [reason] = lines;
+  loudSkips.push(`${name} — ${reason}`);
   console.log(
     `\n LIVE SKIP (loud) — "${name}"\n` + lines.map((line) => `   ${line}`).join('\n') + '\n'
   );
 }
 
-/** Was `name` skipped this run, by `requireDiscovered` or `announceLoudSkip`? */
 function wasLoudlySkipped(name: string): boolean {
   return loudSkips.some((entry) => entry.startsWith(`${name} — `));
 }
@@ -317,40 +115,19 @@ const ADD_APPOINTMENT_TEST = 'addAppointment books a slot that is then readable 
 const SESSION_TYPE_CHANGE_TEST = 'updateAppointment changes an arrived appointment\'s session type and restores it';
 const DRY_RUN_TEST = 'updateAppointment test=true validates a notes change and leaves the appointment unchanged';
 
-/**
- * `/appointment/bookableitems` discovery parameters. Up to this many
- * Appointment-type session types are sent (the -99 sandbox has ~66; the first
- * 15 already return over a hundred availabilities), starting this many
- * site-local days out, across this many days.
- */
 const BOOKABLE_SESSION_TYPE_LIMIT = 15;
 const BOOKABLE_START_OFFSET_DAYS = 2;
 const BOOKABLE_WINDOW_DAYS = 14;
 
-/** How many distinct staff/session type/location candidates addAppointment may try. */
 const MAX_BOOKING_CANDIDATES = 8;
 
-/** Other session types the session type change test tries before skipping loudly. */
 const MAX_SESSION_TYPE_CHANGE_ATTEMPTS = 6;
 
-/**
- * Mindbody refusals of an addAppointment REQUEST that availability cannot
- * predict, so the booking test moves on to the next candidate. Nothing is
- * written when either is returned. Every other refusal is a failure.
- */
 const BOOKING_REFUSALS_TO_SKIP_PAST = [
   /InvalidBookingTime/,
   /not an instructor for the requested service/i,
 ];
 
-/**
- * Gate a test on the appointment this run booked.
- *
- * Same split as the original cleanup test: if `addAppointment` was itself
- * loudly skipped (no bookable slot discovered), this test has nothing to act on
- * and skips loudly too, rather than manufacturing a second, misleading red. If
- * `addAppointment` FAILED, that is a real failure and stays one here.
- */
 function requireCreatedAppointment(name: string): boolean {
   if (createdAppointmentId !== null) return true;
   if (wasLoudlySkipped(ADD_APPOINTMENT_TEST)) {
@@ -366,15 +143,6 @@ function requireCreatedAppointment(name: string): boolean {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/**
- * The wall-clock date-time in `timeZone`, `offsetDays` from now, formatted the
- * way Mindbody formats site-local date-times: `YYYY-MM-DDTHH:MM:SS`, no offset.
- *
- * Computed with `Intl` in the SITE's zone because this host's zone is
- * irrelevant to Mindbody: on the development machine the host is
- * Asia/Hong_Kong and the sandbox is America/Los_Angeles, 15 hours apart, so a
- * host-local "today" can be the site's tomorrow.
- */
 function siteLocalDateTime(timeZone: string, offsetDays = 0): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone,
@@ -390,12 +158,10 @@ function siteLocalDateTime(timeZone: string, offsetDays = 0): string {
   return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}:${part('second')}`;
 }
 
-/** The site-local calendar date `offsetDays` from now, as `YYYY-MM-DD`. */
 function siteLocalDate(timeZone: string, offsetDays = 0): string {
   return siteLocalDateTime(timeZone, offsetDays).slice(0, 10);
 }
 
-/** The discovered site zone; only called once a slot (and so the zone) is known. */
 function siteZone(): string {
   if (!discovered.siteTimeZone) {
     throw new Error('The site time zone was not discovered; see the getSites failure earlier in this run.');
@@ -403,40 +169,16 @@ function siteZone(): string {
   return discovered.siteTimeZone;
 }
 
-/**
- * Two Mindbody date-times name the same site-local wall-clock time.
- *
- * Both sides are site-local strings with no offset, so they are compared as
- * strings (to the second) rather than parsed: `new Date` would read them in
- * THIS host's zone and the comparison would depend on where the suite runs.
- */
 function sameLocalDateTime(a: unknown, b: unknown): boolean {
   return typeof a === 'string' && typeof b === 'string' && a.slice(0, 19) === b.slice(0, 19);
 }
 
-/**
- * How far either side of "today" (site-local) the read-backs look. Explicit,
- * rather than the tool's default window, because the booked slot is chosen
- * days ahead and a reschedule can move it later still.
- */
-/** Minutes since midnight of a `YYYY-MM-DDTHH:MM…` site-local string. */
 function minutesOfDay(dateTime: string): number {
   const hours = Number(dateTime.slice(11, 13));
   const minutes = Number(dateTime.slice(14, 16));
   return hours * 60 + minutes;
 }
 
-/**
- * The active session times (`HH:MM:SS`, site-local) a session type may start
- * at, from `GET /appointment/activesessiontimes`.
- *
- * Read RAW rather than through the MCP `getActiveSessionTimes` tool, and only
- * as a discovery aid: the -99 sandbox returns `ActiveSessionTimes` as a list of
- * time STRINGS (and `SessionTypeActiveSessionTimes` per type), while the tool
- * maps each entry as an object with `Id` and per-day fields, so through MCP
- * every value comes back undefined. That is a defect in src/, reported rather
- * than worked around there; this read does not assert on the tool at all.
- */
 async function fetchActiveSessionTimes(sessionTypeId: number): Promise<string[]> {
   const response = await rawApiCall(
     `/appointment/activesessiontimes?SessionTypeIds=${sessionTypeId}&ScheduleType=Appointment&Limit=200`,
@@ -461,13 +203,6 @@ async function fetchActiveSessionTimes(sessionTypeId: number): Promise<string[]>
 const READBACK_DAYS_BEFORE = 1;
 const READBACK_DAYS_AFTER = 30;
 
-/**
- * Look the created appointment up through `getStaffAppointments`, returning the
- * row or `undefined` if the lookup does not return it.
- *
- * The -99 sandbox's lookup HIDES cancelled appointments (see README "Sandbox
- * facts"), so `undefined` here is meaningful only next to a read that found it.
- */
 async function findCreatedAppointment(): Promise<any | undefined> {
   const zone = siteZone();
   const readBack = await callTool('getStaffAppointments', {
@@ -480,15 +215,6 @@ async function findCreatedAppointment(): Promise<any | undefined> {
   return readBack.appointments.find((appointment: any) => appointment.id === createdAppointmentId);
 }
 
-/**
- * Read the created appointment back through `getStaffAppointments`, requiring
- * that it is returned.
- *
- * Every assertion about appointment state in this file goes through this read,
- * not through the echo of the write that changed it. Because the lookup hides
- * cancelled rows, presence is itself evidence the appointment is NOT cancelled;
- * the guard tests rely on that as well as on the status.
- */
 async function readBackCreatedAppointment(): Promise<any> {
   const row = await findCreatedAppointment();
   expect(
@@ -499,45 +225,15 @@ async function readBackCreatedAppointment(): Promise<any> {
   return row;
 }
 
-/** Statuses after which an appointment no longer holds a slot. */
 const CANCELLED_STATUSES = ['Cancelled', 'LateCancelled'];
 
-/**
- * Refuse to make a call that has no valid value for a parameter Mindbody
- * documents as REQUIRED.
- *
- * ── Why this exists ─────────────────────────────────────────────────────────
- * Mindbody v6 answers a missing required parameter with HTTP 400 and a message
- * like "LocationId is a required parameter." That is a *caller* error, not a
- * product defect. Two endpoints used by this tier have such parameters, both
- * confirmed against the spec (docs/openapi.json) and against the live API:
- *
- *   GET /sale/contracts             requires `LocationId`
- *   GET /appointment/bookableitems  requires `SessionTypeIds`
- *
- * If a discovery test failed, the dependent test would otherwise send
- * `{"sessionTypeIds":[null]}`, get a 400, and `callTool` would report it as a
- * failure of the server — a red suite for the wrong reason, pointing at code
- * that is not the problem. That is the specific outcome this guards against.
- *
- * ── Why it prints instead of skipping ────────────────────────────────────────
- * `it.skip` / `it.skipIf` are evaluated while the file is being COLLECTED, which
- * in Bun happens before any test body has run — so the value is not known yet
- * and a decision cannot be deferred to run time. Returning early is the only
- * run-time option, and Bun counts an early return as a pass. To stop that pass
- * reading as coverage, `announceLoudSkip` prints and records it.
- *
- * The branch should be unreachable on a healthy environment: if a discovered
- * value is missing, the discovery test that would have produced it has already
- * failed loudly, and the summary at the end names both.
- */
+function carriesNoIdToSend(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  return Array.isArray(value) && value.length === 0;
+}
+
 function requireDiscovered(name: string, keys: Array<keyof typeof discovered>): boolean {
-  const missing = keys.filter((key) => {
-    const value = discovered[key];
-    if (value === null || value === undefined) return true;
-    // An empty array is as useless as a null: it carries no id to send.
-    return Array.isArray(value) && value.length === 0;
-  });
+  const missing = keys.filter((key) => carriesNoIdToSend(discovered[key]));
 
   if (missing.length === 0) return true;
 
@@ -554,8 +250,6 @@ function requireDiscovered(name: string, keys: Array<keyof typeof discovered>): 
   return false;
 }
 
-// ── Result helpers ────────────────────────────────────────────────────────────
-
 function resultText(result: object): string {
   const content = (result as { content?: unknown }).content as Array<{ type: string; text?: string }>;
   if (!Array.isArray(content)) return '';
@@ -566,14 +260,6 @@ function resultJson(result: object): any {
   return JSON.parse(resultText(result));
 }
 
-/**
- * Call a tool and fail loudly on any error result.
- *
- * This is where the FAIL policy is enforced mechanically: an unexpected upstream
- * response arrives as `isError: true` with Mindbody's error envelope in the text,
- * and it becomes a thrown Error here. There is no path by which a broken call
- * turns into a pass.
- */
 async function callTool(name: string, args: Record<string, unknown> = {}): Promise<any> {
   if (!client) throw new Error('MCP client is not connected; the live tier did not start.');
   const result = await client.callTool({ name, arguments: args });
@@ -589,22 +275,13 @@ async function callTool(name: string, args: Record<string, unknown> = {}): Promi
   return resultJson(result);
 }
 
-/**
- * A raw HTTP call to the live API from the test process.
- *
- * Used only where the MCP surface cannot show what happened — currently the
- * `/usertoken/issue` probe, whose entire purpose is to report what the sandbox
- * does with a user-token request. It sends the same headers `src/api/auth.ts`
- * sends. Response text is returned to the caller; credential values are never
- * placed in a log line.
- */
 async function rawApiCall(
   path: string,
   init: { method: string; headers: Record<string, string>; body?: string } | null
 ): Promise<{ status: number; body: any; text: string }> {
   if (!config) throw new Error('Live tier is not configured.');
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30_000);
+  const timer = setTimeout(() => controller.abort(), RAW_API_CALL_TIMEOUT_MS);
   try {
     const response = await fetch(`${config.apiUrl}${path}`, {
       method: init?.method ?? 'GET',
@@ -625,35 +302,25 @@ async function rawApiCall(
   }
 }
 
-/**
- * Tear a connection down promptly.
- *
- * Mirrors tests/e2e-mcp-server.test.ts: the server does not exit on stdin EOF in
- * STDIO mode, so signalling first turns a 2-second close into an immediate one
- * and guarantees no orphaned process.
- */
-async function shutdownConnection(closingClient: Client, closingTransport: StdioClientTransport) {
-  const pid = closingTransport.pid;
-  if (pid) {
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch {
-      // Already gone.
-    }
+function sendSigtermIfRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 'SIGTERM');
+    return true;
+  } catch {
+    return false;
   }
-  await closingClient.close();
 }
 
-// ── Lifecycle ─────────────────────────────────────────────────────────────────
+async function shutdownConnection(closingClient: Client, closingTransport: StdioClientTransport) {
+  const pid = closingTransport.pid;
+  if (pid) sendSigtermIfRunning(pid);
+  await closingClient.close();
+}
 
 beforeAll(async () => {
   if (decision.kind !== 'run') return;
   config = decision.config;
 
-  // An empty scratch dir is the subprocess's cwd and HOME. Because it holds no
-  // `.env`, neither Bun's loader nor `dotenv.config()` in src/index.ts can find
-  // the repo's credentials, while module resolution still walks up to the repo's
-  // node_modules.
   scratchDir = mkdtempSync(join(tmpdir(), 'mindbody-mcp-live-'));
 
   childEnv = buildLiveChildEnv(config, scratchDir);
@@ -680,17 +347,13 @@ beforeAll(async () => {
 afterAll(async () => {
   try {
     if (client && transport) {
-      await shutdownConnection(client, transport);
+      await shutdownConnection(client, transport).catch(() => undefined);
     }
-  } catch {
-    // The transport may already be gone.
   } finally {
     if (scratchDir) {
       rmSync(scratchDir, { recursive: true, force: true });
     }
     if (decision.kind === 'run') {
-      // Report anything this run could not clean up, by ID, so a human can purge
-      // it in the Mindbody UI. Never printed when the run skipped or refused.
       const appointmentLine =
         createdAppointmentId === null
           ? 'none'
@@ -707,12 +370,8 @@ afterAll(async () => {
             `${purchasedContract.contractId}) — active auto-pay on the client above; no delete in v6`
       );
       console.log('   Clients have no delete endpoint in Mindbody API v6, so the client is always a leftover.');
-      console.log('   See the cleanup notes in tests/live/mindbody-live.e2e.ts.\n');
+      console.log('   See "Cleanup" in tests/live/README.md.\n');
 
-      // A green tally is not the same as full coverage: `requireDiscovered`
-      // returns early rather than sending a request Mindbody would reject, and
-      // Bun counts an early return as a pass. Names are listed here so that the
-      // shortfall is impossible to miss at the end of a long log.
       if (loudSkips.length > 0) {
         console.log(` LIVE E2E INCOMPLETE — ${loudSkips.length} test(s) did not run:`);
         for (const entry of loudSkips) {
@@ -725,19 +384,13 @@ afterAll(async () => {
   }
 });
 
-// ── 1. The decision itself ────────────────────────────────────────────────────
-
 describe('live tier — configuration', () => {
   itLive('ran against the sandbox SiteId and never inherited production credentials', () => {
     if (decision.kind !== 'run') return;
 
-    // The SiteId guard in live-config.ts already refused anything else, so
-    // reaching this assertion means the child was pointed at the sandbox.
     expect(config!.siteId).toBe('-99');
     expect(childEnv.MINDBODY_SITE_ID).toBe('-99');
 
-    // The child env is built from scratch, so no `MINDBODY_*` variable the test
-    // process holds can reach a subprocess that writes to a live API.
     const inherited = Object.keys(process.env).filter((key) => key.startsWith('MINDBODY_'));
     for (const key of inherited) {
       if (childEnv[key] === undefined) continue;
@@ -750,7 +403,6 @@ describe('live tier — configuration', () => {
       ]).toContain(childEnv[key]);
     }
 
-    // And the subprocess has no `.env` within reach of its cwd.
     expect(existsSync(join(scratchDir!, '.env'))).toBe(false);
     expect(readdirSync(scratchDir!).filter((entry) => entry.startsWith('.env'))).toEqual([]);
   });
@@ -764,10 +416,6 @@ describe('live tier — configuration', () => {
   });
 
   itLive('the Mindbody environment is reachable from this host', async () => {
-    // The single most important gate in this file. The sandbox accepts requests
-    // only from allow-listed IP addresses, and everything below fails confusingly
-    // if the host is not on that list. This test turns that into one clear,
-    // unmissable failure with the actual reason attached.
     const response = await rawApiCall('/site/locations', {
       method: 'GET',
       headers: {
@@ -793,8 +441,6 @@ describe('live tier — configuration', () => {
   });
 });
 
-// ── 2. User token flow ────────────────────────────────────────────────────────
-
 describe('live tier — user token flow', () => {
   itLive('POST /usertoken/issue — reports what the environment actually does', async () => {
     const response = await rawApiCall('/usertoken/issue', {
@@ -812,7 +458,6 @@ describe('live tier — user token flow', () => {
 
     const tokenIssued = typeof response.body?.AccessToken === 'string' && response.body.AccessToken.length > 0;
 
-    // Never print the token itself. The shape and the status are the finding.
     console.log(
       `\n LIVE user-token probe: HTTP ${response.status}, ` +
         `token ${tokenIssued ? 'ISSUED' : 'NOT issued'}` +
@@ -820,25 +465,13 @@ describe('live tier — user token flow', () => {
         '\n'
     );
 
-    // Both outcomes are legitimate and both are recorded, but a 5xx or a 404 is
-    // neither of them: it means the endpoint or the environment is broken.
     if (response.status >= 500) {
       throw new Error(`POST /usertoken/issue returned HTTP ${response.status}: ${response.text.slice(0, 500)}`);
     }
     expect([200, 400, 401, 403]).toContain(response.status);
   });
 
-  itLive('the server uses a user token when one is issued, and fails closed when not', async () => {
-    // Any real API call forces `mindbodyAuth.getAuthHeaders()` to run, which is
-    // where the token is acquired and attached (or where the fallback is logged).
-    // `getClientVisits` is not cached, so this always produces an HTTP request,
-    // and it is the first API call this server instance makes.
-    //
-    // The probe client id was never created, so Mindbody answers it with
-    // `ClientNotFound`. That is the point: a ClientNotFound can only come back
-    // from a request that was AUTHENTICATED and reached the client data layer.
-    // An auth problem would answer DeniedAccess / 401 / 403 instead, and is
-    // still a failure here. Any other error is also still a failure.
+  itLive('the server uses a user token when one is issued, and fails closed when not: an unknown client id is answered ClientNotFound, which only an authenticated request gets', async () => {
     const probeArgs = {
       clientId: `${RUN_TOKEN}-probe`,
       startDate: '2020-01-01',
@@ -857,40 +490,31 @@ describe('live tier — user token flow', () => {
       }
       expect(probeText).not.toMatch(/DeniedAccess|Unauthori[sz]ed|\b401\b|\b403\b/);
     } else {
-      // A sandbox that answers an unknown id with an empty list is also an
-      // authenticated answer; it must still be well formed.
       expect(Array.isArray(resultJson(probe).visits)).toBe(true);
     }
 
-    // `src/api/auth.ts` fails closed: a refused token is a tool error ("user token
-    // request failed"), which the ClientNotFound check above rejects. Reaching this
-    // point means the probe was authenticated with a user token.
     console.log(` LIVE auth path: user token attached (getClientVisits probe: ${probe.isError ? 'ClientNotFound' : 'well-formed empty answer'})\n`);
 
-    // The server must still be serving requests.
-    const afterAuth = await callTool('getLocations', {});
-    expect(Array.isArray(afterAuth.locations)).toBe(true);
+    const stillServing = await callTool('getLocations', {});
+    expect(Array.isArray(stillServing.locations)).toBe(true);
   });
 });
 
-// ── 3. Clients: read, write, verify, clean up ─────────────────────────────────
-
 describe('live tier — clients', () => {
   itLive('getClients returns a well-formed collection', async () => {
-    const result = await callTool('getClients', { searchText: RUN_TOKEN });
-    // Pre-write: this run's marker cannot exist yet, so an empty result is the
-    // correct shape and proves the search filter was actually applied.
-    expect(Array.isArray(result.clients)).toBe(true);
-    expect(result.clients).toHaveLength(0);
-    expect(typeof result.totalClients).toBe('number');
+    const searchBeforeThisRunWroteAnything = await callTool('getClients', { searchText: RUN_TOKEN });
+    expect(Array.isArray(searchBeforeThisRunWroteAnything.clients)).toBe(true);
+    expect(searchBeforeThisRunWroteAnything.clients).toHaveLength(0);
+    expect(typeof searchBeforeThisRunWroteAnything.totalClients).toBe('number');
   });
 
   itLive('getClients batches more than 20 clientIds and returns every one', async () => {
-    // Read-only. Production refuses more than 20 ClientIds per request; the tool
-    // must batch, so the caller never sees that cap.
     const all = await callTool('getClients', {});
-    const ids: string[] = [...new Set<string>(all.clients.map((c: { id: unknown }) => String(c.id)))].slice(0, 45);
-    expect(ids.length).toBeGreaterThan(20);
+    const ids: string[] = [...new Set<string>(all.clients.map((c: { id: unknown }) => String(c.id)))].slice(
+      0,
+      CLIENT_IDS_SPANNING_THREE_BATCHES
+    );
+    expect(ids.length).toBeGreaterThan(MINDBODY_CLIENT_IDS_PER_REQUEST_CAP);
 
     const result = await callTool('getClients', { clientIds: ids });
     const returned = result.clients.map((c: { id: unknown }) => String(c.id));
@@ -904,11 +528,7 @@ describe('live tier — clients', () => {
       firstName: 'LiveE2E',
       lastName: RUN_TOKEN,
       email: TEST_EMAIL,
-      // The -99 sandbox rejects a client without one:
-      //   "The following are required: Birthday (Code: MissingRequiredFields)".
-      // A fixed, obviously synthetic date; it carries no information.
-      birthDate: '1990-01-01',
-      // No mail can be delivered to a .invalid domain regardless, but be explicit.
+      birthDate: SYNTHETIC_BIRTH_DATE_THE_SANDBOX_REQUIRES,
       sendAccountEmails: false,
     });
 
@@ -917,8 +537,6 @@ describe('live tier — clients', () => {
     expect(created.client.id).toBeTruthy();
     createdClientId = String(created.client.id);
 
-    // Read back by id — the assertion that matters, rather than the write's own
-    // echo of its input.
     const readBack = await callTool('getClients', { clientIds: [createdClientId] });
     expect(readBack.clients).toHaveLength(1);
     expect(readBack.clients[0]).toMatchObject({
@@ -929,18 +547,6 @@ describe('live tier — clients', () => {
   });
 
   itLive('cleanup: marks the created client as a leftover, because v6 has no delete', async () => {
-    // ── Cleanup honesty note ───────────────────────────────────────────────
-    // Mindbody Public API v6 exposes NO way to delete or archive a client. The
-    // full endpoint list (docs/openapi.json) contains `client/mergeclients`,
-    // `client/terminatecontract` and `client/suspendcontract`, but nothing that
-    // removes a client profile; `Client` has an `Active` flag but the v6 write
-    // endpoints do not expose a way to set it, and `updateClient` in this server
-    // does not pass it through either.
-    //
-    // So the client is NOT deleted. It is renamed to an unmistakable leftover
-    // marker and its id is printed by afterAll, so a human can purge it in the
-    // Mindbody UI in one search. This is a real limitation of the API surface,
-    // not a gap in the test, and it is stated rather than papered over.
     if (!createdClientId) {
       throw new Error('No client was created, so there is nothing to clean up. See the earlier failure.');
     }
@@ -957,10 +563,8 @@ describe('live tier — clients', () => {
 
   itLive('getClientFormulaNotes reads a client\'s formula notes, read-only', async () => {
     const name = "getClientFormulaNotes reads a client's formula notes, read-only";
-    // Read-only: the server exposes no way to add a note, so walk existing
-    // clients until one has notes. Bounded so a noteless site cannot run long.
     const clients = await callTool('getClients', {});
-    const candidates = clients.clients.slice(0, FORMULA_NOTE_CLIENT_SCAN);
+    const candidates = clients.clients.slice(0, MAX_CLIENTS_SCANNED_FOR_FORMULA_NOTES);
     let found: { clientId: string; result: any } | undefined;
     for (const candidate of candidates) {
       const result = await callTool('getClientFormulaNotes', { clientId: String(candidate.id) });
@@ -989,16 +593,13 @@ describe('live tier — clients', () => {
       `\n LIVE formula notes: client ${found.clientId} has ${found.result.totalFormulaNotes} ` +
         `(first note id ${found.result.formulaNotes[0].id}).\n`
     );
-  }, FORMULA_NOTE_CLIENT_SCAN * CALL_TIMEOUT_MS);
+  }, MAX_CLIENTS_SCANNED_FOR_FORMULA_NOTES * CALL_TIMEOUT_MS);
 
   itLive("getClientSchedule lists a client's bookings as flat, typed rows, read-only", async () => {
     const name = "getClientSchedule lists a client's bookings as flat, typed rows, read-only";
-    // Read-only. The default window (today through 30 days out) may be empty
-    // for every sandbox client, so the scan starts a year back to find a client
-    // with bookings and exercise the field mapping on real rows.
-    const yearBack = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const yearBack = new Date(Date.now() - SCHEDULE_SCAN_LOOKBACK_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const clients = await callTool('getClients', {});
-    const candidates = clients.clients.slice(0, SCHEDULE_CLIENT_SCAN);
+    const candidates = clients.clients.slice(0, MAX_CLIENTS_SCANNED_FOR_BOOKINGS);
     expect(candidates.length).toBeGreaterThan(0);
 
     const byDefault = await callTool('getClientSchedule', { clientId: String(candidates[0].id) });
@@ -1038,14 +639,12 @@ describe('live tier — clients', () => {
       `\n LIVE client schedule: client ${found.clientId} has ${found.result.totalBookings} booking(s) since ${yearBack} ` +
         `(${counts.join(', ')}); default window for client ${candidates[0].id}: ${byDefault.totalBookings}.\n`
     );
-  }, (SCHEDULE_CLIENT_SCAN + 2) * CALL_TIMEOUT_MS);
+  }, (MAX_CLIENTS_SCANNED_FOR_BOOKINGS + 2) * CALL_TIMEOUT_MS);
 
   itLive('getClientPurchases reads a client\'s purchase history and one sale back by saleId, read-only', async () => {
     const name = "getClientPurchases reads a client's purchase history and one sale back by saleId, read-only";
-    // Read-only: walk existing clients until one has a purchase in the default
-    // window (365 days through today, site zone). Bounded like the formula notes scan.
     const clients = await callTool('getClients', {});
-    const candidates = clients.clients.slice(0, PURCHASE_CLIENT_SCAN);
+    const candidates = clients.clients.slice(0, MAX_CLIENTS_SCANNED_FOR_PURCHASES);
     let found: { clientId: string; result: any } | undefined;
     for (const candidate of candidates) {
       const result = await callTool('getClientPurchases', { clientId: String(candidate.id) });
@@ -1067,31 +666,31 @@ describe('live tier — clients', () => {
     for (const purchase of found.result.purchases) {
       expect(typeof purchase.accountPayment).toBe('boolean');
       if (purchase.sale) {
-        // Site-local, no offset: the UTC time of day is converted (D-11).
         expect(purchase.sale.saleDateTime).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
-        expect(purchase.sale.saleDateTime.endsWith('Z')).toBe(false);
+        expect(
+          purchase.sale.saleDateTime.endsWith('Z'),
+          'D-11: saleDateTime is site-local, its UTC time of day converted'
+        ).toBe(false);
         expect(Array.isArray(purchase.sale.purchasedItems)).toBe(true);
         expect(Array.isArray(purchase.sale.payments)).toBe(true);
       }
     }
 
-    // The duplicate-checkout check and the read-back: a one-day window on the
-    // sale's own date, narrowed by saleId, returns that sale.
     const target = found.result.purchases.find((p: any) => Number.isInteger(p.sale?.id));
     const day = target.sale.saleDateTime.slice(0, 10);
-    const one = await callTool('getClientPurchases', {
+    const oneDayReadBySaleId = await callTool('getClientPurchases', {
       clientId: found.clientId,
       startDate: day,
       endDate: day,
       saleId: target.sale.id,
     });
-    expect(one.totalPurchases).toBeGreaterThan(0);
-    for (const purchase of one.purchases) expect(purchase.sale?.id).toBe(target.sale.id);
+    expect(oneDayReadBySaleId.totalPurchases).toBeGreaterThan(0);
+    for (const purchase of oneDayReadBySaleId.purchases) expect(purchase.sale?.id).toBe(target.sale.id);
     console.log(
       `\n LIVE purchases: client ${found.clientId} has ${found.result.totalPurchases} in the default window; ` +
-        `sale ${target.sale.id} on ${day} reads back ${one.totalPurchases} record(s).\n`
+        `sale ${target.sale.id} on ${day} reads back ${oneDayReadBySaleId.totalPurchases} record(s).\n`
     );
-  }, (PURCHASE_CLIENT_SCAN + 2) * CALL_TIMEOUT_MS);
+  }, (MAX_CLIENTS_SCANNED_FOR_PURCHASES + 2) * CALL_TIMEOUT_MS);
 
   itLive('getClientFormulaNotes with neither id is refused', async () => {
     if (!client) throw new Error('MCP client is not connected; the live tier did not start.');
@@ -1266,7 +865,7 @@ describe('live tier — service definitions', () => {
     expect(Array.isArray(result.services)).toBe(true);
     expect(typeof result.totalServices).toBe('number');
     if (result.services.length > 0) {
-      discovered.serviceId = result.services[0].id;
+      discovered.firstUnfilteredServiceId = result.services[0].id;
       expect(typeof result.services[0].id).toBe('number');
       expect(typeof result.services[0].name).toBe('string');
     }
