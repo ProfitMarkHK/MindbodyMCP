@@ -1,32 +1,3 @@
-/**
- * cancelClientBooking: turn "this client, this booking, now" into the one
- * correct cancel write, late or normal.
- *
- * The resolver owns the decision and none of the writing. It finds the booking
- * on the client's schedule (`getClientScheduleTool`), picks late or normal from
- * the late-cancel window that applies to it (`src/utils/lateCancel.ts`), and hands
- * the write to the existing guarded tool for the booking's kind:
- *
- *   appointment -> cancelAppointmentsTool      (POST /appointment/updateappointment)
- *   enrollment  -> cancelEnrollmentVisitsTool  (POST /class/removeclientfromclass, VisitId)
- *   class       -> removeClientFromClassTool   (POST /class/removeclientfromclass, ClassId)
- *   waitlist    -> refused: a waitlist entry is not a seat
- *
- * So ownership, status, timezone and all-or-nothing guards stay in one place:
- * each delegate re-checks the booking before it writes, whether the resolver
- * called it or an MCP client called it directly. For classes that is
- * removeClientFromClassTool's upcoming-class lookup and its seat-state check
- * (`seatState`), the same one this resolver's own pre-filter uses.
- * The resolver never calls a write endpoint itself: it passes the delegate a
- * client that records the POST it sends, which is how `receipt.request` is the
- * exact body. The POST is never retried. When it fails, the schedule is read
- * once more and the outcome says whether the booking is gone.
- *
- * `observeBalance: true` adds `impact` next to `receipt` (issue #26): the
- * paying service's `Remaining` and the account balance, read before and after
- * the write (`src/tools/cancelImpact.ts`). It never changes the write path or
- * the outcome: a failed read only makes `impact.observed` false.
- */
 import type { AxiosRequestConfig } from 'axios';
 import { mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import type { PostPath } from '../api/specPaths.js';
@@ -58,74 +29,50 @@ export type CancelDelegate = 'cancelAppointments' | 'cancelEnrollmentVisits' | '
 
 export interface CancelClientBookingRequest {
   clientId: string;
-  /** Exactly one of these four locates the booking. */
   classId?: number;
   appointmentId?: number;
   visitId?: number;
-  /** Site-local `YYYY-MM-DDTHH:MM[:SS]`, no offset, as Mindbody returns it. */
   startDateTime?: string;
-  /** Narrows a `startDateTime` match to one class schedule. Only with `startDateTime`. */
   classScheduleId?: number;
   sendEmail?: boolean;
-  /** Omitted: the resolver decides. `true`: refused outside the window. `false`: normal cancel. */
   lateCancel?: boolean;
-  /** Read the paying service's Remaining and the account balance before and after the write. Default false. */
   observeBalance?: boolean;
 }
 
-/** How late vs normal was chosen. */
 export interface CancelDecision {
   mode: CancelMode;
-  /** The caller's `lateCancel`, unchanged; undefined when omitted. */
   requested?: boolean;
-  /** The window that applied, in hours; undefined when none did. */
   windowHours?: number;
-  /** Where `windowHours` came from: MINDBODY_LATE_CANCEL_WINDOW_HOURS or a MINDBODY_LATE_CANCEL_WINDOW_RULES entry. */
   windowSource?: string;
-  /** From the decision instant to the booking's start, site zone. */
   hoursUntilStart: number;
   reason: string;
 }
 
-/** What was sent to Mindbody and what came back. The receipt is the record. */
 export interface CancelReceipt {
   tool: CancelDelegate;
-  /** The POST path. Undefined when the delegate refused before writing. */
   endpoint?: string;
-  /** The exact POST body. Undefined when nothing was sent. */
   request?: Record<string, unknown>;
-  /** Mindbody's response body, when the POST succeeded. */
   response?: unknown;
-  /** The POST's error message, when it failed. */
   error?: string;
-  /** ISO instant the POST was sent. */
   sentAt?: string;
-  /** The delegate tool's own return value, unchanged. */
   toolResult: unknown;
 }
 
-/** The one schedule re-read after a failed POST. */
 export interface CancelReconcile {
   readAt: string;
-  /** The booking's row as re-read; null when it is no longer on the schedule. */
   booking: ClientBooking | null;
-  /** Set when the re-read itself failed (outcome `unknown`). */
   error?: string;
 }
 
 export interface CancelClientBookingResult {
   success: boolean;
   outcome: CancelOutcome;
-  /** Undefined only when refused before the booking was resolved. */
   mode?: CancelMode;
-  /** The resolved booking. */
   booking?: ClientBooking;
-  /** On a refused resolution: the rows the locator matched, so the caller can choose. */
   candidates?: ClientBooking[];
   decision?: CancelDecision;
   receipt?: CancelReceipt;
   reconcile?: CancelReconcile;
-  /** Only with `observeBalance: true`, once the write was attempted or refused by the delegate. */
   impact?: CancelImpact;
   message: string;
 }
@@ -138,11 +85,6 @@ interface PostRecord {
   error?: string;
 }
 
-/**
- * `inner` with only `post` overridden to record each body and result; errors
- * are rethrown. Every other method is inherited through the prototype, so
- * reads go through `inner` untouched.
- */
 function recordingClient(inner: IMindbodyClient): { client: IMindbodyClient; posts: PostRecord[] } {
   const posts: PostRecord[] = [];
   const client = Object.create(inner) as IMindbodyClient;
@@ -175,8 +117,7 @@ function isPositiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0;
 }
 
-/** `YYYY-MM-DDTHH:MM` gains `:00`, so it compares equal to Mindbody's form. */
-function normaliseStart(value: string): string {
+function padToSeconds(value: string): string {
   return value.length === 16 ? `${value}:00` : value;
 }
 
@@ -203,14 +144,12 @@ function matchesLocator(row: ClientBooking, req: CancelClientBookingRequest): bo
   if (req.classId !== undefined) return row.classId === req.classId;
   if (req.appointmentId !== undefined) return row.appointmentId === req.appointmentId;
   if (req.visitId !== undefined) return row.visitId === req.visitId;
-  if (normaliseStart(String(row.startDateTime)) !== normaliseStart(req.startDateTime!)) return false;
+  if (padToSeconds(String(row.startDateTime)) !== padToSeconds(req.startDateTime!)) return false;
   return req.classScheduleId === undefined || row.classScheduleId === req.classScheduleId;
 }
 
-/** Why `row` is not a cancellable seat, or null when it is. */
 function notCancellableReason(row: ClientBooking, nowMs: number, timeZone: string): string | null {
   if (row.kind === 'waitlist' || row.state === 'waitlisted') return 'is a waitlist entry, not a seat; nothing to cancel';
-  // Appointments are decided by their status, before any further read: cancelAppointments would refuse the same status anyway.
   if (row.kind === 'appointment') {
     const statusRefusal = appointmentRefusal(row.appointmentStatus, 'cancel');
     if (statusRefusal) return statusRefusal;
@@ -227,7 +166,6 @@ function describe(row: ClientBooking): string {
   return `${row.kind} visit ${row.visitId}${row.name ? ` "${row.name}"` : ''} at ${row.startDateTime}`;
 }
 
-/** The same booking in a re-read schedule: appointments by appointmentId, others by visitId. */
 function sameBooking(row: ClientBooking, booking: ClientBooking): boolean {
   return booking.kind === 'appointment' ? row.appointmentId === booking.appointmentId : row.visitId === booking.visitId;
 }
@@ -238,17 +176,8 @@ function stillBooked(row: ClientBooking | null): boolean {
   return status !== 'Cancelled' && status !== 'LateCancelled';
 }
 
-/**
- * The booking's window: resolved, none configured for it (`unmatched`), or a
- * refusal that a late cancel must not get past.
- */
 type WindowResolution = { window: LateCancelWindow } | { refusal: string; unmatched?: true };
 
-/**
- * Rule context for the booking. Class and enrollment rows carry it; an
- * appointment's program and session type need its row (one GET), read only
- * when rules are configured. A failed read leaves them unknown.
- */
 async function bookingContext(
   booking: ClientBooking,
   clientId: string,
@@ -272,7 +201,6 @@ async function windowFor(
   client: IMindbodyClient,
   cache: SimpleCache
 ): Promise<WindowResolution> {
-  // No rules: the default alone, with no extra read (the behaviour before rules existed).
   if (config.rules.length === 0) {
     return config.defaultHours === undefined
       ? { refusal: LATE_CANCEL_WINDOW_UNKNOWN, unmatched: true }
@@ -281,7 +209,6 @@ async function windowFor(
   return resolveLateCancelWindow(await bookingContext(booking, clientId, client, cache), config);
 }
 
-/** Late or normal, or a refusal message. */
 function decide(
   req: CancelClientBookingRequest,
   startMs: number,
@@ -296,7 +223,6 @@ function decide(
     return { decision: { ...base, mode: 'normal', reason: 'lateCancel: false was requested' } };
   }
   if (req.lateCancel === true) {
-    // With nothing configured, lateCancel: true is refused before any read; here a window, or a rule refusal.
     const refusal = window
       ? lateCancelWindowRefusal(startMs, nowMs, window.hours, window.source)
       : (resolution as { refusal: string }).refusal;
@@ -315,7 +241,6 @@ function decide(
         },
       };
     }
-    // A rule might apply but cannot be decided: neither late nor normal is safe to guess.
     const refusal = `${(resolution as { refusal: string }).refusal} (lateCancel was omitted, and neither late nor normal can be chosen safely: pass lateCancel explicitly)`;
     return { refusal, decision: { ...base, mode: 'normal', reason: 'the late-cancel window could not be decided' } };
   }
@@ -332,7 +257,6 @@ function decide(
   };
 }
 
-/** The delegate's refusal or failure text, from whichever shape it returns. */
 function delegateMessage(result: any): string {
   const reasons = Array.isArray(result?.rejected)
     ? result.rejected.map((r: any) => r?.reason).filter(Boolean)
@@ -340,22 +264,6 @@ function delegateMessage(result: any): string {
   return [result?.message, ...reasons].filter(Boolean).join(': ');
 }
 
-/**
- * Cancel one booking for one client, choosing late or normal.
- *
- * 1. Validate the request; `lateCancel: true` with no configured window, or
- *    any lateCancel other than `false` with invalid rules, is refused here,
- *    before any read.
- * 2. Resolve the site zone (fail closed) and read the client's schedule: the
- *    locator's day for `startDateTime`, otherwise today through
- *    DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS.
- * 3. Match the locator, keep booked, non-waitlisted, non-signed-in, future rows.
- *    Exactly one proceeds; zero or several refuse with the candidates.
- * 4. Resolve the booking's window (the default, or the first matching rule),
- *    decide late vs normal, then delegate the write. Never retried.
- * 5. If the POST failed, re-read the schedule once: `cancelled` when the
- *    booking is gone, `still-booked` when present, `unknown` when the read fails.
- */
 export async function cancelClientBookingTool(
   req: CancelClientBookingRequest,
   client: IMindbodyClient = mindbodyClient,
@@ -366,7 +274,6 @@ export async function cancelClientBookingTool(
 
   const loaded = lateCancelConfig();
   if (req.lateCancel !== false) {
-    // Invalid rules refuse an omitted lateCancel too: the decision would rest on a configuration that cannot be read.
     const configRefusal = 'error' in loaded ? loaded.error : req.lateCancel === true ? lateCancelConfigRefusal(loaded) : null;
     if (configRefusal) return refused(`${configRefusal}. Nothing was cancelled.`);
   }
@@ -422,7 +329,6 @@ export async function cancelClientBookingTool(
   const late = mode === 'late';
   const sendEmail = req.sendEmail ?? false;
 
-  // Before the write: which service pays, and its count. Reads never block the cancel.
   const observe = req.observeBalance === true;
   const serviceRef = observe ? await resolvePayingService(booking, req.clientId, client, cache) : undefined;
   const before = serviceRef ? await readSnapshot(req.clientId, serviceRef.serviceId, client, cache) : undefined;
@@ -451,7 +357,6 @@ export async function cancelClientBookingTool(
     sentAt: post?.sentAt,
     toolResult,
   };
-  // After the write: read again only when a POST was sent and the before read worked.
   const after = before && post && !before.error ? await readSnapshot(req.clientId, serviceRef!.serviceId, client, cache) : undefined;
   const impact = before ? buildImpact(serviceRef!, before, after) : undefined;
   const common = { mode, booking, decision, receipt, ...(impact ? { impact } : {}) };
@@ -464,7 +369,6 @@ export async function cancelClientBookingTool(
     return { success: true, outcome: 'cancelled', ...common, message: `Done: ${what}.` };
   }
 
-  // The POST failed and may or may not have landed. Never retry: read once.
   const readAt = new Date().toISOString();
   let reconcile: CancelReconcile;
   try {

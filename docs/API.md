@@ -824,7 +824,7 @@ interface GetClientEnrollmentsResponse {
 
 ### cancelEnrollmentVisits
 
-Cancel 1 to 3 future enrollment sessions for one client, by visit ID, via `POST /class/removeclientfromclass` with `ClientId`, `ClassId`, `VisitId`, `LateCancel`, `SendEmail`. Mindbody has no operation that moves a client between enrollment dates: cancel here, then call `addClientToEnrollment` again.
+Cancel 1 to 3 future enrollment sessions for one client, by visit ID, via `POST /class/removeclientfromclass` with `ClientId`, `ClassId`, `VisitId`, `LateCancel`, `SendEmail`. The endpoint accepts enrollment visits (sandbox, `Test: true`). Mindbody has no operation that moves a client between enrollment dates: cancel here, then call `addClientToEnrollment` again.
 
 #### Parameters
 

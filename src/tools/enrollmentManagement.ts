@@ -1,26 +1,3 @@
-/**
- * Enrollment domain: courses, workshops and series, and a client's part in them.
- *
- * Mindbody has no "enrollment record". An enrollment is a ClassSchedule whose
- * Program has ScheduleType `Enrollment` (GET /enrollment/enrollments returns
- * those schedules, with `Classes` and `Clients` null). Each session is a Class
- * (GET /class/classes, `ClassScheduleId` links back), and a client's seat in a
- * session is a Visit on the client's schedule (GET /client/clientschedule).
- * The visit record itself has no enrollment marker (`VisitType`/`TypeGroup` are
- * the same for enrollment and drop-in visits in the sandbox), so a visit is an
- * enrollment visit when its ClassId resolves to a class whose
- * ClassDescription.Program.ScheduleType is `Enrollment`.
- *
- *   create : POST /enrollment/addclienttoenrollment   (addClientToEnrollmentTool)
- *   view   : GET  /enrollment/enrollments             (getEnrollmentsTool)
- *            GET  /client/clientschedule + /class/classes (getClientEnrollmentsTool)
- *   cancel : POST /class/removeclientfromclass        (cancelEnrollmentVisitsTool)
- *   change : no endpoint. Cancel the sessions, then add the client again with
- *            `enrollOpenDates` or `enrollDateForward`. Nothing here pretends
- *            otherwise.
- *
- * Every paginated GET goes through `fetchAllPages` (Gate 13).
- */
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { errorMessage } from '../utils/errors.js';
@@ -34,14 +11,11 @@ import {
 } from '../utils/siteTime.js';
 import { seatState } from './seatState.js';
 
-/** Program.ScheduleType value that marks an enrollment (course/workshop/series). */
 export const ENROLLMENT_SCHEDULE_TYPE = 'Enrollment';
 
-/** Default lookahead for getEnrollments and getClientEnrollments, in days. */
 export const DEFAULT_ENROLLMENT_WINDOW_DAYS = 365;
 
-/** GET /class/classes `ClassIds` per request, to keep the query string bounded. */
-const CLASS_LOOKUP_CHUNK = 50;
+const CLASS_IDS_PER_REQUEST = 50;
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
@@ -54,16 +28,10 @@ function scheduledDays(schedule: any): string[] {
   return DAY_NAMES.filter((day) => schedule?.[`Day${day}`] === true);
 }
 
-/** True when a GET /class/classes row belongs to a Program with ScheduleType `Enrollment`. */
 export function isEnrollmentClass(cls: any): boolean {
   return cls?.ClassDescription?.Program?.ScheduleType === ENROLLMENT_SCHEDULE_TYPE;
 }
 
-/**
- * GET /class/classes for a set of class IDs, in chunks, every chunk paged.
- * Returns a map ClassId -> Class. Dates bound the lookup the same way the
- * caller bounded the visits, so a class outside the window is simply absent.
- */
 export async function lookupClasses(
   client: IMindbodyClient,
   classIds: number[],
@@ -72,12 +40,12 @@ export async function lookupClasses(
 ): Promise<Map<number, any>> {
   const byId = new Map<number, any>();
   const unique = [...new Set(classIds)];
-  for (let i = 0; i < unique.length; i += CLASS_LOOKUP_CHUNK) {
+  for (let i = 0; i < unique.length; i += CLASS_IDS_PER_REQUEST) {
     const { items } = await fetchAllPages<any>(
       client,
       '/class/classes',
       {
-        ClassIds: unique.slice(i, i + CLASS_LOOKUP_CHUNK),
+        ClassIds: unique.slice(i, i + CLASS_IDS_PER_REQUEST),
         StartDateTime: startDateTime,
         EndDateTime: endDateTime,
         HideCanceledClasses: false,
@@ -89,12 +57,6 @@ export async function lookupClasses(
   return byId;
 }
 
-/**
- * Every row of a client's schedule in [startDate, endDate]: GET
- * /client/clientschedule (paginated, list key `Visits`, rows are
- * VisitWithWaitlistInfo) with waitlist entries included. Shared by the
- * enrollment tools and getClientSchedule, so the endpoint is read one way.
- */
 export async function fetchClientSchedule(
   client: IMindbodyClient,
   clientId: string,
@@ -110,10 +72,7 @@ export async function fetchClientSchedule(
   return items;
 }
 
-// ── getEnrollments ───────────────────────────────────────────────────────────
-
 export interface EnrollmentSummary {
-  /** ClassSchedule ID. This is the `classScheduleId` addClientToEnrollment takes. */
   id: number;
   name: string;
   description?: string;
@@ -138,15 +97,6 @@ export interface EnrollmentSummary {
   isAvailable: boolean;
 }
 
-/**
- * Enrollments scheduled at the site: GET /enrollment/enrollments (paginated,
- * list key `Enrollments`, rows are ClassSchedule). Without dates the window is
- * today through DEFAULT_ENROLLMENT_WINDOW_DAYS in the site's zone.
- *
- * The spec's filters are ClassScheduleIds, LocationIds, StaffIds, ProgramIds,
- * SessionTypeIds, StartDate and EndDate. There is no semester or course filter
- * on this endpoint (those belong to GET /class/courses).
- */
 export async function getEnrollmentsTool(
   locationIds?: number[],
   classScheduleIds?: number[],
@@ -206,27 +156,14 @@ function mapEnrollment(schedule: any): EnrollmentSummary {
   };
 }
 
-// ── addClientToEnrollment ────────────────────────────────────────────────────
-
 export interface AddClientToEnrollmentResult {
   success: boolean;
   classScheduleId: number;
   name?: string;
-  /** The sessions Mindbody reports on the schedule after the booking. */
   sessions: Array<{ classId: number; startDateTime: string; endDateTime: string; totalBooked?: number }>;
   message: string;
 }
 
-/**
- * Book ONE client into ONE enrollment: POST /enrollment/addclienttoenrollment.
- *
- * Body (names exactly as in docs/openapi.json): ClientId, ClassScheduleId
- * (singular; the enrollment's `id` from getEnrollments), EnrollDateForward,
- * EnrollOpen (array of session date-times), Waitlist, WaitlistEntryId,
- * SendEmail, Test. The response is the ClassSchedule with its `Classes`.
- * Sending `ClassScheduleIds` (plural) is refused by Mindbody with
- * MissingRequiredFields, which is what the previous version did.
- */
 export async function addClientToEnrollmentTool(
   clientId: string,
   classScheduleId: number,
@@ -248,10 +185,6 @@ export async function addClientToEnrollmentTool(
     };
   }
 
-  // Mindbody books the same client into the same session twice without
-  // complaint (verified on the sandbox), so refuse when the client already
-  // holds a seat in any session this request would book. Waitlist requests
-  // are not checked: a waitlist entry is not a seat.
   if (!waitlist) {
     let held: ClientEnrollmentSession[];
     try {
@@ -311,13 +244,6 @@ export async function addClientToEnrollmentTool(
   }
 }
 
-/**
- * The client's existing (not late-cancelled, not waitlisted) sessions in
- * `classScheduleId` that a booking with these options would book again.
- * The window is the enrollment's own StartDate..EndDate from
- * GET /enrollment/enrollments; an unknown enrollment yields no held sessions
- * and the booking is left to Mindbody to refuse.
- */
 async function sessionsAlreadyHeld(
   client: IMindbodyClient,
   cache: SimpleCache,
@@ -353,8 +279,6 @@ async function sessionsAlreadyHeld(
   return mine.sessions.filter((session) => !session.lateCancelled && !session.isWaitlisted && wanted(session));
 }
 
-// ── getClientEnrollments ─────────────────────────────────────────────────────
-
 export interface ClientEnrollmentSession {
   visitId: number;
   classId: number;
@@ -362,7 +286,6 @@ export interface ClientEnrollmentSession {
   endDateTime: string;
   signedIn: boolean;
   lateCancelled: boolean;
-  /** Mindbody's `Missed` flag. The sandbox sets it on future, not-yet-attended sessions too, so it is not "absent". */
   missed: boolean;
   makeUp: boolean;
   isWaitlisted: boolean;
@@ -383,19 +306,6 @@ export interface ClientEnrollment {
   totals: { sessions: number; attended: number; missed: number; lateCancelled: number; waitlisted: number };
 }
 
-/**
- * A client's enrollments (courses, workshops, series) and their sessions.
- *
- * 1. GET /client/clientschedule (paginated, `Visits`, IncludeWaitlistEntries)
- *    for the window; rows with no ClassId are appointments and are dropped.
- * 2. GET /class/classes (paginated, `ClassIds` in chunks) resolves each class.
- *    A visit is an enrollment visit when its class's
- *    ClassDescription.Program.ScheduleType is `Enrollment`; drop-in class
- *    visits are left out. Sessions are grouped by ClassScheduleId.
- *
- * Without dates the window is today through DEFAULT_ENROLLMENT_WINDOW_DAYS in
- * the site's zone, so past sessions appear only when startDate is given.
- */
 export async function getClientEnrollmentsTool(
   clientId: string,
   startDate?: string,
@@ -473,12 +383,8 @@ export async function getClientEnrollmentsTool(
   };
 }
 
-// ── cancelEnrollmentVisits ───────────────────────────────────────────────────
-
-/** Hard cap on visits per cancellation request; a larger list is refused whole. */
 export const MAX_ENROLLMENT_CANCELLATIONS_PER_REQUEST = 3;
 
-/** Lookup window: the site-local date today through two years out. */
 const CANCELLATION_LOOKUP_WINDOW_DAYS = 365 * 2;
 
 const NOT_FOUND_FOR_CLIENT = 'not found for this client';
@@ -523,7 +429,10 @@ function validateCancellationRequest(
   return rejected;
 }
 
-/** Why a looked-up visit may not be cancelled, or null if it may. */
+function belongsToAnotherClient(row: any, clientId: string): boolean {
+  return row.ClientId != null && String(row.ClientId) !== clientId;
+}
+
 function visitRejectionReason(
   rows: any[],
   clientId: string,
@@ -536,9 +445,7 @@ function visitRejectionReason(
   if (rows.length > 1) return 'visit returned more than once by lookup; refusing ambiguous data';
   const row = rows[0];
 
-  // The schedule was fetched for this client; a differing ClientId on the row
-  // is treated exactly like "missing", so nothing about other clients leaks.
-  if (row.ClientId != null && String(row.ClientId) !== clientId) return NOT_FOUND_FOR_CLIENT;
+  if (belongsToAnotherClient(row, clientId)) return NOT_FOUND_FOR_CLIENT;
   if (!(Number(row.ClassId) > 0)) return 'visit is an appointment, not an enrollment session';
   const state = seatState(row);
   if (state === 'waitlisted') {
@@ -555,28 +462,9 @@ function visitRejectionReason(
 
   if (state === 'late-cancelled') return 'visit is already late-cancelled';
   if (state === 'signed-in') return 'visit is already signed in';
-  // `Missed` is NOT a guard: the sandbox reports Missed: true on every future,
-  // not-yet-attended enrollment visit, so it says nothing about cancellability.
   return lateConfig ? lateCancelRefusalFor(classLateCancelContext(cls, row), lateConfig, startMs, nowMs) : null;
 }
 
-/**
- * Cancel 1..MAX_ENROLLMENT_CANCELLATIONS_PER_REQUEST future enrollment sessions
- * for ONE client, via POST /class/removeclientfromclass (ClientId, ClassId,
- * VisitId, LateCancel, SendEmail). Mindbody accepts enrollment visits on this
- * endpoint (verified on the sandbox with Test: true).
- *
- * Every guard runs before any write: request shape, site zone, ownership
- * (the visit is on the client's own schedule), it is a booked enrollment
- * session (not an appointment, waitlist entry or drop-in class), it is in the
- * future in the site's zone, and it is not already late-cancelled or signed
- * in. All-or-nothing: any rejection means nothing is written. Writes
- * are sequential and stop at the first upstream failure; the ones already
- * made stand and are reported.
- *
- * To move a client to other dates, cancel here and re-add with
- * addClientToEnrollment: Mindbody has no "move" operation for enrollments.
- */
 export async function cancelEnrollmentVisitsTool(
   clientId: string,
   visitIds: number[],
@@ -590,8 +478,6 @@ export async function cancelEnrollmentVisitsTool(
     return { success: false, cancelled: [], rejected: shapeErrors, message: 'Request rejected; no visits were cancelled.' };
   }
 
-  // `lateCancel` forfeits the session, so it is honoured only inside the site's
-  // late-cancel window, which the spec does not expose. Unknown window: refuse.
   const loaded = lateCancel ? lateCancelConfig() : undefined;
   const configRefusal = loaded ? lateCancelConfigRefusal(loaded) : null;
   const lateConfig = loaded && 'config' in loaded ? loaded.config : undefined;
