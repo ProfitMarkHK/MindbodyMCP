@@ -1,22 +1,14 @@
 #!/usr/bin/env bun
-/**
- * SSE Client Test Script
- * Tests the Mindbody MCP Server SSE transport
- */
-
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 
-// Configuration
 const SSE_URL = process.env.SSE_URL || 'http://localhost:3000/sse';
-// Bearer token the server requires off loopback (MCP_AUTH_TOKEN on the server).
-const AUTH_TOKEN = process.env.MCP_AUTH_TOKEN;
-const AUTH_HEADERS: Record<string, string> = AUTH_TOKEN ? { Authorization: `Bearer ${AUTH_TOKEN}` } : {};
+const SERVER_BEARER_TOKEN = process.env.MCP_AUTH_TOKEN;
+const AUTH_HEADERS: Record<string, string> = SERVER_BEARER_TOKEN ? { Authorization: `Bearer ${SERVER_BEARER_TOKEN}` } : {};
 const newTransport = () =>
   new SSEClientTransport(new URL(SSE_URL), { requestInit: { headers: AUTH_HEADERS } });
-const TEST_TIMEOUT = 30000; // 30 seconds
+const TEST_TIMEOUT_MS = 30_000;
 
-// Colors for console output
 const colors = {
   reset: '\x1b[0m',
   green: '\x1b[32m',
@@ -26,7 +18,6 @@ const colors = {
   magenta: '\x1b[35m',
 };
 
-// Test results
 interface TestResult {
   name: string;
   passed: boolean;
@@ -36,7 +27,6 @@ interface TestResult {
 
 const results: TestResult[] = [];
 
-// Helper functions
 function log(message: string, color: string = colors.reset) {
   console.log(`${color}${message}${colors.reset}`);
 }
@@ -57,7 +47,6 @@ function logInfo(message: string) {
   log(`ℹ ${message}`, colors.yellow);
 }
 
-// Test functions
 async function testHealthCheck(): Promise<TestResult> {
   const name = 'Health Check Endpoint';
   logTest(name);
@@ -111,10 +100,8 @@ async function testSSEConnection(): Promise<TestResult> {
   const start = Date.now();
   
   try {
-    // Create SSE transport
     const transport = newTransport();
     
-    // Create MCP client
     const client = new Client(
       {
         name: 'test-sse-client',
@@ -125,17 +112,15 @@ async function testSSEConnection(): Promise<TestResult> {
       }
     );
     
-    // Connect with timeout
     await Promise.race([
       client.connect(transport),
       new Promise((_, reject) => 
-        setTimeout(() => reject(new Error('Connection timeout')), TEST_TIMEOUT)
+        setTimeout(() => reject(new Error('Connection timeout')), TEST_TIMEOUT_MS)
       ),
     ]);
     
     logSuccess('Successfully connected to SSE server');
     
-    // Clean up
     await client.close();
     
     return { name, passed: true, duration: Date.now() - start };
@@ -152,7 +137,6 @@ async function testListTools(): Promise<TestResult> {
   const start = Date.now();
   
   try {
-    // Create connection
     const transport = newTransport();
     const client = new Client(
       {
@@ -166,7 +150,6 @@ async function testListTools(): Promise<TestResult> {
     
     await client.connect(transport);
     
-    // List available tools
     const response = await client.listTools();
     
     if (response.tools && response.tools.length > 0) {
@@ -176,7 +159,6 @@ async function testListTools(): Promise<TestResult> {
       throw new Error('No tools found');
     }
     
-    // Clean up
     await client.close();
     
     return { name, passed: true, duration: Date.now() - start };
@@ -193,7 +175,6 @@ async function testCallTool(): Promise<TestResult> {
   const start = Date.now();
   
   try {
-    // Create connection
     const transport = newTransport();
     const client = new Client(
       {
@@ -207,7 +188,6 @@ async function testCallTool(): Promise<TestResult> {
     
     await client.connect(transport);
     
-    // Call getSites tool (no parameters required)
     const response = await client.callTool('getSites', {});
     
     if (response.content && response.content.length > 0) {
@@ -220,7 +200,6 @@ async function testCallTool(): Promise<TestResult> {
       throw new Error('Empty response from tool');
     }
     
-    // Clean up
     await client.close();
     
     return { name, passed: true, duration: Date.now() - start };
@@ -240,7 +219,6 @@ async function testConcurrentConnections(): Promise<TestResult> {
     const NUM_CONNECTIONS = 3;
     const clients: Client[] = [];
     
-    // Create multiple concurrent connections
     const connectionPromises = Array.from({ length: NUM_CONNECTIONS }, async (_, i) => {
       const transport = newTransport();
       const client = new Client(
@@ -261,7 +239,6 @@ async function testConcurrentConnections(): Promise<TestResult> {
     await Promise.all(connectionPromises);
     logSuccess(`Successfully created ${NUM_CONNECTIONS} concurrent connections`);
     
-    // Test each connection
     const testPromises = clients.map(async (client, i) => {
       const response = await client.listTools();
       logInfo(`Client ${i}: Found ${response.tools?.length || 0} tools`);
@@ -270,7 +247,6 @@ async function testConcurrentConnections(): Promise<TestResult> {
     
     await Promise.all(testPromises);
     
-    // Clean up
     await Promise.all(clients.map(client => client.close()));
     
     return { name, passed: true, duration: Date.now() - start };
@@ -281,14 +257,12 @@ async function testConcurrentConnections(): Promise<TestResult> {
   }
 }
 
-// Main test runner
 async function runTests() {
   log('\n=================================', colors.magenta);
   log('  Mindbody MCP SSE Test Suite', colors.magenta);
   log('=================================', colors.magenta);
   log(`\nTesting SSE endpoint: ${SSE_URL}`, colors.yellow);
   
-  // Check if server is running
   try {
     const healthUrl = SSE_URL.replace('/sse', '/health');
     await fetch(healthUrl);
@@ -300,7 +274,6 @@ async function runTests() {
     process.exit(1);
   }
   
-  // Run tests
   const tests = [
     testHealthCheck,
     testServerInfo,
@@ -324,7 +297,6 @@ async function runTests() {
     }
   }
   
-  // Print summary
   log('\n=================================', colors.magenta);
   log('         Test Summary', colors.magenta);
   log('=================================', colors.magenta);
@@ -348,11 +320,9 @@ async function runTests() {
   log(`Failed: ${failed}`, failed > 0 ? colors.red : colors.green);
   log(`Duration: ${totalDuration}ms`, colors.yellow);
   
-  // Exit with appropriate code
   process.exit(failed > 0 ? 1 : 0);
 }
 
-// Run tests
 runTests().catch(error => {
   logError(`\nFatal error: ${error.message}`);
   process.exit(1);

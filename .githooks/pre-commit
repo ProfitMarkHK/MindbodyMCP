@@ -1,18 +1,4 @@
 #!/usr/bin/env bash
-# Pre-commit quality-gate hook for MindbodyMCP.
-#
-# Install once per clone:
-#   git config core.hooksPath .githooks
-#
-# Runs every automated quality gate. Exits non-zero on any automated failure, so
-# the commit is blocked until they pass. The runner does not read stdin and does
-# not skip, so a hook can never pass silently.
-#
-# Exception: a commit whose staged files are all documentation (*.md, LICENSE)
-# skips the gates, because no gate reads those files. docs/openapi.json is not
-# documentation here: Gates 13 and 16 read it.
-#
-# Full checklist: docs/quality-gates.md
 
 set -uo pipefail
 

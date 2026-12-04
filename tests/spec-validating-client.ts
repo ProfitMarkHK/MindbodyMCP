@@ -35,21 +35,15 @@ export class SpecValidatingClient implements IMindbodyClient {
     const method = (config.method || "GET").toLowerCase();
     const url = config.url || "";
     this.validate(method, url, config.params);
-    return (method === "get" ? this.page(config.params) : this.fixture) as T;
+    return (method === "get" ? this.sliceArraysByLimitAndOffset(config.params) : this.fixture) as T;
   }
 
   async get<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
     this.validate("get", url, config?.params);
-    return this.page(config?.params) as T;
+    return this.sliceArraysByLimitAndOffset(config?.params) as T;
   }
 
-  /**
-   * Honour `Limit`/`Offset` the way Mindbody does, so a paging caller
-   * (fetchAllPages) sees a real end of data instead of the same page forever.
-   * Every top-level array in the fixture is sliced; when the request carries no
-   * `Offset` (a non-paged endpoint) the fixture is returned untouched.
-   */
-  private page(params?: Record<string, unknown>): unknown {
+  private sliceArraysByLimitAndOffset(params?: Record<string, unknown>): unknown {
     const fixture = this.fixture;
     if (params?.Offset === undefined || fixture === null || typeof fixture !== "object") return fixture;
     const offset = Number(params.Offset);
@@ -89,7 +83,6 @@ export class SpecValidatingClient implements IMindbodyClient {
       this.validateQueryParams(toolPath, operation, params);
     }
 
-    // Gate 13's runtime net, after the parameter checks so a bad name is reported first: a paged GET without Limit/Offset would return one page only.
     assertPagedGet(method, toolPath, params);
   }
 
@@ -149,8 +142,6 @@ export class SpecValidatingClient implements IMindbodyClient {
     return null;
   }
 
-  // The spec uses "request.startDateTime" style, tools pass "StartDateTime".
-  // Normalise both to the same form for comparison.
   private normaliseParamName(name: string): string {
     return name.replace(/^request\./, "").toLowerCase();
   }

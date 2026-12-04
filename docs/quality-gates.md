@@ -66,7 +66,9 @@ suite on every commit; a warm run measured **13.7s wall** on 2026-10-18 (Gate 8
 alone is ~1.5s), which is why it is deliberately not split into a faster hook:
 a second entry point would be a second source of truth, and the suite is cheap
 enough that the trade buys nothing. It is the same command as `bun run check`,
-so nothing a commit passes can fail a manual check and vice versa.
+so nothing a commit passes can fail a manual check and vice versa. The runner
+reads no stdin and has no skip switch, and exits non-zero on any failure, so the
+hook blocks the commit and can never pass silently.
 
 If the runner is ever wired into a Claude Code Stop-style hook, set
 `QUALITY_GATES_RESPECT_STOP_HOOK=1` there. Claude Code re-invokes such a hook

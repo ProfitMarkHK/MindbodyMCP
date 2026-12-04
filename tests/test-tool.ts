@@ -1,15 +1,12 @@
-// Test script to verify the teacher schedule tool works
 import dotenv from 'dotenv';
 import { getTeacherScheduleTool } from '../src/tools/teacherSchedule.js';
 
-// Load environment variables
 dotenv.config();
 
-async function test() {
+async function printTeacherScheduleForAlexiaBauer() {
   console.log('Testing Mindbody MCP Server...\n');
 
   try {
-    // Test 1: Get schedule for a specific teacher
     console.log('Test 1: Getting schedule for "Alexia Bauer"...');
     const result = await getTeacherScheduleTool('Alexia Bauer');
     
@@ -43,5 +40,4 @@ async function test() {
   }
 }
 
-// Run the test
-test().catch(console.error);
+printTeacherScheduleForAlexiaBauer().catch(console.error);
