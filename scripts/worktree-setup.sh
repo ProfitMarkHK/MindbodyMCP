@@ -27,13 +27,13 @@ esac
 
 main_checkout_path() {
   local listing first
-  listing="$(git -C "$1" worktree list --porcelain)"
+  listing="$(git -C "$1" worktree list --porcelain)" || return 1
   first="${listing%%$'\n'*}"
   printf '%s' "${first#worktree }"
 }
 
 WORKTREE="$(git rev-parse --show-toplevel)"
-MAIN="$(main_checkout_path "$WORKTREE")"
+MAIN="$(main_checkout_path "$WORKTREE")" || exit 1
 
 if [ "$MAIN" = "$WORKTREE" ]; then
   echo "This is the main checkout: nothing to copy."

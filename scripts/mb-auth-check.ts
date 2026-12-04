@@ -13,15 +13,15 @@ export const USAGE = 'usage: mb-auth-check [--client-id <numeric client ID>]';
 export const HELP = [
   USAGE,
   '',
-  'Names the broken Mindbody credential. Read-only: two GETs, one token issue, one client',
-  'record and one client search. Run it under 1Password:',
+  'Names the broken Mindbody credential. Read-only: one activation-code read, one token issue,',
+  'one client record read and one client search. Run it under 1Password:',
   '  op run --env-file .env.op-refs -- ./scripts/mb-auth-check.sh --client-id 12345',
   '  op run --env-file .env.op-refs -- pwsh -NoProfile -File ./scripts/mb-auth-check.ps1 --client-id 12345',
   '',
   'Exit codes:',
   `  ${EXIT_ALL_PASSED}  every step passed`,
   `  ${EXIT_CREDENTIAL_FAILED}  a credential or the token read failed`,
-  `  ${EXIT_USAGE}  no --client-id, or that client is not on this site`,
+  `  ${EXIT_USAGE}  no --client-id, that client is not on this site, or it has no name to search by`,
 ].join('\n');
 
 export interface ProbeOptions {
