@@ -271,13 +271,6 @@ export function ownedAppointmentRow(
   return { row };
 }
 
-// Update appointment
-
-/**
- * `Execute` values updateAppointment will forward. The spec also allows `cancel`
- * and `latecancel`; those are deliberately excluded here and routed through
- * `cancelAppointmentsTool`, which verifies ownership, timing and status first.
- */
 export const UPDATE_APPOINTMENT_EXECUTE_VALUES = [
   'confirm',
   'unconfirm',
@@ -288,25 +281,8 @@ export const UPDATE_APPOINTMENT_EXECUTE_VALUES = [
 
 export type UpdateAppointmentExecute = (typeof UPDATE_APPOINTMENT_EXECUTE_VALUES)[number];
 
-/**
- * Execute values that may only be applied once the appointment has started,
- * compared in the site's zone.
- *
- * ONLY `complete` is gated. It is the revenue write: it finalises attendance and,
- * with a purchased service on the appointment, the money. Applying it to an
- * appointment that has not begun is the one act that is pure corruption once
- * ownership has been verified.
- *
- * `arrive` and `unarrive` are deliberately NOT time-gated. Arrival is recorded
- * against a booked appointment in the salon workflow, including against a slot
- * booked for a later day, so a started-only rule would refuse legitimate
- * check-ins. What makes `arrive` safe here is ownership — the appointment must
- * be the requested client's, and must not have settled already — not its clock.
- * `confirm`/`unconfirm` move no attendance and no money, so they are ungated.
- */
-const STARTED_ONLY_EXECUTIONS = new Set<UpdateAppointmentExecute>(['complete']);
+const EXECUTIONS_NEEDING_A_STARTED_APPOINTMENT = new Set<UpdateAppointmentExecute>(['complete']);
 
-/** Lookback for updateAppointment's ownership lookup, in site-calendar days. */
 const UPDATE_LOOKBACK_DAYS = 365;
 
 export interface UpdateAppointmentResult {
@@ -321,11 +297,9 @@ export interface UpdateAppointmentResult {
   };
   rejected: Array<{ id: number; reason: string }>;
   message: string;
-  /** Present and true only for a `test` call: Mindbody validated the update and saved nothing. */
   dryRun?: true;
 }
 
-/** Every refusal reads the same way: the reason, and the fact nothing was written. */
 function updateRefusal(id: number, reason: string): UpdateAppointmentResult {
   return {
     success: false,
@@ -334,7 +308,6 @@ function updateRefusal(id: number, reason: string): UpdateAppointmentResult {
   };
 }
 
-/** Why a looked-up, owned appointment may not be updated, or null if it may. */
 function updateRejectionReason(
   row: any,
   request: {
@@ -346,7 +319,6 @@ function updateRejectionReason(
   nowMs: number,
   timeZone: string
 ): string | null {
-  // Every update is checked as `details` too, so a closed status refuses even an empty one.
   const actions: AppointmentAction[] = ['details'];
   if (request.execute !== undefined) actions.push(request.execute);
   if (request.applyPayment) actions.push('applyPayment');
@@ -357,9 +329,7 @@ function updateRejectionReason(
     if (refusal) return refusal;
   }
 
-  if (request.execute !== undefined && STARTED_ONLY_EXECUTIONS.has(request.execute)) {
-    // Site-local wall time read in the SITE's zone, never this process's. An
-    // unparseable value is refused rather than compared against.
+  if (request.execute !== undefined && EXECUTIONS_NEEDING_A_STARTED_APPOINTMENT.has(request.execute)) {
     const startMs = siteLocalToEpochMs(row.StartDateTime, timeZone);
     if (Number.isNaN(startMs)) return 'appointment start time could not be parsed';
     if (startMs > nowMs) {
@@ -369,25 +339,6 @@ function updateRejectionReason(
   return null;
 }
 
-/**
- * Update ONE appointment belonging to ONE client: reschedule, change staff,
- * notes or resources, or apply one status action.
- *
- * Every guard runs before any write, and none can be skipped by omitting an
- * argument:
- *   1. request shape (clientId, appointmentId) — no calls;
- *   2. the execute allow-list, which also refuses the cancel verbs — no calls;
- *   3. applyPayment may not ride along with a reschedule, sessionTypeId
- *      must be a positive integer, and test must be a boolean — no calls;
- *   4. ownership: the appointment must belong to `clientId` and be inside the
- *      lookup window, else "not found for this client";
- *   5. status: each action the update includes must be allowed by the
- *      status table in appointmentStatus.ts (unknown statuses are refused);
- *   6. timing: `complete` needs the appointment to have started, in site time.
- *
- * `test: true` sends `Test: true`, a dry run: every guard above still runs, so a
- * dry run is refused exactly where a real call would be.
- */
 export async function updateAppointmentTool(
   clientId: string,
   appointmentId: number,
@@ -396,8 +347,6 @@ export async function updateAppointmentTool(
   endDateTime?: string,
   resourceIds?: number[],
   notes?: string,
-  // Accepted for backward compatibility and ignored: `ExecutePayment` is not a
-  // field of UpdateAppointmentRequest in docs/openapi.json.
   _ignoredExecutePayment?: boolean,
   sendEmail?: boolean,
   applyPayment?: boolean,
@@ -414,7 +363,6 @@ export async function updateAppointmentTool(
     return updateRefusal(-1, `appointment id ${JSON.stringify(appointmentId)} is not a positive integer`);
   }
 
-  // MCP arguments are untyped at runtime, so the union above is not a guarantee.
   if (
     execute !== undefined &&
     !(UPDATE_APPOINTMENT_EXECUTE_VALUES as readonly string[]).includes(execute)
@@ -429,11 +377,6 @@ export async function updateAppointmentTool(
     );
   }
 
-  // ApplyPayment applies "a current applicable client service from the client's
-  // account" to THIS appointment, chosen against the appointment's current time
-  // (docs/openapi.json, UpdateAppointmentRequest). Moving the appointment in the
-  // same call makes it unresolvable afterwards which service was consumed, and
-  // no MCP path reverses a sale, so the two are never combined.
   const reschedule = startDateTime !== undefined || endDateTime !== undefined;
   if (applyPayment === true && reschedule) {
     return updateRefusal(
@@ -442,8 +385,6 @@ export async function updateAppointmentTool(
     );
   }
 
-  // A session type change is not a reschedule, so it may ride along with
-  // applyPayment. Mindbody may reset the end time to the new type's duration.
   if (
     sessionTypeId !== undefined &&
     (typeof sessionTypeId !== 'number' || !Number.isInteger(sessionTypeId) || sessionTypeId <= 0)
@@ -451,9 +392,7 @@ export async function updateAppointmentTool(
     return updateRefusal(-1, `sessionTypeId ${JSON.stringify(sessionTypeId)} is not a positive integer`);
   }
 
-  // A non-boolean must never be coerced: a truthy string would read as a dry
-  // run to the caller, and anything sent as Test other than true commits.
-  if (test !== undefined && typeof test !== 'boolean') {
+  if (isPresentButNotBoolean(test)) {
     return updateRefusal(-1, `test ${JSON.stringify(test)} is not a boolean`);
   }
 
@@ -523,9 +462,6 @@ export async function updateAppointmentTool(
   }
 }
 
-// Cancel appointments
-
-/** Hard ceiling on how many appointments one cancelAppointments call may touch. */
 export const MAX_CANCELLATIONS_PER_REQUEST = 3;
 
 export interface CancelAppointmentsResult {
@@ -536,7 +472,6 @@ export interface CancelAppointmentsResult {
   message: string;
 }
 
-/** Request-shape checks. Returns rejections; empty means the shape is valid. */
 function validateCancellationRequest(
   clientId: unknown,
   appointmentIds: unknown
@@ -571,21 +506,16 @@ function validateCancellationRequest(
   return rejected;
 }
 
-/**
- * Why an OWNED appointment may not be cancelled, or null if it may. Ownership is
- * already settled by `ownedAppointmentRow`; this is the timing and status half.
- */
+function appointmentLateCancelContext(row: any): { programId?: number; sessionTypeId?: number } {
+  return { programId: positiveIdOrUndefined(row.ProgramId), sessionTypeId: positiveIdOrUndefined(row.SessionTypeId) };
+}
+
 function cancellationRejectionReason(
   row: any,
   nowMs: number,
   timeZone: string,
   lateConfig?: LateCancelConfig
 ): string | null {
-  // Mindbody returns StartDateTime as site-local wall time with no UTC offset.
-  // It is converted to a UTC instant using the SITE's IANA zone (never this
-  // process's zone), so the comparison with "now" is correct wherever the server
-  // runs. DST gaps/overlaps follow siteTime.ts's documented disambiguation; an
-  // unparseable value is rejected outright.
   const startMs = siteLocalToEpochMs(row.StartDateTime, timeZone);
   if (Number.isNaN(startMs)) return 'appointment start time could not be parsed';
   if (startMs <= nowMs) return 'appointment has already started or is in the past';
@@ -593,25 +523,9 @@ function cancellationRejectionReason(
   const statusRefusal = appointmentRefusal(row.Status, 'cancel');
   if (statusRefusal) return statusRefusal;
   if (!lateConfig) return null;
-  // The spec's Appointment has no pricing-option id (only the client's pass,
-  // ClientServiceId), so serviceId stays unknown and rules key on program/session type.
-  const context = { programId: positiveIdOrUndefined(row.ProgramId), sessionTypeId: positiveIdOrUndefined(row.SessionTypeId) };
-  return lateCancelRefusalFor(context, lateConfig, startMs, nowMs);
+  return lateCancelRefusalFor(appointmentLateCancelContext(row), lateConfig, startMs, nowMs);
 }
 
-/**
- * Cancel 1..MAX_CANCELLATIONS_PER_REQUEST future appointments for ONE client.
- *
- * Every guard is evaluated before any write: request shape, ownership, start
- * time and status. All-or-nothing: if any id fails a guard, nothing is
- * cancelled. Writes are sequential and stop at the first upstream failure.
- *
- * `test: true` sends `Test: true` on the same updateappointment request. The
- * guards still run, but no cancellation is saved: the result carries
- * `dryRun: true` and an empty `cancelled` list. It is refused with `lateCancel`
- * or `sendEmail`, which would forfeit a service or email a client if the flag
- * were ignored. The flag was observed on -99 (E-7).
- */
 export async function cancelAppointmentsTool(
   clientId: string,
   appointmentIds: number[],
@@ -631,9 +545,7 @@ export async function cancelAppointmentsTool(
     };
   }
 
-  // Refuse a malformed flag or a side effect that a dry run must never cause
-  // before the lookup too: a dry run is not an excuse to widen the read.
-  if (test !== undefined && typeof test !== 'boolean') {
+  if (isPresentButNotBoolean(test)) {
     return {
       success: false,
       cancelled: [],
@@ -658,8 +570,6 @@ export async function cancelAppointmentsTool(
     };
   }
 
-  // `lateCancel` forfeits the service, so it is honoured only inside the site's
-  // late-cancel window, which the spec does not expose. Unknown window: refuse.
   const loaded = lateCancel ? lateCancelConfig() : undefined;
   const configRefusal = loaded ? lateCancelConfigRefusal(loaded) : null;
   const lateConfig = loaded && 'config' in loaded ? loaded.config : undefined;
@@ -672,8 +582,6 @@ export async function cancelAppointmentsTool(
     };
   }
 
-  // Fail closed, via the shared lookup: without the site's zone "today" and
-  // "already started" cannot be decided, so nothing is looked up or written.
   const lookup = await lookupAppointmentsForClient(client, cache, clientId, appointmentIds, 0);
   if (!lookup.ok) {
     return {

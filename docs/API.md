@@ -161,7 +161,7 @@ Ownership, status and timing are verified before anything is written, and none o
 | Request shape | `clientId` is a non-empty string, `appointmentId` a positive integer, `sessionTypeId`, when given, a positive integer, and `test`, when given, a boolean. No API call is made if any fails. |
 | Ownership | The appointment must belong to `clientId`, looked up with `GET /appointment/staffappointments`. Someone else's appointment — or one outside the window, one year back through two years ahead — is reported as `not found for this client`, which never names the real owner. |
 | Status | Every action the update includes must be allowed by the "Appointment status table" below. `Cancelled`, `LateCancelled`, `None` and unknown statuses accept no update; `Completed` and `NoShow` accept only notes, staff and resources (a completed appointment has been checked out, so changing its service would desync it from the sale). |
-| Timing | `execute: complete` requires the appointment to have started, compared in the site's timezone. `arrive` and `unarrive` are not time-gated, because arrival is recorded against a booked appointment. |
+| Timing | `execute: complete` requires the appointment to have started, compared in the site's timezone. `complete` is the revenue write: it finalises attendance and, with a purchased service on the appointment, the money. `arrive` and `unarrive` are not time-gated, because arrival is recorded against a booked appointment, including one booked for a later day; ownership and status keep them safe. `confirm` and `unconfirm` move no attendance or money, so they are not gated either. |
 | Timezone | If the site timezone cannot be resolved, nothing is looked up and nothing is written. |
 
 #### Appointment status table
