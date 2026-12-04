@@ -2,6 +2,7 @@ import http from 'node:http';
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { runWithCacheScope, sharedLoginScope, type CacheScope } from './cache/scope.js';
 
 /**
  * Streamable HTTP transport for hosted use (Railway etc.), stateless: every POST
@@ -61,6 +62,8 @@ export interface HttpServerOptions {
   /** Exact Host header values to accept (JWT mode); unset accepts any, since the JWT is the gate. */
   allowedHosts?: string[];
   version?: string;
+  /** The Mindbody site and principal a verified caller's request runs as. Default: the shared studio login for every caller. */
+  cacheScopeFor?: (caller: string) => CacheScope;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -124,10 +127,14 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
       void server?.close();
     });
     try {
+      const scope = (opts.cacheScopeFor ?? sharedLoginScope)(who);
       server = opts.createServer();
       transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-      await server.connect(transport);
-      await transport.handleRequest(req, res);
+      const connected = { server, transport };
+      await runWithCacheScope(scope, async () => {
+        await connected.server.connect(connected.transport);
+        await connected.transport.handleRequest(req, res);
+      });
     } catch (error) {
       console.error('[mcp] request failed:', error);
       if (!res.headersSent) {

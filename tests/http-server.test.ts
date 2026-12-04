@@ -7,6 +7,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createAccessJwtVerifier, createHttpServer, gracefulClose, trackConnections, type HttpServerOptions } from '../src/httpServer.js';
+import { currentCacheScope, SOURCE_USER_PRINCIPAL } from '../src/cache/scope.js';
 
 const TEAM = 'studio.cloudflareaccess.com';
 const AUD = 'aud-tag-123';
@@ -245,5 +246,41 @@ describe('gracefulClose', () => {
     await new Promise((r) => setTimeout(r, 50));
     await gracefulClose(server, 200);
     expect(await inflight).toBe('cut');
+  });
+});
+
+describe('cache scope per request', () => {
+  function scopeEchoServer(): Server {
+    const server = new Server({ name: 'scope', version: '0.0.0' }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [{ name: 'scope', description: 'scope', inputSchema: { type: 'object', properties: {} } }],
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return { content: [{ type: 'text', text: JSON.stringify(currentCacheScope()) }] };
+    });
+    return server;
+  }
+
+  async function scopeSeenByTool(opts: Partial<HttpServerOptions>) {
+    const svc = await listen({ allowUnauthenticated: true, createServer: scopeEchoServer, ...opts });
+    try {
+      const client = new Client({ name: 't', version: '0' });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${svc.base}/mcp`)));
+      const result = await client.callTool({ name: 'scope', arguments: {} });
+      await client.close();
+      return JSON.parse((result.content as Array<{ text: string }>)[0].text);
+    } finally {
+      svc.stop();
+    }
+  }
+
+  it('runs every caller as the shared studio login by default', async () => {
+    expect((await scopeSeenByTool({})).principal).toBe(SOURCE_USER_PRINCIPAL);
+  });
+
+  it('carries the scope chosen for the caller into the tool handler', async () => {
+    const seen = await scopeSeenByTool({ cacheScopeFor: (caller) => ({ siteId: '42', principal: `per-user:${caller}` }) });
+    expect(seen).toEqual({ siteId: '42', principal: 'per-user:anonymous' });
   });
 });

@@ -10,6 +10,7 @@
  * ephemeral port: `src/index.ts` starts a server as soon as it is imported.
  */
 import type http from 'node:http';
+import { runWithCacheScope, sharedLoginScope } from './cache/scope.js';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { withBearerAuth } from './sseAuth.js';
@@ -240,7 +241,7 @@ export function createSseRequestHandler(options: SseRequestHandlerOptions): SseR
 
     try {
       // Answers 202 and delivers the JSON-RPC response on this session's stream.
-      await session.transport.handlePostMessage(req, res);
+      await runWithCacheScope(sharedLoginScope(), () => session.transport.handlePostMessage(req, res));
     } catch (error) {
       // handlePostMessage has already answered (500) when it throws.
       log(`SSE message for session ${sessionId} failed: ${error instanceof Error ? error.message : String(error)}`);

@@ -1,6 +1,6 @@
 import { currentCacheScope } from './scope.js';
 
-export { runWithCacheScope, currentCacheScope, SOURCE_USER_PRINCIPAL, type CacheScope } from './scope.js';
+export { runWithCacheScope, currentCacheScope, sharedLoginScope, SOURCE_USER_PRINCIPAL, type CacheScope } from './scope.js';
 
 interface CacheEntry<T> {
   data: T;

@@ -839,7 +839,7 @@ Mindbody takes and returns dates and times as the site's local time with no UTC 
 - Static data (locations, staff) cached for 60 minutes
 - Cache clears automatically on write operations, for every site and principal
 - Every entry is keyed by site and by the Mindbody principal whose credential fetched it (`src/cache/scope.ts`). `get`/`set`/`delete` are per principal; `getSiteWide`/`setSiteWide`/`deleteSiteWide` share an entry across principals of one site. Only site configuration is site-wide: the site record, locations, session types and class descriptions. Staff, classes and client data stay per principal until Mindbody is shown to give every staff member the same answer.
-- The scope defaults to `MINDBODY_SITE_ID` and the source user, which is right while every caller uses the one source-user credential. Per-user tokens will run each request in `runWithCacheScope({ siteId, principal })`.
+- The scope defaults to `MINDBODY_SITE_ID` and the source user (`sharedLoginScope`). STDIO uses that default. Each HTTP request runs in `runWithCacheScope` with the scope `cacheScopeFor(caller)` picks for the verified caller (`src/httpServer.ts`), and each SSE message runs in the shared-login scope. `cacheScopeFor` defaults to the shared login for every caller, since every caller acts as the studio's one Mindbody login; per-user tokens will map a caller to their own principal there.
 
 ## Troubleshooting
 
