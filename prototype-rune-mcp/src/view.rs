@@ -147,17 +147,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         col()
             .gap(9.0)
-            .child(
-                el().child(icon(icon_ref, 14.0).icon_one_color())
-                    .child(text(label).font(type_::LABEL).color(ink_dim)),
-            )
+            .child(label_row(label, icon_ref, ink_dim))
             .child(
                 input
                     .w_full()
                     .radius(10.0)
                     .border(1.0, outline)
                     .fill(surface)
-                    .padding(11.0),
+                    .padding(FIELD_INSET),
             )
     };
 
@@ -201,11 +198,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         col()
             .gap(9.0)
+            .child(label_row("MINDBODY_SITE_ID", &icons::SHIELD, ink_dim))
+            // same text column as the label and the editable fields
             .child(
-                el().child(icon(&icons::SHIELD, 14.0).icon_one_color())
-                    .child(text("MINDBODY_SITE_ID").font(type_::LABEL).color(ink_dim)),
+                text(format!("{} (sandbox, pinned)", mcp::SANDBOX_SITE_ID))
+                    .color(ink)
+                    .ml(FIELD_INSET),
             )
-            .child(text(format!("{} (sandbox, pinned)", mcp::SANDBOX_SITE_ID)).color(ink))
     };
 
     let credentials = card(
@@ -378,6 +377,26 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .fill(base)
         .gradient(idle.mix(base, 0.5), base)
         .child(scrolled)
+}
+
+/// Left inset shared by the field's inner padding, the label row and the read-only
+/// site value, so labels, field text and the pinned value sit on one text column.
+const FIELD_INSET: f32 = 11.0;
+/// Credential label icon size.
+const LABEL_ICON: f32 = 14.0;
+/// Gap between the hanging label icon and the label text.
+const LABEL_ICON_GAP: f32 = 6.0;
+
+/// Credential label row: label text on the field's text column, icon hanging in
+/// the gutter to its left (out of flow), with `LABEL_ICON_GAP` clear of the text.
+fn label_row(label: &'static str, icon_ref: &'static rune::Icon, ink_dim: rune::Color) -> El {
+    el().pl(FIELD_INSET)
+        .child(
+            icon(icon_ref, LABEL_ICON)
+                .icon_one_color()
+                .absolute(FIELD_INSET - LABEL_ICON - LABEL_ICON_GAP, 0.0),
+        )
+        .child(text(label).font(type_::LABEL).color(ink_dim))
 }
 
 fn card(child: El, surface: rune::Color, outline: rune::Color, shadow_color: rune::Color) -> El {

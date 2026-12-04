@@ -4,6 +4,9 @@ mod activity;
 mod mcp;
 mod view;
 
+#[cfg(test)]
+mod view_tests;
+
 use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
