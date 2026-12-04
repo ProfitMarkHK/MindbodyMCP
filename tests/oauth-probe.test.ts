@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
+  isProductionSite,
+  isTestClient,
   loadConfig,
+  noteAuthor,
   makeAuthorizeUrl,
   parseArgs,
   pawprint,
   pkceChallenge,
   summariseApiBody,
   summariseClaims,
+  tokenSiteId,
   UsageError,
 } from '../scripts/oauth-probe.ts';
 
@@ -45,6 +49,45 @@ describe('oauth-probe arguments', () => {
     expect(() => parseArgs(['--code', '--url'])).toThrow(UsageError);
     expect(() => parseArgs(['--url', '--code', 'abc'])).toThrow(UsageError);
     expect(() => parseArgs(['--verbose'])).toThrow(UsageError);
+  });
+
+  it('takes --note-client only with --code or --control, and only a positive ID', () => {
+    expect(parseArgs(['--code', 'abc', '--note-client', '42'])).toEqual({ urlOnly: false, code: 'abc', noteClientId: '42' });
+    expect(parseArgs(['--control', '--note-client', '42'])).toEqual({ urlOnly: false, code: undefined, noteClientId: '42', control: true });
+    expect(() => parseArgs(['--note-client', '42'])).toThrow(/needs --code or --control/);
+    expect(() => parseArgs(['--url', '--note-client', '42'])).toThrow(UsageError);
+    expect(() => parseArgs(['--control'])).toThrow(/needs --note-client/);
+    expect(() => parseArgs(['--control', '--code', 'abc', '--note-client', '42'])).toThrow(UsageError);
+    expect(() => parseArgs(['--code', 'abc', '--note-client', '-5'])).toThrow(UsageError);
+    expect(() => parseArgs(['--code', 'abc', '--note-client', '4x'])).toThrow(/positive client ID/);
+  });
+});
+
+describe('oauth-probe note test guards', () => {
+  it('treats every site but -99 as production', () => {
+    expect(isProductionSite('-99')).toBe(false);
+    expect(isProductionSite('123456')).toBe(true);
+  });
+
+  it('reads the site a token names from its SubscriberId claim, in any case', () => {
+    expect(tokenSiteId({ SubscriberId: '-99' })).toBe('-99');
+    expect(tokenSiteId({ subscriberid: 123 })).toBe('123');
+    expect(tokenSiteId({ sub: 'x' })).toBeUndefined();
+    expect(tokenSiteId(undefined)).toBeUndefined();
+  });
+
+  it('accepts only a client whose first or last name holds the word "test"', () => {
+    expect(isTestClient({ FirstName: 'MCP', LastName: 'Test' })).toBe(true);
+    expect(isTestClient({ FirstName: 'test', LastName: 'Client' })).toBe(true);
+    expect(isTestClient({ FirstName: 'Testa', LastName: 'Contest' })).toBe(false);
+    expect(isTestClient({ FirstName: 'Pat', LastName: 'Lee' })).toBe(false);
+    expect(isTestClient({})).toBe(false);
+  });
+
+  it('keeps the author fields of a note and drops its text', () => {
+    const out = noteAuthor({ Id: 7, Note: 'private formula', StaffDisplayName: 'A B', StaffFirstName: 'A', StaffLastName: 'B', ClientId: '42' });
+    expect(out).toMatchObject({ Id: 7, StaffDisplayName: 'A B', StaffFirstName: 'A', StaffLastName: 'B' });
+    expect(JSON.stringify(out)).not.toContain('private formula');
   });
 });
 

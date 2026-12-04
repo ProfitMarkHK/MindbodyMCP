@@ -12,14 +12,24 @@
  * tokens and userinfo it lists the claim names and shows values only for routing claims (issuer,
  * audience, scope, user type, identity provider, and any claim naming a site, subscriber, staff or
  * studio). API answers are reduced to status, error code and row counts, never record contents.
+ * The one exception is the attribution test, which prints the staff name a note is credited to.
  *
- * usage (sandbox only; the launcher refuses --run for prod):
+ * usage:
  *   bun run oauth:probe --url
- *   bun run oauth:probe --code <code>
+ *   bun run oauth:probe --code <code> [--note-client <id>]
+ *   bun run oauth:probe --control --note-client <id>
  *   bun run oauth:probe
+ *   production: bun run oauth:probe:prod … (the launcher's prod --confirm-prod --run)
  *
  *   --url          print the authorize URL, save the PKCE state to a 0600 temp file, and stop
  *   --code <code>  exchange a code read from the browser URL, reusing the state saved by --url
+ *   --note-client <id>
+ *                  the attribution test: add one formula note to that client with the token, read
+ *                  back who Mindbody credits, then delete it. The client's first or last name must
+ *                  contain the word "test", and an OAuth token must name the site it writes to.
+ *                  This is the probe's only write.
+ *   --control      no OAuth: run the note test with the server's usual source-user token
+ *                  (/usertoken/issue with MINDBODY_SOURCE_NAME and MINDBODY_SOURCE_PASSWORD)
  *   (neither)      listen on 127.0.0.1:MB_OAUTH_PORT for the callback. The developer portal only
  *                  accepts HTTPS redirect URIs, so this mode suits a client registered with a
  *                  loopback redirect, which the portal refused on 2026-11-18.
@@ -38,6 +48,7 @@
  *   MINDBODY_API_KEY        (required) API key for the v6 calls
  *   MINDBODY_SITE_ID        default -99 (the sandbox ref file pins no site)
  *   MINDBODY_API_URL        default https://api.mindbodyonline.com/public/v6
+ *   MINDBODY_SOURCE_NAME, MINDBODY_SOURCE_PASSWORD   --control only
  *
  * Exit codes: 0 the flow ran; 1 a step failed; 2 a usage problem or a missing variable.
  *
@@ -58,7 +69,10 @@ const USERINFO_URL = `${IDENTITY_BASE}/connect/userinfo`;
 const INTROSPECT_URL = `${IDENTITY_BASE}/connect/introspect`;
 export const STATE_FILE = join(tmpdir(), 'mindbody-mcp-oauth-probe-state.json');
 
-export const USAGE = 'usage: oauth-probe [--url | --code <code>]';
+export const USAGE = 'usage: oauth-probe [--url | --code <code> [--note-client <id>] | --control --note-client <id>]';
+
+/** The note the attribution test writes and deletes; it says what it is in case the delete fails. */
+export const NOTE_PREFIX = 'MCP OAuth attribution probe';
 
 export interface ProbeConfig {
   clientId: string;
@@ -73,6 +87,8 @@ export interface ProbeConfig {
   siteId: string;
   omitSiteId: boolean;
   apiUrl: string;
+  sourceName: string;
+  sourcePassword: string;
 }
 
 export class UsageError extends Error {}
@@ -95,6 +111,8 @@ export function loadConfig(env: Record<string, string | undefined>): ProbeConfig
     siteId: get('MINDBODY_SITE_ID', '-99'),
     omitSiteId: get('MB_OAUTH_OMIT_SITE_ID').toLowerCase() === 'true',
     apiUrl: get('MINDBODY_API_URL', 'https://api.mindbodyonline.com/public/v6'),
+    sourceName: get('MINDBODY_SOURCE_NAME'),
+    sourcePassword: env.MINDBODY_SOURCE_PASSWORD ?? '',
   };
   if (!cfg.clientId) throw new UsageError('MB_OAUTH_CLIENT_ID is required. See docs/oauth-investigation.md.');
   if (!cfg.apiKey) throw new UsageError('MINDBODY_API_KEY is required. Run it with `bun run oauth:probe`.');
@@ -103,16 +121,34 @@ export function loadConfig(env: Record<string, string | undefined>): ProbeConfig
   return cfg;
 }
 
-export function parseArgs(argv: string[]): { urlOnly: boolean; code?: string } {
+export interface ProbeArgs {
+  urlOnly: boolean;
+  code?: string;
+  noteClientId?: string;
+  control?: boolean;
+}
+
+/** The value after `flag`, or undefined when the flag is absent. A missing value is a usage error. */
+function flagValue(argv: string[], flag: string): string | undefined {
+  const idx = argv.indexOf(flag);
+  if (idx < 0) return undefined;
+  const value = argv[idx + 1];
+  if (!value || value.startsWith('--')) throw new UsageError(USAGE);
+  return value;
+}
+
+export function parseArgs(argv: string[]): ProbeArgs {
   const urlOnly = argv.includes('--url');
-  const codeIdx = argv.indexOf('--code');
-  const code = codeIdx >= 0 ? argv[codeIdx + 1] : undefined;
-  if (codeIdx >= 0 && (!code || code.startsWith('--'))) throw new UsageError(USAGE);
-  if (urlOnly && code) throw new UsageError(USAGE);
-  const known = new Set(['--url', '--code', code]);
-  const unknown = argv.filter((a) => !known.has(a));
-  if (unknown.length) throw new UsageError(USAGE);
-  return { urlOnly, code };
+  const control = argv.includes('--control');
+  const code = flagValue(argv, '--code');
+  const noteClientId = flagValue(argv, '--note-client');
+  if ([urlOnly, Boolean(code), control].filter(Boolean).length > 1) throw new UsageError(USAGE);
+  if (noteClientId !== undefined && !code && !control) throw new UsageError(`--note-client needs --code or --control. ${USAGE}`);
+  if (control && noteClientId === undefined) throw new UsageError(`--control needs --note-client. ${USAGE}`);
+  if (noteClientId !== undefined && !/^[1-9]\d*$/.test(noteClientId)) throw new UsageError(`--note-client takes a positive client ID, got ${noteClientId}`);
+  const known = new Set(['--url', '--control', '--code', code, '--note-client', noteClientId]);
+  if (argv.some((a) => !known.has(a))) throw new UsageError(USAGE);
+  return { urlOnly, code, ...(noteClientId ? { noteClientId } : {}), ...(control ? { control } : {}) };
 }
 
 export const pawprint = (value: unknown) =>
@@ -229,20 +265,152 @@ function waitForCallback(port: number): Promise<Record<string, string>> {
   });
 }
 
+async function apiRequest(
+  cfg: ProbeConfig,
+  accessToken: string,
+  method: 'GET' | 'POST' | 'DELETE',
+  path: string,
+  body?: unknown
+): Promise<{ status: number; text: string; json: Record<string, unknown> | undefined }> {
+  const res = await fetch(`${cfg.apiUrl}${path}`, {
+    method,
+    headers: {
+      'Api-Key': cfg.apiKey,
+      ...(cfg.omitSiteId ? {} : { SiteId: cfg.siteId }),
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  let json: Record<string, unknown> | undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    json = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    json = undefined;
+  }
+  return { status: res.status, text, json };
+}
+
 async function callApi(cfg: ProbeConfig, accessToken: string, path: string): Promise<string> {
   try {
-    const res = await fetch(`${cfg.apiUrl}${path}`, {
-      headers: {
-        'Api-Key': cfg.apiKey,
-        ...(cfg.omitSiteId ? {} : { SiteId: cfg.siteId }),
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-    });
-    return `HTTP ${res.status} — ${summariseApiBody(await res.text())}`;
+    const res = await apiRequest(cfg, accessToken, 'GET', path);
+    return `HTTP ${res.status} — ${summariseApiBody(res.text)}`;
   } catch (err) {
     return `request failed: ${err instanceof Error ? err.message : String(err)}`;
   }
+}
+
+/** A site the probe may only write to with an explicit test client: anything but the -99 sandbox. */
+export const isProductionSite = (siteId: string) => siteId !== '-99';
+
+/** The site an OAuth token names, from its SubscriberId claim (any case), or undefined. */
+export function tokenSiteId(claims: Record<string, unknown> | undefined): string | undefined {
+  if (!claims) return undefined;
+  const key = Object.keys(claims).find((k) => k.toLowerCase() === 'subscriberid');
+  const value = key ? claims[key] : undefined;
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+}
+
+/** True when a first or last name contains the word "test", so the note lands on a test client only. */
+export function isTestClient(client: Record<string, unknown>): boolean {
+  return [client.FirstName, client.LastName].some((name) => typeof name === 'string' && /\btest\b/i.test(name));
+}
+
+/** The author fields of a formula note, the attribution evidence, and nothing of its text. */
+export function noteAuthor(note: Record<string, unknown>): Record<string, unknown> {
+  return {
+    Id: note.Id,
+    StaffDisplayName: note.StaffDisplayName,
+    StaffFirstName: note.StaffFirstName,
+    StaffLastName: note.StaffLastName,
+    AppointmentId: note.AppointmentId,
+    EntryDate: note.EntryDate,
+    SiteId: note.SiteId,
+  };
+}
+
+/**
+ * The attribution test: one formula note added with `accessToken`, read back for who Mindbody
+ * credits, then deleted. Refuses before writing unless the client is a test client and, for an
+ * OAuth token, the token names the site the note would be written to.
+ */
+export async function runNoteTest(
+  cfg: ProbeConfig,
+  accessToken: string,
+  clientId: string,
+  label: string,
+  tokenSite?: string
+): Promise<number> {
+  console.log(`\n--- Attribution test (${label}) on client ${clientId}, site ${cfg.siteId}${isProductionSite(cfg.siteId) ? ' [PRODUCTION]' : ''} ---`);
+  if (cfg.omitSiteId) {
+    console.error('Refused: the note test needs the SiteId header; unset MB_OAUTH_OMIT_SITE_ID.');
+    return 1;
+  }
+  if (tokenSite !== undefined && tokenSite !== cfg.siteId) {
+    console.error(`Refused: the token names site ${tokenSite}, not ${cfg.siteId}. Sign in with MB_OAUTH_SUBSCRIBER_ID=${cfg.siteId}.`);
+    return 1;
+  }
+  const lookup = await apiRequest(cfg, accessToken, 'GET', `/client/clients?ClientIds=${clientId}&Limit=2`);
+  const clients = Array.isArray(lookup.json?.Clients) ? (lookup.json.Clients as Record<string, unknown>[]) : [];
+  if (lookup.status !== 200 || clients.length !== 1) {
+    console.error(`Refused: client lookup gave HTTP ${lookup.status} — ${summariseApiBody(lookup.text)}`);
+    return 1;
+  }
+  if (!isTestClient(clients[0])) {
+    console.error('Refused: the client\'s first or last name does not contain the word "test".');
+    return 1;
+  }
+  console.log('Client is a test client (name not printed).');
+
+  const note = `${NOTE_PREFIX} (${label}) ${new Date().toISOString()}; safe to delete`;
+  const added = await apiRequest(cfg, accessToken, 'POST', '/client/addclientformulanote', { ClientId: clientId, Note: note });
+  const noteId = added.json?.Id;
+  if (added.status !== 200 || (typeof noteId !== 'number' && typeof noteId !== 'string')) {
+    console.error(`Add failed: HTTP ${added.status} — ${summariseApiBody(added.text)}`);
+    return 1;
+  }
+  console.log(`Added note ${String(noteId)}. Add response author: ${JSON.stringify(noteAuthor(added.json ?? {}))}`);
+
+  let code = 0;
+  const read = await apiRequest(cfg, accessToken, 'GET', `/client/clientformulanotes?ClientId=${clientId}&Limit=200`);
+  const notes = Array.isArray(read.json?.FormulaNotes) ? (read.json.FormulaNotes as Record<string, unknown>[]) : [];
+  const readBack = notes.find((n) => String(n.Id) === String(noteId));
+  if (readBack) console.log(`Read-back author: ${JSON.stringify(noteAuthor(readBack))}`);
+  else {
+    console.error(`Read-back did not find note ${String(noteId)}: HTTP ${read.status} — ${summariseApiBody(read.text)}`);
+    code = 1;
+  }
+
+  const del = await apiRequest(cfg, accessToken, 'DELETE', `/client/clientformulanote?ClientId=${clientId}&FormulaNoteId=${String(noteId)}`);
+  const after = await apiRequest(cfg, accessToken, 'GET', `/client/clientformulanotes?ClientId=${clientId}&Limit=200`);
+  const left = Array.isArray(after.json?.FormulaNotes) && (after.json.FormulaNotes as Record<string, unknown>[]).some((n) => String(n.Id) === String(noteId));
+  if (del.status >= 300 || left || after.status !== 200) {
+    console.error(`DELETE NOT CONFIRMED for note ${String(noteId)} (HTTP ${del.status}, still listed: ${left}). Remove it in the web app; its text starts "${NOTE_PREFIX}".`);
+    return 1;
+  }
+  console.log(`Deleted note ${String(noteId)} (HTTP ${del.status}); a re-read no longer lists it.`);
+  return code;
+}
+
+/** The server's usual staff token, from /usertoken/issue with the source credentials. */
+async function issueSourceUserToken(cfg: ProbeConfig): Promise<string> {
+  if (!cfg.sourceName || !cfg.sourcePassword) throw new UsageError('--control needs MINDBODY_SOURCE_NAME and MINDBODY_SOURCE_PASSWORD.');
+  const res = await fetch(`${cfg.apiUrl}/usertoken/issue`, {
+    method: 'POST',
+    headers: { 'Api-Key': cfg.apiKey, SiteId: cfg.siteId, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ Username: cfg.sourceName, Password: cfg.sourcePassword }),
+  });
+  const text = await res.text();
+  let token: unknown;
+  try {
+    token = (JSON.parse(text) as Record<string, unknown>).AccessToken;
+  } catch {
+    token = undefined;
+  }
+  if (res.status !== 200 || typeof token !== 'string' || !token) throw new Error(`/usertoken/issue failed: HTTP ${res.status} — ${summariseApiBody(text)}`);
+  return token;
 }
 
 interface SavedState {
@@ -262,7 +430,13 @@ function loadSavedState(): SavedState {
   return saved as SavedState;
 }
 
-export async function runProbe(cfg: ProbeConfig, args: { urlOnly: boolean; code?: string }): Promise<number> {
+export async function runProbe(cfg: ProbeConfig, args: ProbeArgs): Promise<number> {
+  if (args.control) {
+    console.log('=== Mindbody OAuth probe: control (source-user token, no OAuth) ===');
+    const token = await issueSourceUserToken(cfg);
+    console.log(`Source-user token ${pawprint(token)}`);
+    return runNoteTest(cfg, token, args.noteClientId!, 'source user');
+  }
   let saved: SavedState;
   if (args.code) {
     saved = loadSavedState();
@@ -365,8 +539,13 @@ export async function runProbe(cfg: ProbeConfig, args: { urlOnly: boolean; code?
     console.log(`/client/clients?limit=5 after refresh: ${await callApi(cfg, newAccess, '/client/clients?limit=5')}`);
   }
 
-  console.log('\nDone. No full token, code, secret or personal claim was printed.');
-  return 0;
+  let result = 0;
+  if (args.noteClientId) {
+    result = await runNoteTest(cfg, accessToken, args.noteClientId, 'OAuth staff', tokenSiteId(decodeJwt(accessToken)) ?? '(none)');
+  }
+
+  console.log('\nDone. No full token, code or secret was printed; the only names printed are note authors.');
+  return result;
 }
 
 if (import.meta.main) {

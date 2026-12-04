@@ -12,8 +12,11 @@
  * `bun run src/index.ts` directly.
  *
  * `--run <script> [args…]` runs an allowlisted dev script (DEV_SCRIPTS) in place of
- * the server, with the same resolved values and the same SAT isolation. Sandbox only:
+ * the server, with the same resolved values and the same SAT isolation:
  *   bun run scripts/mcp-launch.ts sandbox --run scripts/oauth-probe.ts --url
+ * On prod it also needs `--confirm-prod` before `--run`, and the script must be in
+ * PROD_DEV_SCRIPTS:
+ *   bun run scripts/mcp-launch.ts prod --confirm-prod --run scripts/oauth-probe.ts --url
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -139,29 +142,50 @@ export async function resolveRefs(
 /** Dev scripts `--run` may start in place of the server. Each reads only its environment. */
 export const DEV_SCRIPTS: ReadonlySet<string> = new Set(["scripts/oauth-probe.ts"]);
 
-export const LAUNCH_USAGE = "usage: mcp-launch <sandbox|prod> [--run <dev script> [args…]]";
+/**
+ * Dev scripts allowed on prod, with `--confirm-prod`. The OAuth probe's only write is the
+ * attribution note test, which needs a test client and deletes what it adds.
+ */
+export const PROD_DEV_SCRIPTS: ReadonlySet<string> = new Set(["scripts/oauth-probe.ts"]);
+
+export const CONFIRM_PROD_FLAG = "--confirm-prod";
+
+export const LAUNCH_USAGE = "usage: mcp-launch <sandbox|prod> [--confirm-prod] [--run <dev script> [args…]]";
 
 /** A dev script to run instead of the server, with its own arguments. */
 export interface DevRun {
   script: string;
   args: string[];
+  /** Set only by parseLaunchArgs after `--confirm-prod`; launch refuses a prod run without it. */
+  confirmedProd?: boolean;
 }
 
 /**
- * Parse `<profile> [--run <script> [args…]]`. `--run` is sandbox-only and takes a
- * DEV_SCRIPTS entry, so the launcher cannot become a way to run arbitrary code with
- * resolved credentials, and never with production ones.
+ * Parse `<profile> [--confirm-prod] [--run <script> [args…]]`. `--run` takes a DEV_SCRIPTS
+ * entry, so the launcher cannot become a way to run arbitrary code with resolved
+ * credentials. With prod values it also needs `--confirm-prod` and a PROD_DEV_SCRIPTS entry.
  */
 export function parseLaunchArgs(argv: string[]): { profile: Profile; run?: DevRun } {
-  const [profile, flag, script, ...args] = argv;
-  if (flag === undefined) return { profile: profile as Profile };
+  const [profile, ...rest] = argv;
+  const confirmProd = rest[0] === CONFIRM_PROD_FLAG;
+  const [flag, script, ...args] = confirmProd ? rest.slice(1) : rest;
+  if (flag === undefined) {
+    if (confirmProd) throw new Error(LAUNCH_USAGE);
+    return { profile: profile as Profile };
+  }
   if (flag !== "--run" || script === undefined) throw new Error(LAUNCH_USAGE);
   const normalised = script.replaceAll("\\", "/").replace(/^\.\//, "");
   if (!DEV_SCRIPTS.has(normalised)) {
     throw new Error(`--run takes one of: ${[...DEV_SCRIPTS].join(", ")} (got ${script})`);
   }
-  if (profile !== "sandbox") throw new Error("--run is sandbox-only");
-  return { profile, run: { script: normalised, args } };
+  if (profile === "sandbox") {
+    if (confirmProd) throw new Error(`${CONFIRM_PROD_FLAG} is for prod only`);
+    return { profile, run: { script: normalised, args } };
+  }
+  if (profile !== "prod") throw new Error(LAUNCH_USAGE);
+  if (!confirmProd) throw new Error(`--run on prod needs ${CONFIRM_PROD_FLAG} before --run`);
+  if (!PROD_DEV_SCRIPTS.has(normalised)) throw new Error(`${normalised} is not allowed on prod`);
+  return { profile, run: { script: normalised, args, confirmedProd: true } };
 }
 
 /** Pure server plan: resolved values in the environment, never in `args`, and no SAT. */
@@ -176,7 +200,9 @@ export function buildLaunchPlan(profile: Profile, values: Record<string, string>
 }
 
 export async function launch(profile: Profile, ctx: LaunchContext = defaultLaunchContext(), run?: DevRun): Promise<number> {
-  if (run && profile !== "sandbox") throw new Error("--run is sandbox-only");
+  if (run && profile !== "sandbox" && !(run.confirmedProd && PROD_DEV_SCRIPTS.has(run.script))) {
+    throw new Error(`--run on prod needs ${CONFIRM_PROD_FLAG}`);
+  }
   const refs = readRefFile(profile, ctx.env, ctx.home);
   const values = await resolveRefs(refs, await readSat(profile, ctx), ctx.runner);
   return (await ctx.runner.run(buildLaunchPlan(profile, values, ctx.home, run))).exitCode;

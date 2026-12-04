@@ -141,11 +141,32 @@ bun run oauth:probe --url
 bun run oauth:probe --code <code>
 ```
 
+### Attribution test
+
+`--note-client <id>` (with `--code`) adds one client formula note with the OAuth token, reads back
+who Mindbody credits (`StaffDisplayName`, `StaffFirstName`, `StaffLastName`), then deletes the note
+and re-reads to confirm it is gone. `--control --note-client <id>` does the same with the server's
+usual source-user token from `/usertoken/issue`, as the baseline. Formula notes were chosen because
+the v6 record names its author, clients never see them, and the API can delete them.
+
+Guards, all before the write: the client's first or last name must contain the word "test"; an
+OAuth token's `SubscriberId` claim must equal the `SiteId` the note is written to; the `SiteId`
+header must be sent. The note text starts `MCP OAuth attribution probe`, so one left behind by a
+failed delete can be found and removed in the web app. Output prints the author fields only, never
+the note's text or the client's name.
+
+Production needs a second staff login, which the sandbox cannot provide. `bun run oauth:probe:prod`
+is `scripts/mcp-launch.ts prod --confirm-prod --run scripts/oauth-probe.ts`; set
+`MB_OAUTH_SUBSCRIBER_ID` to the production site ID. Each production run needs the operator's
+approval. The sandbox caveat for notes without an appointment (`staffName` came back only for notes
+tied to one) is still to be checked; if the author fields are empty, the test needs a test
+appointment.
+
 `oauth:probe` is `scripts/mcp-launch.ts sandbox --run scripts/oauth-probe.ts`: the local launcher
 reads the service account token from the OS store, resolves `~/.config/mindbody/sandbox.env` with
 one `op inject`, and starts the probe with the resolved values and without the token
-([`docs/SECRETS.md`](SECRETS.md)). `--run` is sandbox-only and takes only scripts on the launcher's
-`DEV_SCRIPTS` list. The launcher resolves only `MINDBODY_*` pointers, so a Web client's secret
+([`docs/SECRETS.md`](SECRETS.md)). `--run` takes only scripts on the launcher's `DEV_SCRIPTS`
+list, and on prod also needs `--confirm-prod`. The launcher resolves only `MINDBODY_*` pointers, so a Web client's secret
 needs that filter widened before the probe can read it. Unlike `op run`, the launcher does not mask
 secret values in output, so the probe's own redaction is the only guard.
 

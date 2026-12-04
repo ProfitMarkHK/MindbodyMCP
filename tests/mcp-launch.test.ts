@@ -152,8 +152,18 @@ describe("--run dev scripts", () => {
     expect(parseLaunchArgs(["sandbox", "--run", ".\\scripts\\oauth-probe.ts"]).run?.script).toBe("scripts/oauth-probe.ts");
   });
 
-  it("refuses prod, an unlisted script, a bare --run or another flag", () => {
-    expect(() => parseLaunchArgs(["prod", "--run", "scripts/oauth-probe.ts"])).toThrow(/sandbox-only/);
+  it("allows prod only with --confirm-prod before --run", () => {
+    expect(parseLaunchArgs(["prod", "--confirm-prod", "--run", "scripts/oauth-probe.ts", "--url"])).toEqual({
+      profile: "prod",
+      run: { script: "scripts/oauth-probe.ts", args: ["--url"], confirmedProd: true },
+    });
+    expect(() => parseLaunchArgs(["prod", "--run", "scripts/oauth-probe.ts"])).toThrow(/--confirm-prod/);
+    expect(() => parseLaunchArgs(["prod", "--run", "scripts/oauth-probe.ts", "--confirm-prod"])).toThrow(/--confirm-prod/);
+    expect(() => parseLaunchArgs(["prod", "--confirm-prod"])).toThrow(/usage/);
+    expect(() => parseLaunchArgs(["sandbox", "--confirm-prod", "--run", "scripts/oauth-probe.ts"])).toThrow(/prod only/);
+  });
+
+  it("refuses an unlisted script, a bare --run or another flag", () => {
     expect(() => parseLaunchArgs(["sandbox", "--run", "scripts/seed-platform-secrets.ts"])).toThrow(/--run takes one of/);
     expect(() => parseLaunchArgs(["sandbox", "--run", "scripts/../scripts/oauth-probe.ts"])).toThrow(/--run takes one of/);
     expect(() => parseLaunchArgs(["sandbox", "--run"])).toThrow(/usage/);
@@ -182,11 +192,14 @@ describe("--run dev scripts", () => {
     }
   });
 
-  it("refuses --run on prod before reading anything", async () => {
+  it("refuses an unconfirmed --run on prod before reading anything", async () => {
     const runner = recordingRunner();
     await expect(
       launch("prod", context("/fake/home", { runner }), { script: "scripts/oauth-probe.ts", args: [] })
-    ).rejects.toThrow(/sandbox-only/);
+    ).rejects.toThrow(/--confirm-prod/);
+    await expect(
+      launch("prod", context("/fake/home", { runner }), { script: "scripts/other.ts", args: [], confirmedProd: true })
+    ).rejects.toThrow(/--confirm-prod/);
     expect(runner.calls).toHaveLength(0);
   });
 });
