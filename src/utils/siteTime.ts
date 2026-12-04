@@ -64,7 +64,7 @@ export async function fetchSiteInfo(
     );
   }
   const cacheKey = wanted === undefined ? SITE_INFO_CACHE_KEY : `${SITE_INFO_CACHE_KEY}:${wanted}`;
-  let cached = cache.get<{ Sites: any[] }>(cacheKey);
+  let cached = cache.getSiteWide<{ Sites: any[] }>(cacheKey);
   if (!cached) {
     // `request.siteIds` pins the lookup to the configured/requested site, so a
     // multi-site API key does not hand back a neighbour's record. The response
@@ -73,7 +73,7 @@ export async function fetchSiteInfo(
     const params = wanted === undefined ? {} : { SiteIds: [wanted] };
     const { items: sites } = await fetchAllPages<any>(client, '/site/sites', params, 'Sites');
     cached = { Sites: sites };
-    cache.set(cacheKey, cached, SITE_INFO_TTL_MINUTES);
+    cache.setSiteWide(cacheKey, cached, SITE_INFO_TTL_MINUTES);
   }
   return cached;
 }

@@ -141,11 +141,11 @@ export async function getLocationsTool(
   totalLocations: number;
 }> {
   const cacheKey = 'locations';
-  let cached = cache.get<any>(cacheKey);
+  let cached = cache.getSiteWide<any>(cacheKey);
 
   if (!cached) {
     cached = await fetchAllPages<any>(client, '/site/locations', {}, 'Locations');
-    cache.set(cacheKey, cached, 60); // Cache for 60 minutes
+    cache.setSiteWide(cacheKey, cached, 60);
   }
 
   const locations = (cached.items ?? cached.Locations ?? []).map((location: any) => ({

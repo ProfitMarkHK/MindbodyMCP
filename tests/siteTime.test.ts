@@ -218,9 +218,9 @@ describe("getSiteTimeZone", () => {
     expect(await getSiteTimeZone(client, cache)).toBe(LA);
     // /site/sites is paginated in the spec, so it is read through fetchAllPages.
     expect(client.calls).toEqual([{ url: "/site/sites", params: { Limit: 200, Offset: 0 } }]);
-    expect(cache.get<any>(SITE_INFO_CACHE_KEY).Sites[0].TimeZone).toBe(LA);
+    expect(cache.getSiteWide<any>(SITE_INFO_CACHE_KEY).Sites[0].TimeZone).toBe(LA);
     // getSitesTool reads the very same cached record.
-    expect(await fetchSiteInfo(client, cache)).toBe(cache.get(SITE_INFO_CACHE_KEY));
+    expect(await fetchSiteInfo(client, cache)).toBe(cache.getSiteWide(SITE_INFO_CACHE_KEY));
     expect(client.calls).toHaveLength(1);
   });
 
@@ -289,7 +289,7 @@ describe("getSiteTimeZone", () => {
   it("does not cache a failed lookup", async () => {
     const cache = new SimpleCache(5);
     await expect(getSiteTimeZone(new SiteClient(undefined, new Error("down")), cache)).rejects.toThrow();
-    expect(cache.get(SITE_INFO_CACHE_KEY)).toBeNull();
+    expect(cache.getSiteWide(SITE_INFO_CACHE_KEY)).toBeNull();
   });
 });
 

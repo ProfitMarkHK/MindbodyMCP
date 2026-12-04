@@ -71,9 +71,10 @@ async function buildIndex<T>(
   rows: T[] | undefined,
   pick: (row: T) => { id: number | undefined; name: string | undefined },
   warnKey: string,
-  fetchIt: () => Promise<T[]>
+  fetchIt: () => Promise<T[]>,
+  siteWide: boolean
 ): Promise<Map<number, string>> {
-  let cached = cache.get<Map<number, string>>(cacheKey);
+  let cached = siteWide ? cache.getSiteWide<Map<number, string>>(cacheKey) : cache.get<Map<number, string>>(cacheKey);
   if (cached) return cached;
 
   const index = new Map<number, string>();
@@ -91,7 +92,8 @@ async function buildIndex<T>(
     if (id !== undefined && name !== undefined) index.set(id, name);
   }
 
-  cache.set(cacheKey, index, TTL_MINUTES);
+  if (siteWide) cache.setSiteWide(cacheKey, index, TTL_MINUTES);
+  else cache.set(cacheKey, index, TTL_MINUTES);
   return index;
 }
 
@@ -109,7 +111,8 @@ export async function sessionTypeNames(
     async () => {
       const { items } = await fetchAllPages<CatalogueRow>(client, '/site/sessiontypes', {}, 'SessionTypes');
       return items;
-    }
+    },
+    true
   );
 }
 
@@ -127,7 +130,8 @@ export async function locationNames(
     async () => {
       const { items } = await fetchAllPages<CatalogueRow>(client, '/site/locations', {}, 'Locations');
       return items;
-    }
+    },
+    true
   );
 }
 
@@ -152,6 +156,7 @@ export async function staffNames(
     async () => {
       const { items } = await fetchAllPages<CatalogueRow>(client, '/staff/staff', {}, 'StaffMembers');
       return items;
-    }
+    },
+    false
   );
 }
