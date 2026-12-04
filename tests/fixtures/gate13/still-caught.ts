@@ -1,6 +1,5 @@
 import { fetchAllPages as pageAll, mindbodyClient as client } from "../../../src/api/client.js";
 
-// Forms that must stay compile errors. An unused @ts-expect-error fails the gate.
 export async function stillCaught(dynamicPath: string) {
   // @ts-expect-error a paged path with no Limit/Offset (use fetchAllPages)
   await client?.get("/class/classes");

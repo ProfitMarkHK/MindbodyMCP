@@ -1,7 +1,4 @@
 {
-  // Gate 13 type fixtures: compiled by tests/pagination-gate.test.ts with `tsc -p`.
-  // Same options as src/, so an escape caught here is caught in src/ too. `types` is explicit
-  // because TypeScript 7 no longer loads @types/node unless a file imports a node: module.
   "extends": "../../../tsconfig.json",
   "compilerOptions": { "noEmit": true, "rootDir": "../../..", "declaration": false, "declarationMap": false, "types": ["node"] },
   "include": ["*.ts"],

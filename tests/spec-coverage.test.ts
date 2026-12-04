@@ -1,8 +1,3 @@
-/**
- * `bun run spec:coverage` (scripts/spec-coverage.ts). The literal match is tested on
- * inline sources; the report against the real tree is checked for shape, not for exact
- * numbers, so adding an endpoint never breaks this suite.
- */
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "child_process";
 import { join, resolve } from "path";
@@ -59,16 +54,16 @@ describe("spec:coverage — threshold", () => {
   it("rejects a threshold that is not a percentage", () => {
     expect(() => parseThreshold(["--min", "abc"], {})).toThrow(/0 to 100/);
     expect(() => parseThreshold(["--min=101"], {})).toThrow(/0 to 100/);
-    expect(() => parseThreshold(["--min"], {})).toThrow(/0 to 100/); // a flag with no value is not "no threshold"
+    expect(() => parseThreshold(["--min"], {}), "a flag with no value is not \"no threshold\"").toThrow(/0 to 100/);
   });
 });
 
-describe("spec:coverage — the real tree", () => {
+describe("spec:coverage — the real tree (checked for shape, not exact numbers, so a new endpoint never breaks it)", () => {
   const real = computeCoverage();
 
   it("finds the paths src/ calls, and not the generated path list", () => {
     expect(real.coveredPaths).toBeGreaterThan(30);
-    expect(real.coveredPaths).toBeLessThan(real.totalPaths / 2); // specPaths.ts would cover them all
+    expect(real.coveredPaths, "specPaths.ts would cover them all").toBeLessThan(real.totalPaths / 2);
   });
 
   it("exits 0 by default and 1 below the threshold", () => {
