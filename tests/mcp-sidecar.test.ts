@@ -23,6 +23,16 @@ function withHome(run: (home: string) => void): void {
   }
 }
 
+function homeAsBashSeesIt(home: string): string {
+  const result = Bun.spawnSync(["bash", "-c", 'printf %s "$HOME"'], {
+    env: { PATH: process.env.PATH ?? "", HOME: home },
+    stdout: "pipe",
+  });
+  return new TextDecoder().decode(result.stdout);
+}
+
+const SIDECAR_TIMEOUT_MS = 20_000;
+
 function runSidecar(home: string, args: string[], extraEnv: Record<string, string> = {}) {
   const result = Bun.spawnSync(["bash", SIDECAR, "--port", PORT, ...args], {
     env: { PATH: process.env.PATH ?? "", HOME: home, ...extraEnv },
@@ -37,17 +47,17 @@ describe("mcp-sidecar refs lookup", () => {
     withHome((home) => {
       const r = runSidecar(home, []);
       expect(r.code).toBe(1);
-      expect(r.stderr).toContain(`Missing refs file: ${join(home, ".config", "mindbody", "sandbox.env")}`);
+      expect(r.stderr).toContain(`Missing refs file: ${homeAsBashSeesIt(home)}/.config/mindbody/sandbox.env`);
     });
-  });
+  }, SIDECAR_TIMEOUT_MS);
 
   it("reads ~/.config/mindbody/prod.env for --profile prod", () => {
     withHome((home) => {
       const r = runSidecar(home, ["--profile", "prod"]);
       expect(r.code).toBe(1);
-      expect(r.stderr).toContain(`Missing refs file: ${join(home, ".config", "mindbody", "prod.env")}`);
+      expect(r.stderr).toContain(`Missing refs file: ${homeAsBashSeesIt(home)}/.config/mindbody/prod.env`);
     });
-  });
+  }, SIDECAR_TIMEOUT_MS);
 
   it("honours MINDBODY_OP_REF_FILE for either profile", () => {
     withHome((home) => {
@@ -56,5 +66,5 @@ describe("mcp-sidecar refs lookup", () => {
       expect(r.code).toBe(1);
       expect(r.stderr).toContain(`Missing refs file: ${override}`);
     });
-  });
+  }, SIDECAR_TIMEOUT_MS);
 });

@@ -87,16 +87,26 @@ describe("op inject and the server plan", () => {
     expect(spec.env).toEqual({ [SAT_ENV_VAR]: SAT });
   });
 
-  it("writes one template line per ref to a 0600 file and removes it afterwards", async () => {
+  it.skipIf(process.platform === "win32")("creates the template with mode 0600 where POSIX modes exist", async () => {
+    let mode = 0;
+    const runner = {
+      async run(spec: CommandSpec): Promise<CommandResult> {
+        mode = statSync(spec.args[2]).mode & 0o777;
+        return { exitCode: 0, stdout: "", stderr: "" };
+      },
+    };
+    await resolveRefs({ MINDBODY_API_KEY: "op://k" }, SAT, runner);
+    expect(mode).toBe(0o600);
+  });
+
+  it("writes one template line per ref and removes it afterwards", async () => {
     let templatePath = "";
     let contents = "";
-    let mode = 0;
     let templateExistedDuringRun = false;
     const runner = {
       async run(spec: CommandSpec): Promise<CommandResult> {
         templatePath = spec.args[2];
         templateExistedDuringRun = existsSync(templatePath);
-        mode = statSync(templatePath).mode & 0o777;
         contents = readFileSync(templatePath, "utf8");
         return { exitCode: 0, stdout: "MINDBODY_API_KEY=k\n", stderr: "" };
       },
@@ -104,7 +114,6 @@ describe("op inject and the server plan", () => {
     const resolved = await resolveRefs({ MINDBODY_API_KEY: "op://k", MINDBODY_SOURCE_NAME: "op://n" }, SAT, runner);
     expect(templateExistedDuringRun).toBe(true);
     expect(contents).toBe("MINDBODY_API_KEY={{ op://k }}\nMINDBODY_SOURCE_NAME={{ op://n }}\n");
-    expect(mode).toBe(0o600);
     expect(resolved).toEqual({ MINDBODY_API_KEY: "k" });
     expect(existsSync(templatePath)).toBe(false);
     expect(existsSync(dirname(templatePath))).toBe(false);
@@ -264,9 +273,11 @@ describe("launch", () => {
     try {
       const runner = recordingRunner();
       const expected = join(home, ".config", "mindbody", "sandbox.env");
-      await expect(launch("sandbox", context(home, { runner }))).rejects.toThrow(
-        new RegExp(`No 1Password reference file at ${expected}.*MINDBODY_OP_REF_FILE`)
-      );
+      const error = await launch("sandbox", context(home, { runner })).catch((e: Error) => e);
+      expect(error).toBeInstanceOf(Error);
+      const message = (error as Error).message;
+      expect(message).toStartWith(`No 1Password reference file at ${expected}`);
+      expect(message).toContain("MINDBODY_OP_REF_FILE");
       expect(runner.calls).toHaveLength(0);
     } finally {
       rmSync(home, { recursive: true, force: true });

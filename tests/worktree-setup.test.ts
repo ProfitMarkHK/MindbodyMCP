@@ -137,7 +137,7 @@ describe("worktree-setup", () => {
     });
   });
 
-  it("refuses to install into a path with a backslash, before running bun", () => {
+  it.skipIf(process.platform === "win32")("refuses to install into a path with a backslash, before running bun", () => {
     withRepos(IGNORE_ALL, ({ base, main }) => {
       const odd = join(base, "odd\\wt");
       git(main, join(base, "home"), "worktree", "add", "-q", "-b", "odd", odd);
