@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo.jpg" alt="Mindbody MCP Server logo" width="160" height="160">
+</p>
+
 # 🧘 Mindbody MCP Server
 
 [![CI](https://github.com/ProfitMarkHK/MindbodyMCP/actions/workflows/ci.yml/badge.svg)](https://github.com/ProfitMarkHK/MindbodyMCP/actions/workflows/ci.yml)
