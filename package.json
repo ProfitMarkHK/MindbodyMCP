@@ -39,7 +39,7 @@
     "src/**/*",
     "README.md",
     "LICENSE",
-    "CLAUDE.md",
+    "Claude.md",
     ".env.example"
   ],
   "publishConfig": {

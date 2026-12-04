@@ -126,10 +126,151 @@ its output so the side effect is never a surprise.
 State legend: **applies** (must pass), **no-op** (does not apply, reason
 given), **gap** (should apply but not yet possible, tracked as work).
 
+## Review-blocker gates (Phase 1)
+
+Phase 1 of the review-blocker proposal: deterministic checks for findings that
+reviewers raised on MindbodyMCP changes, so they fail locally instead of in
+review. The runner is [`scripts/review-gates.ts`](../scripts/review-gates.ts);
+its tests are [`tests/review-gates.test.ts`](../tests/review-gates.test.ts).
+
+### Command
+
+```bash
+bun scripts/review-gates.ts
+```
+
+[`scripts/check-gates.sh`](../scripts/check-gates.sh) runs it as one step after
+Gate 16 and before Gate 1, so it fails before the test suite. `bun run check` and
+the pre-commit hook both run it. It needs no network and no credentials: G22's
+`npm pack --dry-run --ignore-scripts` is offline. Exit 0 means no new violation,
+no stale baseline entry and no check that could not run.
+
+Every output line is labelled `review gate G<n>`. These G-numbers belong to the
+review-blocker proposal. They are not the Gate numbers in `check-gates.sh`, which
+are unchanged.
+
+### Rules the runner keeps
+
+- **Fail closed.** A check that cannot run is `FAIL` with the reason, never a
+  skip. That covers a directory that is not a git repository, a shallow clone (G1
+  needs the full history), a missing or malformed baseline file, and lint setup
+  that G12 cannot read (see G12 below).
+- **A NO-OP states its reason.** A check with nothing to check prints `NO-OP` and
+  why. The NO-OPs and gaps are listed under each check below and again at the end
+  of this section.
+- **Ratchet against the baseline.** Known violations live in
+  [`scripts/review-gates-baseline.json`](../scripts/review-gates-baseline.json).
+  Only a violation not in it fails. A baseline entry whose violation has gone also
+  fails, so the file can only shrink. Each entry has `gate`, `key`, `finding` (the
+  proposal's finding id) and `reason`. Keep entries few: each one is a violation the
+  gate tolerates.
+- **No secret is printed.** A finding is a file, a line, a rule and a key. The
+  runner never reads a `.env` or `.env.*` file. `repo.read()` refuses it, so the
+  tracked `.env.example` is not read either.
+- **The workspace, not `git ls-files`.** The file set is tracked plus
+  untracked-but-not-ignored, so a new file is checked before it is committed.
+
+### Checks
+
+- **G1, removed-name sweep.** A doc that names a file, or a constant-style
+  upper-snake-case name, that was removed from `src/`, `scripts/`, `tests/`,
+  `.github/`, `deploy/` or `config/` in any commit, and is absent from the
+  workspace now. Removed names come from the `-` lines of `git log -p`.
+  `CHANGELOG.md` is exempt, since it records removals. Gap: removed identifiers
+  such as functions and types are not swept.
+- **G2, path and link check, exact case.** A relative link in a markdown file
+  must resolve to a workspace file or directory with exactly that case, so a
+  `CLAUDE.md` link fails on the case-sensitive Linux runner while the file is
+  `Claude.md`. A link that leaves the repository fails. Gap: anchors (`#heading`)
+  and HTML `href` or `src` are not checked.
+- **G3, documented-name sync.** Four rules. (a) A backticked upper-snake-case name in
+  a doc must appear in a code file. (b) A `--flag` on a project command (`bun run`,
+  `bun scripts/`, `bun src/`, `node dist/`, `bash scripts/`, `./scripts/`) must
+  appear in a code file. A flag before the entry point belongs to another tool and
+  is not checked, and neither is a flag right after `bun` or `bun run`, such as
+  `--cwd` in `bun run --cwd <dir>`. (c) A `bun run` or `npm run` name must be a
+  `package.json` script. A trailing colon is a wildcard family, such as
+  `npm run node:*`. (d) A
+  `MINDBODY_`, `MCP_` or `CF_ACCESS_` name that appears in `src/` must be named in
+  a doc. Gaps: unbackticked names in prose are not checked, because in prose most
+  are file names. Exit-code contracts are NO-OP (see below).
+- **G12, lint-rule coverage.** Each rule that `.oxlintrc.json` turns on needs a
+  `bad/` fixture that oxlint fails with that rule and a `good/` fixture that it
+  passes, under `tests/fixtures/lint/<rule-slug>/` (the slug replaces `/` with `-`,
+  so `import/no-cycle` is `import-no-cycle`). Other lint setup, such as
+  `categories`, `overrides` or an `oxlint` key in `package.json`, fails closed. The
+  patterns in finding 93 (`await import('axios')`, `fetch` used as a value,
+  `node:https`) are **not** caught by lint. Gate 13's test in
+  `tests/pagination-gate.test.ts` flags `axios` and `fetch(` calls in `src/` and
+  `scripts/`, but not `fetch` used as a value and not `node:https`.
+- **G14, ignored-result lint.** In `scripts/*.sh`, a `|| true` or `|| :` always
+  fails: comments are banned in `scripts/`, so handle the failure explicitly (test
+  the status, or assign a fallback value). In
+  `scripts/*.ts`, three rules: a statement-level `spawnSync` (its result is
+  discarded), a `spawnSync` result whose `status`, `signal`, `error` or `exitCode`
+  is never read, and a PowerShell native command piped to `Out-Null` in a file with
+  no `$LASTEXITCODE`. Gaps: asynchronous `spawn` is not checked. The PowerShell rule is a
+  file-level heuristic.
+- **G17, secret-in-docs lint.** In markdown fenced lines and inline code spans: a
+  key-shaped name (`*API_KEY`, `*SECRET`, `*TOKEN`, `*PASSWORD`, `*PASSWD`,
+  `*CREDENTIAL`, `*ACCESS_KEY`), a `--token`, `--password`, `--passwd`, `--secret`
+  or `--api-key` flag, or `Bearer` followed by a literal value of 8 or more
+  characters. A placeholder does not count: `<...>`, `$...`, `op://`, `your...`,
+  `example`, `...`. Gap: a literal secret in prose outside a code span or fence is
+  not caught.
+- **G21, workspace secret scan.** Gate 8's pattern and exclusions, run over the
+  workspace file set instead of `git ls-files`. Gate 8 excludes markdown, so G21
+  does too. A credential-style `.env` file in the workspace fails by name only.
+- **G22, release and packaging smoke.** Three rules. (a) Each `files` entry must
+  match a workspace file with exactly that case. (b) Each `bin` target must be in
+  the `npm pack --dry-run` list and have a shebang. A TypeScript target's shebang
+  must name bun. (c) `main`, `types` and the `.` export must be in the pack list.
+  Gap: `dist/` is gitignored and built by Gate 7, which runs after this step, so
+  until it is built the dist entries are notes, not results. The dependency audit
+  is NO-OP (below).
+
+### NO-OPs and gaps
+
+Labels match the runner output. A NO-OP here means the runner does not check that
+part. It does not claim the part is unnecessary.
+
+- **G12, lint-rule coverage: NO-OP** when no oxlint config exists or no rule is on
+  in it, so there is nothing to verify. Finding 93's patterns are a lint gap (see
+  G12 above).
+- **G22, dependency audit: NO-OP.** `npm audit --audit-level=moderate` needs the
+  registry. CI runs it in the Security Scan job of
+  [`ci.yml`](../.github/workflows/ci.yml), so it is not run locally.
+- **G22, dist entries: NO-OP until built.** Checked once `dist/` exists.
+- **G21, markdown: NO-OP.** Gate 8 does not scan markdown either. G17 scans its
+  command lines.
+- **G2, anchors and HTML: NO-OP.** Not checked.
+- **G3, exit codes: NO-OP.** Exit-code contracts named in docs are not checked.
+- **G3, unbackticked names: gap.** Prose names without backticks are not checked.
+- **G14, asynchronous `spawn`: NO-OP.** Only `spawnSync` and PowerShell natives are
+  checked.
+- **`.env.example`: not checked.** Rule 4 forbids reading `.env.*`, so no check
+  compares the template with the code. The template may still list a setting
+  removed from `docs/SETUP.md` in this change. A person who can read the file must
+  check it and remove that line if it is there.
+
+### Baseline
+
+No violations are baselined: the `entries` array in
+`scripts/review-gates-baseline.json` is empty. The two finding-83 issues were
+fixed in this change. The `AGENTS.md` pointer to the workspace-level file is now
+prose, and the `package.json` `files` entry matches the tracked `Claude.md`.
+
+### Not in Phase 1
+
+- G13 (finding 32) is in the RTFP-MCP repository.
+- G5, G6, G20 and G26 are out of scope for this change.
+- Phase 2 and Phase 3 gates are not built.
+
 ## No-ops and gaps
 
 State every no-op and gap here with its reason, so a reader can tell "checked
-and not needed" from "forgotten":
+and not needed" from "forgotten". The review-blocker gates' NO-OPs and gaps are
+in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
 
 - **Gate 1 — coverage threshold (applies, passes; read the units).**
   `bunfig.toml` sets `[test] coverageThreshold = 0.10` with `coverage = true`,
@@ -170,7 +311,7 @@ and not needed" from "forgotten":
   main checkout (`chore-spec-integrity-gate/`, `fix-sandbox-observed-behaviour/`,
   `t3-*/`). Each one was collected as another copy of the whole suite: observed
   2026-10-19 from the main checkout, **1586 tests across 47 files** with **four**
-  `GATE2_E2E_RESULT` lines (75–76 tests) and **four** `GATE13_PAGINATION_RESULT`
+  `GATE2_E2E_RESULT` lines (75–76 tests) and **four** Gate 13 pagination sentinel
   lines (`sites=65`, `65`, `68`, `65`) — different numbers because each checkout
   was at a different commit. Anyone reading "one" count was reading whichever copy
   sorted last. Bun does **not** honour `.gitignore` for test discovery (verified:
@@ -454,8 +595,10 @@ and not needed" from "forgotten":
 - **Gate 3a — linter (applies); no formatter (gap).** `bun run lint` runs
   oxlint with its default rules over `src`, `tests` and `scripts`, with
   `--deny-warnings`, so any finding fails. It replaced `tsc --noEmit --strict`,
-  which was Gate 6 run again rather than a linter. There is no config file: add
-  `.oxlintrc.json` only to turn rules on. No formatter is wired.
+  which was Gate 6 run again rather than a linter. The only config is
+  `.oxlintrc.json`, which turns on `import/no-cycle`. Each rule it enables needs a
+  fixture pair under `tests/fixtures/lint/` (Review-blocker gate G12). No
+  formatter is wired.
 - **Gate 3b — no complexity budget (gap).** The budget is strict McCabe
   complexity ≤ 10 per function, tests excluded, no grandfathering. oxlint has
   the rule (`eslint/complexity`), but turning it on at 10 over `src` reports 33

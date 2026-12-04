@@ -41,7 +41,7 @@ else
   fail "Gate 8  secret scan  (see the filenames above; values are never printed)"
 fi
 
-STAGED_ENV=$(git diff --cached --name-only | grep -E '(^|/)\.env($|\.)' | grep -vE '(^|/)\.env\.example$' || true)
+STAGED_ENV=$(git diff --cached --name-only | grep -E '(^|/)\.env($|\.)' | grep -vE '(^|/)\.env\.example$')
 if [ -n "$STAGED_ENV" ]; then
   STAGED_COUNT=$(printf '%s\n' "$STAGED_ENV" | grep -c .)
   printf '%s\n' "$STAGED_ENV" | sed 's/^/    staged: /'
@@ -75,6 +75,14 @@ else
   else
     pass "Gate 16 OpenAPI spec integrity (sha256 ${SPEC_ACTUAL} matches ${SPEC_LOCK}; offline)"
   fi
+fi
+
+echo
+echo "=== Review gates (Phase 1): bun scripts/review-gates.ts ==="
+if bun scripts/review-gates.ts; then
+  pass "review gates Phase 1  (see the review gate lines above; NO-OPs are listed there and in the docs)"
+else
+  fail "review gates Phase 1  (see the review gate lines above)"
 fi
 
 echo "=== Gate 1: bun test ==="

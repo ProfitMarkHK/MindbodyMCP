@@ -87,21 +87,25 @@ healthy() { curl -fsS --max-time 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>
 
 port_owner_pid() {
   if command -v lsof >/dev/null 2>&1; then
-    lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null || true
+    local owner
+    if owner="$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null)"; then
+      printf '%s\n' "$owner"
+    fi
   fi
 }
 
 kill_tree() {
-  local pid="$1" child
-  for child in $(pgrep -P "$pid" 2>/dev/null || true); do
+  local pid="$1" child children
+  children="$(pgrep -P "$pid" 2>/dev/null)" || children=""
+  for child in $children; do
     kill_tree "$child"
   done
-  kill "$pid" 2>/dev/null || true
+  kill "$pid" 2>/dev/null || return 0
 }
 
 is_this_profiles_sidecar_by_command_line() {
   local args
-  args="$(ps -o args= -p "$1" 2>/dev/null || true)"
+  args="$(ps -o args= -p "$1" 2>/dev/null)" || args=""
   case "$args" in
     *"$ENTRY"*"--transport http"*) return 0 ;;
     *) return 1 ;;
@@ -161,7 +165,7 @@ EOF
   exit 0
 fi
 
-stale="$(port_owner_pid || true)"
+stale="$(port_owner_pid)"
 if [ -n "${stale:-}" ]; then
   echo "Port $PORT is held by pid $(echo $stale) but /health does not answer." >&2
   echo "Stop it first: $STOP_CMD" >&2
@@ -213,7 +217,7 @@ echo "Starting sidecar in the background. Unlock 1Password when prompted."
 nohup op "${OP_ARGS[@]}" >>"$LOG_OUT" 2>>"$LOG_ERR" &
 PID=$!
 echo "$PID" >"$PID_FILE"
-disown "$PID" 2>/dev/null || true
+if ! disown "$PID" 2>/dev/null; then :; fi
 
 elapsed=0
 while [ "$elapsed" -lt "$READINESS_TIMEOUT_SECONDS" ]; do

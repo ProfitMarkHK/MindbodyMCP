@@ -16,7 +16,8 @@ function findGitBash(): string | undefined {
     if (existsSync(candidate)) return candidate;
   }
   const where = spawnSync("where", ["git"], { encoding: "utf8" });
-  for (const gitExe of where.stdout?.split(/\r?\n/).filter(Boolean) ?? []) {
+  const gitExes = where.status === 0 ? (where.stdout?.split(/\r?\n/).filter(Boolean) ?? []) : [];
+  for (const gitExe of gitExes) {
     const candidate = bashInGitInstallOf(gitExe);
     if (existsSync(candidate)) return candidate;
   }

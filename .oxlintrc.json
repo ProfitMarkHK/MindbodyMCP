@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "ignorePatterns": ["tests/fixtures/lint/**"],
   "rules": {
     "import/no-cycle": "error"
   }
