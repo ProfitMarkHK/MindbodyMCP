@@ -225,7 +225,7 @@ Cancel a client's class booking.
 Any failed lookup refuses. So every cancel costs two GETs plus the cached site lookup. A late cancel then applies its late-cancel window (see Configuration). The POST body is unchanged: `ClientId`, `ClassId`, `LateCancel` (true or false), `SendEmail`.
 
 #### `getWaitlistEntries`
-View waitlist entries for classes.
+View waitlist entries for classes. At least one filter is required; with none, the call is refused before any request (the endpoint answers 400 `MissingRequiredFields`, C-10). Entries carry no queue position (C-9).
 
 **Parameters:**
 - `classScheduleIds` (optional): Class schedule IDs
@@ -237,11 +237,10 @@ Substitute an instructor for a class.
 
 **Parameters:**
 - `classId` (required): Class ID
-- `originalTeacherId` (required): Original instructor ID
-- `substituteTeacherId` (required): Substitute instructor ID
+- `substituteTeacherId` (required): The incoming instructor's staff ID, sent as `StaffId`. The original teacher is implied by the class, so it is not a parameter (C-11). Unverified against the sandbox: the endpoint has no `Test` flag (E-1)
 
 #### `getClassVisits`
-Get client visits and attendance for one class, including sign-in status and late cancellations.
+Get client visits and attendance for one class, including sign-in status and late cancellations. A `Visit` carries no client name, email or phone, so each row returns `clientId` and `clientUniqueId` instead (C-13); `locationName` comes from the cached location catalogue and is `undefined` when it does not hold the id.
 
 **Parameters:**
 - `classId` (required): Class ID

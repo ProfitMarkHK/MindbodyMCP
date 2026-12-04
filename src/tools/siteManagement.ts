@@ -2,26 +2,6 @@ import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/clie
 import { classCache, SimpleCache } from '../cache/index.js';
 import { getSelectedSite, SiteSelectionError, type SiteSummary } from '../utils/siteTime.js';
 
-/**
- * Get site information for THE site this server operates on.
- *
- * Multi-site policy (operator decision): when the API key can reach more than
- * one site, no site data is returned unless a site was chosen, either by the
- * configured default `MINDBODY_SITE_ID` or by an explicit `siteId` argument.
- * In that case `site` is absent and `error` + `availableSites` say what to pick.
- *
- * Every field below is a real `Site` property in docs/openapi.json. There is no
- * `esi`: `Site` has neither `ESI` nor `TotalLocations`, and the sandbox returns
- * neither, so `esi` is not exposed at all (rather than exposed as `''` or
- * `undefined`). `currency` is `Site.CurrencyIsoCode` (e.g. "USD") — the plain
- * `Currency` name this tool used to read does not exist.
- *
- * `totalLocations` is derived, not read: `Site` carries no count, so it is
- * counted from `GET /site/locations` through the same injected `client` and
- * `cache`, i.e. the same 'locations' cache entry `getLocationsTool` reads. If
- * that read fails, `totalLocations` is `undefined` (never 0, which would be a
- * false claim) and the rest of the site record is still returned.
- */
 export async function getSitesTool(
   siteId?: string | number,
   client: IMindbodyClient = mindbodyClient,
@@ -47,12 +27,9 @@ export async function getSitesTool(
     currency: string;
     countryCode: string;
     timeZone?: string;
-    /** Counted from GET /site/locations; undefined when that read fails. */
     totalLocations?: number;
   };
 }> {
-  // Shared with getSiteTimeZone: one cached site record (60 minutes), resolved
-  // to exactly one site or refused.
   let site: any;
   try {
     site = await getSelectedSite(client, cache, siteId);
@@ -63,10 +40,6 @@ export async function getSitesTool(
     throw error;
   }
 
-  // Derived, not read: `Site` has no TotalLocations. One documented, already
-  // cached endpoint supplies the count, through the injected client and cache, so
-  // this shares the 'locations' entry with getLocationsTool instead of issuing a
-  // second query. Fails open — undefined, never 0.
   let totalLocations: number | undefined;
   try {
     totalLocations = (await getLocationsTool(client, cache)).totalLocations;
@@ -98,21 +71,6 @@ export async function getSitesTool(
   };
 }
 
-/**
- * Get locations (studio locations).
- *
- * `imageUrls` is `Location.AdditionalImageURLs`, which is a `string[]` in
- * docs/openapi.json and in the sandbox. This tool used to map it as a list of
- * `{id, name}` objects, which silently produced `{id: undefined, name: undefined}`
- * for every row; there is no `facilities` field any more.
- *
- * `amenities` is `Location.Amenities`, a list of `{Id, Name}` — unchanged.
- *
- * There is no business-hours field: `Location` in docs/openapi.json has no
- * `BusinessHours`, and the sandbox does not return one. A location's active
- * hours come from `GET /appointment/activesessiontimes`, not from the location
- * record, so `businessHours` has been dropped rather than left always undefined.
- */
 export async function getLocationsTool(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
@@ -131,7 +89,6 @@ export async function getLocationsTool(
     latitude?: number;
     longitude?: number;
     phone?: string;
-    /** Location.AdditionalImageURLs — image URLs, not facility records. */
     imageUrls?: string[];
     amenities?: Array<{
       id: number;
@@ -175,7 +132,6 @@ export async function getLocationsTool(
   };
 }
 
-// Get programs (yoga, pilates, etc.)
 export async function getProgramsTool(
   scheduleType?: 'All' | 'Class' | 'Enrollment' | 'Appointment',
   onlineOnly: boolean = false,
@@ -214,16 +170,6 @@ export async function getProgramsTool(
   };
 }
 
-/**
- * Get resources (rooms, equipment, etc.)
- *
- * Only the parameters docs/openapi.json defines for this path are sent
- * (`locationIds`, `programIds`, `resourceIds`, `scheduleTypes`,
- * `includeInactive`). The session-type and date-time filters this tool used to
- * take (`sessionTypeIds`, `locationId`, `startDateTime`, `endDateTime`) are not
- * defined here and have been removed: the sandbox answers HTTP 500 on
- * `SessionTypeIds` alone and silently ignores the other three.
- */
 export async function getResourcesTool(
   locationIds?: number[],
   programIds?: number[],
@@ -248,9 +194,6 @@ export async function getResourcesTool(
       ScheduleTypes: scheduleTypes,
       IncludeInactive: includeInactive,
     },
-    // docs/openapi.json types this 200 response only as `{"type": "object"}` (no
-    // schema, so no documented list key). 'Resources' is the key the live API
-    // returns; it cannot be checked against the spec until the spec documents it.
     'Resources'
   );
 
@@ -265,7 +208,6 @@ export async function getResourcesTool(
   };
 }
 
-// Get session types (class types, appointment types)
 export async function getSessionTypesTool(
   programIds?: number[],
   onlineOnly: boolean = false,
@@ -274,11 +216,8 @@ export async function getSessionTypesTool(
   sessionTypes: Array<{
     id: number;
     name: string;
-    /** SessionType.DefaultTimeLength, in minutes. */
     defaultDuration?: number;
-    /** SessionType.StaffTimeLength — the per-staff length, where it differs. */
     staffTimeLength?: number;
-    /** SessionType.ResourceRequired — a resource must be booked with this type. */
     resourceRequired?: boolean;
     numDeducted?: number;
     programId: number;
@@ -321,22 +260,6 @@ export async function getSessionTypesTool(
   };
 }
 
-/**
- * Get staff (all staff members)
- *
- * `sessionTypeId` and `locationId` are single ids, because that is all this
- * endpoint has: docs/openapi.json defines `request.sessionTypeId` and
- * `request.locationId`, both requiring `startDateTime`, and there is no plural
- * form. The plural `sessionTypeIds`/`locationIds` this tool used to send were
- * dropped by the API, so those two filters never narrowed anything; they have
- * been replaced with the singular ids. Pass `startDateTime` alongside them — the
- * two filters only narrow the list when a date-time is also supplied.
- *
- * `includeInactive` is deliberately not exposed here. The path documents
- * `request.includeInactive`, but exposing it was not part of this tool's work and
- * an unused parameter on a filter that the sandbox ignores for the plural forms is
- * a liability, not a feature. `getResources` does expose it.
- */
 export async function getStaffTool(
   staffIds?: number[],
   filters?: string[],
@@ -361,8 +284,6 @@ export async function getStaffTool(
     country?: string;
     imageUrl?: string;
     bio?: string;
-    /** Staff.IsMale. The API returns `IsMale`; the lower-cased `isMale` this
-     *  tool used to read is always absent, so it is always undefined. */
     isMale?: boolean;
     appointmentInstructor?: boolean;
     alwaysAllowDoubleBooking?: boolean;
@@ -415,7 +336,6 @@ export async function getStaffTool(
   };
 }
 
-// Get activation code (for site activation)
 export async function getActivationCodeTool(
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
