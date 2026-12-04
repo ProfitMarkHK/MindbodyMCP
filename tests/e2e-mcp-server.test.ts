@@ -1,34 +1,3 @@
-/**
- * End-to-end acceptance tests for the MCP server.
- *
- * Unlike `tests/classManagement.test.ts` — which imports a tool function and
- * injects a fake client, and therefore proves nothing about transport wiring —
- * every test here drives the *real* server the way a real MCP client does:
- *
- *   1. `src/index.ts` is spawned as a genuine subprocess over STDIO.
- *   2. The `@modelcontextprotocol/sdk` client speaks real MCP JSON-RPC to it:
- *      `initialize`, `tools/list`, `tools/call`.
- *   3. The subprocess is pointed at a local stub Mindbody API via
- *      `MINDBODY_API_URL`, so no request can reach api.mindbodyonline.com.
- *
- * The subprocess runs with a clean-room environment (no inheritance from the
- * test process, which holds the developer's real credentials) and with its
- * working directory set to an empty scratch dir, so the repo's `.env` is neither
- * read nor reachable.
- *
- * Domain coverage is deliberately scoped away from class writes and resource
- * reservations. What it does cover is read *and* write across four domains —
- * clients, orders, appointments, and the service catalogue those writes depend
- * on — the class, staff and site-catalogue reads, plus the OAuth user-token
- * state machine in `src/api/auth.ts`, which is otherwise unreachable from any
- * other test.
- *
- * Pagination is exercised end to end: the stub caps /class/classes at 3 rows and
- * /staff/staff at 1 row per page (while echoing the asked Limit), so the
- * `pagination — …` cases prove the server issues several GETs with an advancing
- * Offset and returns the full set rather than page one.
- */
-
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
@@ -64,18 +33,12 @@ const CLASSES_PATH = '/public/v6/class/classes';
 const STAFF_PATH = '/public/v6/staff/staff';
 const CLIENT_SCHEDULE_PATH = '/public/v6/client/clientschedule';
 
-/** A cancellation fixture by id; throws if the stub does not define it. */
 function cancellationFixture(id: number): Record<string, unknown> {
   const found = CANCELLATION_FIXTURES.appointments.find((appointment) => appointment.Id === id);
   if (!found) throw new Error(`No cancellation fixture with id ${id}`);
   return found;
 }
 
-/**
- * The exact tool set `src/index.ts` advertises in its `ListToolsRequest` handler.
- * Asserting the names — not just the count — is what makes this a registration
- * test rather than a smoke test: renaming or dropping a tool fails here.
- */
 const EXPECTED_TOOL_NAMES = [
   'getTeacherSchedule',
   'getStaff',
@@ -132,13 +95,7 @@ const EXPECTED_TOOL_NAMES = [
   'cancelEnrollmentVisits',
 ] as const;
 
-/**
- * A structural validator for the subset of JSON Schema the MCP SDK accepts for a
- * tool `inputSchema`. This is the automated replacement for the `validate-mcp`
- * CI step: every advertised schema must parse, describe an object, and declare
- * its required fields inside `properties`.
- */
-const jsonSchemaNode: z.ZodTypeAny = z.lazy(() =>
+const mcpInputSchemaNode: z.ZodTypeAny = z.lazy(() =>
   z
     .object({
       type: z
@@ -149,8 +106,8 @@ const jsonSchemaNode: z.ZodTypeAny = z.lazy(() =>
         .optional(),
       description: z.string().optional(),
       enum: z.array(z.unknown()).optional(),
-      properties: z.record(z.string(), jsonSchemaNode).optional(),
-      items: jsonSchemaNode.optional(),
+      properties: z.record(z.string(), mcpInputSchemaNode).optional(),
+      items: mcpInputSchemaNode.optional(),
       required: z.array(z.string()).optional(),
     })
     .passthrough()
@@ -162,7 +119,6 @@ interface ToolDescriptor {
   inputSchema: Record<string, unknown>;
 }
 
-/** A spawned MCP server plus the stderr it produced, for one isolated case. */
 interface ScopedServer {
   client: Client;
   transport: StdioClientTransport;
@@ -179,15 +135,6 @@ let serverStderr: string[] = [];
 let e2eTestCount = 0;
 let e2eFailureCount = 0;
 
-/**
- * `it`, wrapped so the suite can report its own outcome.
- *
- * scripts/check-gates.sh runs this suite as part of `bun test` and derives Gate 2
- * from that single run rather than spawning the server subprocess suite twice.
- * The sentinel below is how it knows the suite ran at all — a plain grep for the
- * file name would find nothing on a green run, because bun only prints a file
- * header when a test in it fails.
- */
 function itE2E(name: string, fn: () => unknown, timeout?: number) {
   e2eTestCount += 1;
   return it(
@@ -204,9 +151,8 @@ function itE2E(name: string, fn: () => unknown, timeout?: number) {
   );
 }
 
-const GATE2_SENTINEL = 'GATE2_E2E_RESULT';
+const GATE2_SENTINEL_READ_BY_CHECK_GATES_SH = 'GATE2_E2E_RESULT';
 
-/** Parse the single text content block an MCP tool result is expected to carry. */
 function resultJson(result: { content?: unknown }): any {
   const content = result.content as Array<{ type: string; text?: string }>;
   expect(Array.isArray(content)).toBe(true);
@@ -219,34 +165,24 @@ function resultText(result: { content?: unknown }): string {
   return content.map((block) => block.text ?? '').join('');
 }
 
-/**
- * Tear a connection down promptly.
- *
- * `StdioClientTransport.close()` ends the child's stdin and waits for it to exit,
- * racing a 2-second timeout before sending SIGTERM. The server does not exit on
- * stdin EOF in STDIO mode, so every close would otherwise cost a full 2 seconds.
- * Signalling first makes teardown immediate and guarantees no orphaned process.
- */
+const SDK_STDIO_CLOSE_WAITS_FOR_EXIT_MS = 2_000;
+
+function signalUnlessAlreadyGone(pid: number): boolean {
+  try {
+    return process.kill(pid, 'SIGTERM');
+  } catch {
+    return false;
+  }
+}
+
 async function shutdownConnection(closingClient: Client, closingTransport: StdioClientTransport) {
   const pid = closingTransport.pid;
   if (pid) {
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch {
-      // Already gone.
-    }
+    signalUnlessAlreadyGone(pid);
   }
   await closingClient.close();
 }
 
-/**
- * Spawn an extra, isolated MCP server for one case.
- *
- * The OAuth cases each need their own server *and* their own stub: `MindbodyAuth`
- * is a module-level singleton holding the cached token and its
- * expiry, so nothing about one scenario may be observable from the next. Each
- * server gets a clean-room env pointing at a fresh loopback stub.
- */
 async function startScopedServer(
   env: Record<string, string>,
   cwd: string
@@ -273,15 +209,11 @@ async function startScopedServer(
   };
 }
 
-/** Every logged request that is not a token issue. */
 function apiRequestsOf(target: MindbodyStub) {
   return target.requests.filter((request) => request.path !== OAUTH_ISSUE_PATH);
 }
 
 beforeAll(async () => {
-  // Empty scratch dir used as the subprocess cwd and HOME. Because it holds no
-  // `.env`, both `dotenv.config()` in src/index.ts and bun's own loader find
-  // nothing, and module resolution still walks up to the repo's node_modules.
   scratchDir = mkdtempSync(join(tmpdir(), 'mindbody-mcp-e2e-'));
 
   stub = await MindbodyStub.start();
@@ -307,29 +239,19 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  try {
-    await shutdownConnection(client, transport);
-  } catch {
-    // The transport may already be gone if a test killed it deliberately.
-  }
+  await shutdownConnection(client, transport).catch(() => undefined);
   try {
     await stub?.close();
   } finally {
     if (scratchDir) {
       rmSync(scratchDir, { recursive: true, force: true });
     }
-    // Emitted last, and always, so the gate runner can tell "the acceptance suite
-    // ran and passed" from "the acceptance suite never ran". A failure inside
-    // beforeAll means this line is absent, which the runner treats as a failure.
-    // Format is consumed by scripts/check-gates.sh — keep the two in step.
-    console.log(`${GATE2_SENTINEL} tests=${e2eTestCount} failures=${e2eFailureCount}`);
+    console.log(`${GATE2_SENTINEL_READ_BY_CHECK_GATES_SH} tests=${e2eTestCount} failures=${e2eFailureCount}`);
   }
 });
 
 describe('hermeticity', () => {
-  itE2E('spawns the server with a clean-room env that contains no inherited credentials', () => {
-    // The exhaustive key list is the assertion: nothing but PATH is inherited,
-    // so no credential the test process holds can reach the child.
+  itE2E('spawns the server with a clean-room env: only PATH is inherited, and every Mindbody value is a stub fake', () => {
     expect(Object.keys(childEnv).sort()).toEqual([
       'HOME',
       'HTTPS_PROXY',
@@ -345,7 +267,6 @@ describe('hermeticity', () => {
       'TMPDIR',
     ]);
 
-    // Every Mindbody value the child can see is a hard-coded fake from the stub.
     expect(childEnv.MINDBODY_API_KEY).toBe(STUB_FIXTURES.apiKey);
     expect(childEnv.MINDBODY_SITE_ID).toBe(STUB_FIXTURES.siteId);
     expect(childEnv.MINDBODY_SOURCE_NAME).toBe(STUB_FIXTURES.sourceName);
@@ -377,15 +298,10 @@ describe('hermeticity', () => {
 
 describe('handshake', () => {
   itE2E('reports its identity after initialize', () => {
-    // Reaching this point means `initialize` returned a protocol version the SDK
-    // supports and a schema-valid serverInfo, or `connect()` would have thrown.
     expect(client.getServerVersion()).toEqual({ name: 'mindbody-mcp', version: '2.0.0' });
   });
 
   itE2E('negotiates an explicitly requested protocol version', async () => {
-    // A second, short-lived connection: asking for an older supported version
-    // proves the server echoes the negotiated version back rather than blindly
-    // stamping its own.
     const negotiated = '2024-11-05';
     const other = new Client({ name: 'e2e-version-probe', version: '0.0.0' });
     const otherTransport = new StdioClientTransport({
@@ -397,7 +313,6 @@ describe('handshake', () => {
     });
     try {
       await other.connect(otherTransport, { protocolVersion: negotiated });
-      // The SDK re-validates the server's answer, so surviving here is the check.
       expect(other.getServerVersion()?.name).toBe('mindbody-mcp');
       expect(other.getServerCapabilities()).toMatchObject({ tools: {} });
     } finally {
@@ -455,8 +370,7 @@ describe('tools/list', () => {
     const { tools } = await client.listTools();
     for (const tool of tools as ToolDescriptor[]) {
       expect(tool.inputSchema).toBeDefined();
-      // Parsing is the validity check: an unrecognised or malformed shape throws.
-      const parsed = jsonSchemaNode.safeParse(tool.inputSchema);
+      const parsed = mcpInputSchemaNode.safeParse(tool.inputSchema);
       if (!parsed.success) {
         throw new Error(
           `${tool.name}: invalid inputSchema — ${parsed.error.issues
@@ -493,15 +407,18 @@ describe('tools/list', () => {
   });
 });
 
+const VISITS_TOOL_CALLS_PER_OAUTH_CASE = 3;
+const LOCATION_CATALOGUE_PAGES = 1;
+const STAFF_CATALOGUE_PAGES = Math.ceil(STUB_FIXTURES.staff.length / STUB_PAGE_CAPS.staff);
+const API_REQUESTS_FOR_VISITS_CALLS_WITH_NAME_CATALOGUES =
+  VISITS_TOOL_CALLS_PER_OAUTH_CASE + LOCATION_CATALOGUE_PAGES + STAFF_CATALOGUE_PAGES;
+const ISSUES_SAVED_BY_PARALLEL_CATALOGUE_READS_SHARING_ONE = 1;
+
 describe('OAuth user token — issue, attach, cache', () => {
-  itE2E('acquires the user token from the stub and sends it on every API call', async () => {
-    // Baseline rather than an absolute count, so the assertion does not depend
-    // on which describes ran before this one.
+  itE2E('acquires the user token from the stub once, caches it, and sends it on every API call, catalogue reads included', async () => {
     const tokenRequestsBefore = stub.tokenRequests.length;
     stub.resetLog();
 
-    // `getClientVisits` is not cached by the server, so each of the three calls
-    // below is guaranteed to produce an outbound HTTP request.
     for (const clientId of ['e2e-oauth-a', 'e2e-oauth-b', 'e2e-oauth-c']) {
       const result = await client.callTool({
         name: 'getClientVisits',
@@ -510,9 +427,6 @@ describe('OAuth user token — issue, attach, cache', () => {
       expect(result.isError).toBeFalsy();
     }
 
-    // auth.ts honours MINDBODY_API_URL too, not just the API client: the token
-    // came from the stub, and it was fetched exactly once for three API calls
-    // (auth caches it until it is within 60s of expiry).
     expect(stub.tokenRequests.length - tokenRequestsBefore).toBe(1);
     const [tokenRequest] = stub.tokenRequests.slice(tokenRequestsBefore);
     expect(tokenRequest.path).toBe(OAUTH_ISSUE_PATH);
@@ -523,17 +437,8 @@ describe('OAuth user token — issue, attach, cache', () => {
       Password: STUB_FIXTURES.sourcePassword,
     });
 
-    // The token it issued rides on every API request that followed, alongside the
-    // API-key headers that are always present.
-    //
-    // Six requests, not three: `getClientVisits` resolves each visit's location
-    // and instructor by reading the `/site/locations` and `/staff/staff`
-    // catalogues, because a `Visit` carries only `LocationId`/`StaffId`. The staff
-    // catalogue costs two requests rather than one because the stub caps that
-    // route at one row per page. The claim under test is that the token reaches
-    // every one of them.
     const apiRequests = apiRequestsOf(stub);
-    expect(apiRequests).toHaveLength(6);
+    expect(apiRequests).toHaveLength(API_REQUESTS_FOR_VISITS_CALLS_WITH_NAME_CATALOGUES);
     for (const request of apiRequests) {
       expect(request.headers.authorization).toBe(`Bearer ${STUB_FIXTURES.accessToken}`);
       expect(request.headers['api-key']).toBe(STUB_FIXTURES.apiKey);
@@ -542,21 +447,20 @@ describe('OAuth user token — issue, attach, cache', () => {
   });
 });
 
+const EXPIRY_INSIDE_60S_SKEW_MS = 30_000;
+
 describe('OAuth user token — expiry skew (60s)', () => {
   let skewStub: MindbodyStub;
   let skewServer: ScopedServer;
 
   beforeAll(async () => {
     skewStub = await MindbodyStub.start();
-    // An expiry 30 seconds out: comfortably in the future, but inside the 60s
-    // `auth.ts` subtracts, so the cached token is born expired. Each attempt
-    // yields a different token, so a reused cache entry would be visible.
     skewStub.setTokenResponder((attempt) => ({
       status: 200,
       body: {
         TokenType: 'Bearer',
         AccessToken: `${STUB_FIXTURES.accessToken}-${attempt}`,
-        Expires: new Date(Date.now() + 30_000).toISOString(),
+        Expires: new Date(Date.now() + EXPIRY_INSIDE_60S_SKEW_MS).toISOString(),
       },
     }));
     skewServer = await startScopedServer(
@@ -573,7 +477,7 @@ describe('OAuth user token — expiry skew (60s)', () => {
     }
   });
 
-  itE2E('discards a token inside the 60s skew window and issues a fresh one per call', async () => {
+  itE2E('discards a token inside the 60s skew window and issues a fresh one per call, shared only by the two parallel catalogue reads', async () => {
     const before = skewStub.tokenRequests.length;
     skewStub.resetLog();
 
@@ -585,22 +489,12 @@ describe('OAuth user token — expiry skew (60s)', () => {
       expect(result.isError).toBeFalsy();
     }
 
-    // One issue per API call — the cached token is never reused. (With an expiry
-    // beyond the skew, the sibling test below sees 1 issue for the same calls.)
-    //
-    // Five issues for six API requests: `getClientVisits` also reads the
-    // `/site/locations` and `/staff/staff` catalogues in parallel, and those two
-    // share one in-flight issue (see `issueSharedByConcurrentCallers` in src/api/auth.ts). Each request
-    // still gets a freshly issued token, never one from inside the skew.
-    expect(skewStub.tokenRequests.length - before).toBe(5);
+    expect(skewStub.tokenRequests.length - before).toBe(
+      API_REQUESTS_FOR_VISITS_CALLS_WITH_NAME_CATALOGUES - ISSUES_SAVED_BY_PARALLEL_CATALOGUE_READS_SHARING_ONE
+    );
 
-    // Six requests for three tool calls: the two catalogue reads `getClientVisits`
-    // needs to turn `LocationId`/`StaffId` into names, plus the staff catalogue's
-    // second page (the stub caps that route at one row per page).
     const apiRequests = apiRequestsOf(skewStub);
-    expect(apiRequests).toHaveLength(6);
-    // Every API call carries a freshly issued token. The two parallel catalogue
-    // reads share the token issued for them, so token -2 appears twice.
+    expect(apiRequests).toHaveLength(API_REQUESTS_FOR_VISITS_CALLS_WITH_NAME_CATALOGUES);
     expect(apiRequests.map((request) => request.headers.authorization)).toEqual([
       `Bearer ${STUB_FIXTURES.accessToken}-1`,
       `Bearer ${STUB_FIXTURES.accessToken}-2`,
@@ -610,7 +504,6 @@ describe('OAuth user token — expiry skew (60s)', () => {
       `Bearer ${STUB_FIXTURES.accessToken}-5`,
     ]);
 
-    // Every re-issue still authenticates with the API key and the same body.
     for (const tokenRequest of skewStub.tokenRequests.slice(before)) {
       expect(tokenRequest.path).toBe(OAUTH_ISSUE_PATH);
       expect(tokenRequest.headers['api-key']).toBe(STUB_FIXTURES.apiKey);
@@ -629,7 +522,6 @@ describe('OAuth user token — 23-hour fallback when Expires is absent', () => {
 
   beforeAll(async () => {
     fallbackStub = await MindbodyStub.start();
-    // No `Expires` field at all: auth.ts must fall back to Date.now() + 23h.
     fallbackStub.setTokenResponder((attempt) => ({
       status: 200,
       body: {
@@ -651,7 +543,7 @@ describe('OAuth user token — 23-hour fallback when Expires is absent', () => {
     }
   });
 
-  itE2E('still issues a token, uses it, and caches it rather than re-issuing', async () => {
+  itE2E('still issues a token, uses it, and caches it rather than re-issuing (one issue across three calls)', async () => {
     const before = fallbackStub.tokenRequests.length;
     fallbackStub.resetLog();
 
@@ -663,12 +555,10 @@ describe('OAuth user token — 23-hour fallback when Expires is absent', () => {
       expect(result.isError).toBeFalsy();
     }
 
-    // A fallback expiry of zero (or of "now") would force a re-issue per call.
-    // One issue across three calls is what "23 hours" looks like from out here.
     expect(fallbackStub.tokenRequests.length - before).toBe(1);
 
     const apiRequests = apiRequestsOf(fallbackStub);
-    expect(apiRequests).toHaveLength(6);
+    expect(apiRequests).toHaveLength(API_REQUESTS_FOR_VISITS_CALLS_WITH_NAME_CATALOGUES);
     for (const request of apiRequests) {
       expect(request.headers.authorization).toBe(`Bearer ${STUB_FIXTURES.accessToken}-1`);
     }
@@ -681,9 +571,6 @@ describe('OAuth user token — failure fallback', () => {
 
   beforeAll(async () => {
     failedStub = await MindbodyStub.start();
-    // Every issue attempt is refused. 403 is not retried by the API client's
-    // isTransient() check, and the token fetch has no retry of its own, so the count
-    // below is exact and fast.
     failedStub.setTokenResponder(() => ({
       status: 403,
       body: { Error: { Code: 'AccessDenied', Message: 'Stub refused to issue a token' } },
@@ -702,7 +589,7 @@ describe('OAuth user token — failure fallback', () => {
     }
   });
 
-  itE2E('fails closed when the token is refused, and sends no API request', async () => {
+  itE2E('fails closed when the token is refused (403, not retried), retries the issue on each call, and sends no API request', async () => {
     const before = failedStub.tokenRequests.length;
     failedStub.resetLog();
 
@@ -711,24 +598,17 @@ describe('OAuth user token — failure fallback', () => {
         name: 'getClientVisits',
         arguments: { clientId, startDate: '2026-03-01', endDate: '2026-03-04' },
       });
-      // (a) The tool reports an error and returns no data.
-      expect(result.isError).toBe(true);
+      expect(result.isError, 'the tool reports an error and returns no data').toBe(true);
       expect(JSON.stringify(result.content)).toContain('user token request failed (403)');
     }
 
-    // (b) Each call tries again: no latch, one issue attempt per call.
-    expect(failedStub.tokenRequests.length - before).toBe(5);
-
-    // (c) Nothing reached the API without a user token.
-    expect(apiRequestsOf(failedStub)).toHaveLength(0);
+    expect(failedStub.tokenRequests.length - before, 'no latch: one issue attempt per call').toBe(5);
+    expect(apiRequestsOf(failedStub), 'nothing reached the API without a user token').toHaveLength(0);
   }, 20_000);
 });
 
-describe('OAuth user token — no source credentials', () => {
+describe('OAuth user token — no source credentials (src/index.ts will not start without them, so auth.ts is driven by tests/support/auth-harness.ts)', () => {
   itE2E('refuses to call Mindbody without a user token, and never touches /usertoken/issue', async () => {
-    // src/index.ts refuses to start without these two variables, so this branch of
-    // auth.ts is only reachable through the real modules, driven in their own
-    // process against the real stub. See the next test for the startup gate.
     const bareStub = await MindbodyStub.start();
     try {
       const env = buildStubEnv({
@@ -762,7 +642,6 @@ describe('OAuth user token — no source credentials', () => {
       expect(report.apiOk).toBe(false);
       expect(report.error).toContain('refusing to call Mindbody without a user token');
 
-      // Zero token requests and zero API requests: the guard throws before anything is sent.
       expect(bareStub.tokenRequests).toHaveLength(0);
       expect(apiRequestsOf(bareStub)).toHaveLength(0);
     } finally {
@@ -770,11 +649,7 @@ describe('OAuth user token — no source credentials', () => {
     }
   }, 20_000);
 
-  itE2E('but the MCP server itself refuses to start without source credentials', async () => {
-    // The operational counterpart to the test above: the short-circuit in
-    // auth.ts is real, but src/index.ts's startup gate rejects the same missing
-    // variables first, so the MCP server never reaches it. Asserted so the gap
-    // is documented behaviour rather than an accident.
+  itE2E('but the MCP server itself refuses to start without source credentials, so it never reaches that auth.ts guard', async () => {
     const proc = Bun.spawn([BUN_BINARY, 'run', SERVER_ENTRY], {
       cwd: scratchDir,
       env: buildStubEnv({
@@ -795,28 +670,15 @@ describe('OAuth user token — no source credentials', () => {
   }, 20_000);
 });
 
+const UNROUTABLE_RFC5737_ADDRESS = '192.0.2.1';
+const REFUSED_NOT_TIMED_OUT_BOUND_MS = 2_000;
+
 describe('egress trap', () => {
   itE2E('any non-loopback destination is refused at the loopback proxy, in milliseconds', async () => {
-    // The premise the whole suite rests on: HTTP(S) traffic goes through
-    // HTTP_PROXY/HTTPS_PROXY unless NO_PROXY matches, and buildStubEnv points the
-    // proxy at a closed loopback port. So a request to anything off-box dies at
-    // the proxy instead of leaving the machine.
-    //
-    // Proven here rather than assumed. `192.0.2.1` is from RFC 5737's reserved
-    // documentation range and is never routable, so nothing can be reached even
-    // if the trap regressed — the test measures the trap, not the far end.
-    //
-    // With HTTP_PROXY/HTTPS_PROXY set, the same probe below completes in single-
-    // digit milliseconds. With them removed it hangs for the full 5s abort
-    // window, because the SYN goes nowhere. That contrast is the evidence.
     expect(new URL(childEnv.HTTPS_PROXY).hostname).toBe('127.0.0.1');
     expect(childEnv.NO_PROXY).toBe('127.0.0.1,localhost');
 
-    // The trap port really is closed; if it were not, the assertion after it
-    // would be vacuous. A raw TCP connect, not fetch: fetch honours the ambient
-    // HTTP(S)_PROXY of this process (npm sets a live one), so it could be answered
-    // by that proxy and prove nothing about the trap.
-    const trapRefused = await new Promise<boolean>((done) => {
+    const trapPortRefusesRawTcpBypassingAmbientProxy = await new Promise<boolean>((done) => {
       const { hostname, port } = new URL(childEnv.HTTPS_PROXY);
       const probe = connect({ host: hostname, port: Number(port) });
       probe.once('connect', () => {
@@ -825,14 +687,14 @@ describe('egress trap', () => {
       });
       probe.once('error', () => done(true));
     });
-    expect(trapRefused).toBe(true);
+    expect(trapPortRefusesRawTcpBypassingAmbientProxy).toBe(true);
 
     const startedAt = Date.now();
     const proc = Bun.spawn(
       [
         BUN_BINARY,
         '-e',
-        "try { await fetch('https://192.0.2.1/'); console.log('RESOLVED'); } catch { console.log('BLOCKED'); }",
+        `try { await fetch('https://${UNROUTABLE_RFC5737_ADDRESS}/'); console.log('RESOLVED'); } catch { console.log('BLOCKED'); }`,
       ],
       { cwd: scratchDir, env: childEnv, stdout: 'pipe', stderr: 'pipe' }
     );
@@ -843,9 +705,7 @@ describe('egress trap', () => {
 
     expect(exitCode).toBe(0);
     expect(stdout.trim()).toBe('BLOCKED');
-    // A refusal, not a timeout: a request that had actually left the box would
-    // sit out the whole 5s abort window instead.
-    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    expect(Date.now() - startedAt).toBeLessThan(REFUSED_NOT_TIMED_OUT_BOUND_MS);
   }, 20_000);
 });
 
@@ -863,10 +723,7 @@ describe('domain — clients (read and write)', () => {
     expect(payload.totalClients).toBe(1);
     expect(payload.clients).toHaveLength(1);
 
-    // Every field below comes from a differently-named Mindbody property
-    // (`MobilePhone` -> `phone`, `State` -> `state`, `LiabilityRelease` ->
-    // `liability`), so a mis-shaped fixture would yield undefined, not a pass.
-    expect(payload.clients[0]).toMatchObject({
+    expect(payload.clients[0], 'each field comes from a differently named Mindbody property').toMatchObject({
       id: STUB_FIXTURES.client.Id,
       firstName: 'Grace',
       lastName: 'Hopper',
@@ -908,9 +765,7 @@ describe('domain — clients (read and write)', () => {
     const payload = resultJson(result);
     expect(payload.totalClients).toBe(1);
     expect(payload.clients).toHaveLength(1);
-    // The prospect fixture has no LiabilityRelease, so the optional mapping must
-    // be absent rather than a partially-populated object.
-    expect(payload.clients[0]).toMatchObject({
+    expect(payload.clients[0], 'no LiabilityRelease on the prospect, so no partial liability object').toMatchObject({
       id: STUB_FIXTURES.prospectId,
       firstName: 'Alan',
       lastName: 'Turing',
@@ -962,10 +817,8 @@ describe('domain — clients (read and write)', () => {
       message: 'Client successfully created',
     });
 
-    // The write body reached the stub exactly as the tool built it. `sendAccountEmails`
-    // was not supplied, so the tool's `= true` default must have been applied.
     const [post] = stub.requestsTo('/public/v6/client/addclient', 'POST');
-    expect(post.body).toEqual({
+    expect(post.body, 'sendAccountEmails defaults to true').toEqual({
       FirstName: 'Katherine',
       LastName: 'Johnson',
       Email: 'kj@example.invalid',
@@ -1018,13 +871,7 @@ describe('domain — clients (read and write)', () => {
     });
 
     const [post] = stub.requestsTo('/public/v6/client/updateclient', 'POST');
-    // UpdateClientRequest nests the fields under `Client` (a flat body is refused
-    // with `Client (Code: MissingRequiredFields)`), and `CrossRegionalUpdate` must
-    // be an explicit `false`: its default of true is refused by a site outside a
-    // region. `lastName` was not updated, so it must not appear: the tool maps
-    // only the keys present in `updates`. `sendAccountEmails: false` must
-    // survive, which is why the tool tests `!== undefined` rather than truthiness.
-    expect(post.body).toEqual({
+    expect(post.body, 'fields nested under Client, CrossRegionalUpdate false (D-6), only the changed keys, sendAccountEmails false kept').toEqual({
       Client: {
         Id: STUB_FIXTURES.clientId,
         FirstName: 'Grace B',
@@ -1073,13 +920,10 @@ describe('domain — clients (read and write)', () => {
       location: 'E2E Annex',
     });
 
-    // The summary is computed by the tool from SignedIn/LateCancelled. Three
-    // distinct counts, so a fixture with only one flag set cannot pass.
-    expect(payload.summary.totalAttended).toBe(1);
+    expect(payload.summary.totalAttended, 'three distinct counts from SignedIn/LateCancelled').toBe(1);
     expect(payload.summary.totalLateCancels).toBe(1);
     expect(payload.summary.totalNoShows).toBe(0);
-    // Only attended visits feed the roll-ups.
-    expect(payload.summary.byLocation).toEqual({ 'E2E Main Studio': 1 });
+    expect(payload.summary.byLocation, 'only attended visits feed the roll-ups').toEqual({ 'E2E Main Studio': 1 });
     expect(payload.summary.byClassType).toEqual({ 'Vinyasa Flow': 1 });
     expect(payload.summary.byInstructor).toEqual({ 'Ada Lovelace': 1 });
 
@@ -1099,9 +943,7 @@ describe('domain — clients (read and write)', () => {
     });
     expect(result.isError).toBeFalsy();
 
-    // Note the negative: a truthiness bug (`balance || 0`) would turn -42.5 into 0.
-    // One stored card, not a list: the API has no per-card balance to report.
-    expect(resultJson(result)).toEqual({
+    expect(resultJson(result), 'a negative balance is kept, and there is one stored card (C-17)').toEqual({
       accountBalance: -42.5,
       creditCard: { cardType: 'Visa', lastFour: '4242' },
     });
@@ -1139,8 +981,7 @@ describe('domain — orders (read and write)', () => {
 
     const payload = resultJson(result);
     expect(payload.totalPackages).toBe(1);
-    // A `Package` has no Count/Price of its own: both are summed from Services[].
-    expect(payload.packages[0]).toEqual({
+    expect(payload.packages[0], 'classCount and price are summed from Services[] (C-20)').toEqual({
       id: 601,
       name: 'Unlimited Month',
       discountPercentage: 0,
@@ -1174,11 +1015,9 @@ describe('domain — orders (read and write)', () => {
     expect(result.isError).toBeFalsy();
 
     const payload = resultJson(result);
-    // The total comes from PaginationResponse, not from the array length.
-    expect(payload.totalProducts).toBe(1);
+    expect(payload.totalProducts, 'the total comes from PaginationResponse, not the array length').toBe(1);
     expect(payload.products).toHaveLength(1);
-    // Categories are ids, not names: the API returns no category names.
-    expect(payload.products[0]).toEqual({
+    expect(payload.products[0], 'category ids, not names (C-21)').toEqual({
       id: 701,
       name: 'Cork Yoga Mat',
       price: 60,
@@ -1189,7 +1028,6 @@ describe('domain — orders (read and write)', () => {
       subCategoryId: 33,
       color: 'Natural',
       size: 'Standard',
-      // The spec's TaxIncluded is the tax AMOUNT, not a flag.
       taxIncludedAmount: 0,
       taxRate: 0.07,
     });
@@ -1202,7 +1040,6 @@ describe('domain — orders (read and write)', () => {
   itE2E('getContracts flattens the autopay schedule and the intro offer', async () => {
     stub.resetLog();
 
-    // locationId is required: the endpoint answers 400 without it.
     const result = await client.callTool({
       name: 'getContracts',
       arguments: { locationId: 1, soldOnline: true },
@@ -1219,15 +1056,12 @@ describe('domain — orders (read and write)', () => {
       assignsMembershipName: 'Gold Membership',
       soldOnline: true,
       agreementTerms: 'Cancel with 30 days notice',
-      // The spec's AutopaySchedule is {FrequencyType, FrequencyValue,
-      // FrequencyTimeUnit}; the money lives on the contract, not on the schedule.
       autopaySchedule: {
         frequencyType: 'Monthly',
         frequencyValue: 1,
         frequencyTimeUnit: 'Month',
         recurringPaymentAmountTotal: 149,
       },
-      // IntroOffer is a string, not an object.
       introOffer: 'NewAndReturningConsumer',
     });
 
@@ -1258,18 +1092,12 @@ describe('domain — orders (read and write)', () => {
     const payload = resultJson(result);
     expect(payload.success).toBe(true);
     expect(payload.message).toBe('Checkout completed successfully');
-    // `CartItem` carries {Item, DiscountAmount, Quantity, Id, VisitIds,
-    // AppointmentIds, Appointments}: name and price live on `Item`, and there is no
-    // server line tax, so `taxRate` is passed through raw rather than invented.
-    expect(payload.shoppingCart).toEqual({
+    expect(payload.shoppingCart, 'CartItem shape (C-22): name and price come from Item, taxRate passes through raw').toEqual({
       id: 'cart-1',
       subTotal: 280,
       taxTotal: 0,
       discountTotal: 20,
       grandTotal: 260,
-      // `price`/`name` come from `Item`; `total` is price × quantity before
-      // discount (the discount is in `discountTotal`/`grandTotal` only).
-      // `appointments` is empty here because this cart reconciled nothing.
       items: [
         {
           id: 'ci-1',
@@ -1303,8 +1131,6 @@ describe('domain — orders (read and write)', () => {
       },
     ]);
 
-    // The write body is the interesting part: it proves the tool's camelCase ->
-    // PascalCase item and payment mapping ran, not just that a POST happened.
     const [post] = stub.requestsTo('/public/v6/sale/checkoutshoppingcart', 'POST');
     expect(post.body).toEqual({
       ClientId: STUB_FIXTURES.clientId,
@@ -1315,7 +1141,6 @@ describe('domain — orders (read and write)', () => {
       Payments: [
         { Type: 'CreditCard', Metadata: { Amount: 260 } },
       ],
-      // Not supplied by the caller, so both must fall back to the tool defaults.
       InStore: false,
       SendEmail: true,
       PromotionCode: 'E2E-SPRING',
@@ -1340,9 +1165,7 @@ describe('domain — orders (read and write)', () => {
     const payload = resultJson(result);
     expect(payload.success).toBe(true);
     expect(payload.message).toBe('Contract purchased successfully');
-    // PurchaseContractResponse names the created contract by id only; there is
-    // no nested ClientContract object in the spec.
-    expect(payload.clientContractId).toBe(902);
+    expect(payload.clientContractId, 'the created contract is named by ClientContractId only (C-23)').toBe(902);
     expect(payload.contractId).toBe(801);
     expect(payload.totals).toEqual({ subTotal: 149, discount: 0, tax: 0, total: 149 });
 
@@ -1351,20 +1174,13 @@ describe('domain — orders (read and write)', () => {
       ClientId: STUB_FIXTURES.clientId,
       ContractId: 801,
       StartDate: '2026-04-01',
-      // The caller omitted firstPaymentOccurs; the tool must default it.
       FirstPaymentOccurs: 'StartDate',
       ClientSignature: 'Grace B',
     });
-    // …and must NOT invent the account-credit flag for a caller that did not ask.
-    expect(post.body.UseAccountCredit).toBeUndefined();
+    expect(post.body.UseAccountCredit, 'no UseAccountCredit unless the caller asked').toBeUndefined();
   });
 
   itE2E('purchaseContract forwards useAccountCredit, the only payment option this server exposes', async () => {
-    // /sale/purchasecontract refuses the request unless one of CreditCardInfo,
-    // StoredCardInfo, UseDirectDebit or UseAccountCredit is present. This server
-    // takes no card or bank details, so UseAccountCredit is the only one it can
-    // ever send — and a dropped flag becomes an HTTP 400 MissingRequiredFields
-    // at the far end, so it must be forwarded verbatim.
     stub.resetLog();
 
     const result = await client.callTool({
@@ -1405,8 +1221,7 @@ describe('domain — orders (read and write)', () => {
     const payload = resultJson(result);
     expect(payload.success).toBe(true);
     expect(payload.shoppingCart.items).toHaveLength(1);
-    // The id is the cart item's own id; the item it buys is on `itemId`.
-    expect(payload.shoppingCart.items[0].id).toBe('ci-1');
+    expect(payload.shoppingCart.items[0].id, "the cart item's own id; the item it buys is itemId").toBe('ci-1');
     expect(payload.shoppingCart.items[0].appointments).toEqual([appointmentId]);
     expect(payload.appointments).toEqual([
       {
@@ -1525,14 +1340,9 @@ describe('domain — appointments (read and write)', () => {
     expect(result.isError).toBeFalsy();
 
     const payload = resultJson(result);
-    // totalAppointments is read from PaginationResponse.TotalResults.
-    expect(payload.totalAppointments).toBe(1);
+    expect(payload.totalAppointments, 'totalAppointments comes from PaginationResponse.TotalResults').toBe(1);
     expect(payload.appointments).toHaveLength(1);
-    // An `Appointment` carries only `ClientId`: no client object, so there is no
-    // clientName/Email/Phone to report. `confirmed` is derived from Status, because
-    // there is no `Confirmed` field. `sessionTypeName` and `locationName` are
-    // resolved from the /site/sessiontypes and /site/locations catalogues.
-    expect(payload.appointments[0]).toEqual({
+    expect(payload.appointments[0], 'an Appointment carries ClientId only, confirmed comes from Status, names from the catalogues (C-1)').toEqual({
       id: 8001,
       status: 'Confirmed',
       staffId: 42,
@@ -1562,7 +1372,6 @@ describe('domain — appointments (read and write)', () => {
 
   itE2E('getStaffAppointments defaults its date window to the site calendar date', async () => {
     stub.resetLog();
-    // Bracket the call, so a site midnight passing mid-test cannot flake it.
     const before = siteDateString(new Date(), STUB_FIXTURES.siteTimeZone);
     const result = await client.callTool({
       name: 'getStaffAppointments',
@@ -1645,9 +1454,7 @@ describe('domain — appointments (read and write)', () => {
     expect(request.queryAll['SessionTypeIds[]']).toEqual(['23', '9']);
     expect(request.query.StartTime).toBe('06:00:00');
     expect(request.query.EndTime).toBe('08:00:00');
-    // `Days` is not a parameter of this endpoint and the sandbox ignores an
-    // unknown one silently, so the tool must not send it at all.
-    expect(request.queryAll['Days[]']).toBeUndefined();
+    expect(request.queryAll['Days[]'], 'Days is not a parameter of this endpoint (C-3)').toBeUndefined();
     expect(request.query.Days).toBeUndefined();
   });
 
@@ -1670,8 +1477,7 @@ describe('domain — appointments (read and write)', () => {
 
     const payload = resultJson(result);
     expect(payload.success).toBe(true);
-    // The stub's own Message, not the tool's fallback default.
-    expect(payload.message).toBe('Appointment created for Grace');
+    expect(payload.message, "the stub's own Message, not the tool's fallback").toBe('Appointment created for Grace');
     expect(payload.appointment).toEqual({
       id: 8003,
       status: 'Booked',
@@ -1679,8 +1485,6 @@ describe('domain — appointments (read and write)', () => {
       endDateTime: '2026-03-06T10:00:00',
       duration: 60,
       staffName: 'Ada Lovelace',
-      // The booked Appointment carries SessionTypeId/LocationId, not the objects,
-      // so the ids are returned rather than names the response never sent.
       sessionTypeId: 9,
       locationId: 1,
     });
@@ -1748,9 +1552,8 @@ describe('domain — appointments (read and write)', () => {
       staffName: 'Ada Lovelace',
     });
 
-    // The ownership lookup happens before the write, and is scoped to this client.
     const lookups = stub.requestsTo(STAFF_APPOINTMENTS_PATH, 'GET');
-    expect(lookups).toHaveLength(1);
+    expect(lookups, 'the ownership lookup runs before the write, scoped to this client').toHaveLength(1);
     expect(lookups[0].query.ClientId).toBe(CANCELLATION_FIXTURES.clientId);
 
     const [post] = stub.requestsTo('/public/v6/appointment/updateappointment', 'POST');
@@ -1780,8 +1583,7 @@ describe('domain — appointments (read and write)', () => {
     const payload = resultJson(result);
     expect(payload.success).toBe(false);
     expect(payload.rejected).toEqual([{ id: appointmentId, reason: 'not found for this client' }]);
-    // The other client's id is never echoed back as a fact about them.
-    expect(JSON.stringify(payload)).not.toContain(CANCELLATION_FIXTURES.otherClientId);
+    expect(JSON.stringify(payload), "the other client's id is not disclosed").not.toContain(CANCELLATION_FIXTURES.otherClientId);
     expect(stub.requestsTo(UPDATE_APPOINTMENT_PATH, 'POST')).toHaveLength(0);
   });
 
@@ -1845,9 +1647,8 @@ describe('domain — appointments (read and write)', () => {
       }))
     );
 
-    // The lookup is scoped to the one client and exactly the requested ids.
     const lookups = stub.requestsTo(STAFF_APPOINTMENTS_PATH, 'GET');
-    expect(lookups).toHaveLength(1);
+    expect(lookups, 'the lookup is scoped to the one client and the requested ids').toHaveLength(1);
     expect(lookups[0].query.ClientId).toBe(CANCELLATION_FIXTURES.clientId);
     expect(lookups[0].queryAll['AppointmentIds[]']).toEqual(ids.map(String));
     expect(lookups[0].query.StaffIds).toBeUndefined();
@@ -1857,9 +1658,6 @@ describe('domain — appointments (read and write)', () => {
       ids.map((id) => ({ AppointmentId: id, Execute: 'cancel', SendEmail: false }))
     );
 
-    // The site timezone came from GET /site/sites before any cancellation was
-    // written. The server caches the site record for 60 minutes, so the fetch
-    // may belong to an earlier call; the session log survives resetLog().
     const session = stub.sessionRequests;
     const firstSiteFetch = session.findIndex(
       (request) => request.method === 'GET' && request.path === SITE_SITES_PATH
@@ -1872,8 +1670,7 @@ describe('domain — appointments (read and write)', () => {
     );
     expect(firstSiteFetch).toBeGreaterThanOrEqual(0);
     expect(firstCancelWrite).toBeGreaterThan(firstSiteFetch);
-    // In this call, the lookup window starts on the SITE's date, not the host's.
-    expect(lookups[0].query.StartDate).toBe(
+    expect(lookups[0].query.StartDate, "the lookup window starts on the site's date, not the host's").toBe(
       siteDateString(new Date(), STUB_FIXTURES.siteTimeZone)
     );
   });
@@ -1915,8 +1712,7 @@ describe('domain — appointments (read and write)', () => {
     expect(payload.success).toBe(false);
     expect(payload.cancelled).toEqual([]);
     expect(payload.rejected).toEqual([{ id: foreign, reason: 'not found for this client' }]);
-    // The owning client is never disclosed.
-    expect(resultText(result)).not.toContain(CANCELLATION_FIXTURES.otherClientId);
+    expect(resultText(result), 'the owning client is not disclosed').not.toContain(CANCELLATION_FIXTURES.otherClientId);
     expect(stub.countTo(UPDATE_APPOINTMENT_PATH, 'POST')).toBe(0);
   });
 
@@ -1933,7 +1729,6 @@ describe('domain — appointments (read and write)', () => {
     const payload = resultJson(result);
     expect(payload.success).toBe(false);
     expect(payload.rejected).toEqual([
-      // Three days back is outside the today-onwards lookup window.
       { id: CANCELLATION_FIXTURES.past, reason: 'not found for this client' },
       {
         id: CANCELLATION_FIXTURES.futureCancelled,
@@ -1968,7 +1763,6 @@ describe('pagination — multi-page walks through the real server', () => {
     });
     expect(result.isError).toBeFalsy();
 
-    // 7 classes at a page cap of 3: three GETs, Offset advancing by rows received.
     expect(STUB_CLASSES).toHaveLength(7);
     expect(STUB_PAGE_CAPS.classes).toBe(3);
     const requests = stub.requestsTo(CLASSES_PATH, 'GET');
@@ -1992,8 +1786,7 @@ describe('pagination — multi-page walks through the real server', () => {
     });
     expect(payload.summary.totalClasses).toBe(7);
     expect(payload.summary.byInstructor).toEqual({ 'Ada Lovelace': 6, 'Charles Babbage': 1 });
-    // Sum of (20 - (5 + i)) for i = 0..6 = 7 * 15 - 21. Only right if all three pages were read.
-    expect(payload.summary.totalAvailableSpots).toBe(84);
+    expect(payload.summary.totalAvailableSpots, 'only right if all three pages were read').toBe(84);
   });
 
   itE2E('getTeacherSchedule finds a teacher on staff page two and reads every page of her classes', async () => {
@@ -2005,15 +1798,12 @@ describe('pagination — multi-page walks through the real server', () => {
     });
     expect(result.isError).toBeFalsy();
 
-    // /staff/staff serves one row per page and Ada is the second row: a
-    // page-one-only read would report "Teacher not found".
     const staffRequests = stub.requestsTo(STAFF_PATH, 'GET');
-    expect(staffRequests.map((request) => request.query.Offset)).toEqual(['0', '1']);
+    expect(staffRequests.map((request) => request.query.Offset), 'Ada is on staff page two').toEqual(['0', '1']);
     expect(staffRequests.map((request) => request.query.Limit)).toEqual(['200', '200']);
 
-    // Ada teaches 6 of the 7 classes: two capped pages, filtered by her id.
     const classRequests = stub.requestsTo(CLASSES_PATH, 'GET');
-    expect(classRequests.map((request) => request.query.Offset)).toEqual(['0', '3']);
+    expect(classRequests.map((request) => request.query.Offset), "Ada's six classes span two capped pages").toEqual(['0', '3']);
     for (const request of classRequests) {
       expect(request.queryAll['StaffIds[]']).toEqual(['42']);
     }
@@ -2087,9 +1877,7 @@ describe('pagination — multi-page walks through the real server', () => {
     stub.resetLog();
 
     const locations = resultJson(await client.callTool({ name: 'getLocations', arguments: {} }));
-    // Two rows: the main studio and the annex, which `getClientVisits` needs in
-    // order to resolve a visit's LocationId to a name.
-    expect(locations.totalLocations).toBe(2);
+    expect(locations.totalLocations, 'main studio and annex, both needed to name visit locations').toBe(2);
     expect(locations.locations[0]).toMatchObject({
       id: 1,
       name: 'E2E Main Studio',
@@ -2157,16 +1945,13 @@ describe('pagination — multi-page walks through the real server', () => {
 
     const requests = stub.requestsTo('/public/v6/client/clientcompleteinfo', 'GET');
     expect(requests).toHaveLength(1);
-    // Only the client is sent: requiredClientData and the date filters are not.
-    expect(Object.keys(requests[0].query)).toEqual(['ClientId']);
+    expect(Object.keys(requests[0].query), 'only ClientId is sent').toEqual(['ClientId']);
     expect(requests[0].query.ClientId).toBe(STUB_FIXTURES.clientId);
   });
 
-  itE2E('getClientCompleteInfo narrows the response to the requested collections and maps the nulls the API really returns', async () => {
+  itE2E('getClientCompleteInfo narrows the response to the requested collections and maps the nulls the API really returns (F-3)', async () => {
     stub.resetLog();
 
-    // F-3: with RequiredClientData set, the unrequested collections come back
-    // as JSON null, which the tool maps to empty arrays.
     const result = await client.callTool({
       name: 'getClientCompleteInfo',
       arguments: { clientId: STUB_FIXTURES.clientId, requiredClientData: ['Memberships'] },
@@ -2191,9 +1976,7 @@ describe('pagination — multi-page walks through the real server', () => {
     });
     expect(result.isError).toBeFalsy();
     const payload = resultJson(result);
-    // 'Depleted Pack' is unexpired (survives the default date window) but not
-    // Current, so ShowActiveOnly drops it; '10 Class Pack' survives both.
-    expect(payload.services.map((s: { name: string }) => s.name)).toEqual(['10 Class Pack']);
+    expect(payload.services.map((s: { name: string }) => s.name), 'Depleted Pack is unexpired but not Current').toEqual(['10 Class Pack']);
     expect(payload.memberships[0]).toMatchObject({ id: 6601 });
 
     const requests = stub.requestsTo('/public/v6/client/clientcompleteinfo', 'GET');
@@ -2209,10 +1992,7 @@ describe('pagination — multi-page walks through the real server', () => {
     });
     expect(result.isError).toBeFalsy();
     const payload = resultJson(result);
-    // 'Expired Pack' expires before the stub's frozen today, so the default
-    // window drops it; a wide StartDate (which filters by EXPIRATION date,
-    // F-3) brings it back.
-    expect(payload.services.map((s: { name: string }) => s.name)).toEqual([
+    expect(payload.services.map((s: { name: string }) => s.name), 'Expired Pack returns: StartDate filters by expiration date (F-3)').toEqual([
       '10 Class Pack',
       'Depleted Pack',
       'Expired Pack',
@@ -2231,9 +2011,7 @@ describe('pagination — multi-page walks through the real server', () => {
     });
     expect(result.isError).toBe(true);
     expect(resultText(result)).toMatch(/requiredClientData accepts only/);
-    // Nothing reached the wire: the failure is loud on this side, not a
-    // silently widened response from the API.
-    expect(stub.requestsTo('/public/v6/client/clientcompleteinfo', 'GET')).toHaveLength(0);
+    expect(stub.requestsTo('/public/v6/client/clientcompleteinfo', 'GET'), 'refused before any request').toHaveLength(0);
   });
 
   itE2E('getClientEnrollments resolves schedule visits to classes and keeps only Enrollment-program sessions', async () => {
@@ -2248,10 +2026,7 @@ describe('pagination — multi-page walks through the real server', () => {
     expect(result.isError).toBeFalsy();
 
     const sessionAt = (index: number) => ENROLLMENT_FIXTURES.sessions[index].StartDateTime;
-    // In the window: four booked visits (+3, +10, +17, +17 late-cancelled) and
-    // the waitlisted one (+24). Left out: the past session, the appointment
-    // visit, and the drop-in visits whose classes (101, 1102) have no Enrollment program.
-    expect(resultJson(result)).toEqual({
+    expect(resultJson(result), 'booked +3, +10, +17 and +17 late-cancelled, waitlisted +24; no past, appointment or drop-in rows').toEqual({
       enrollments: [
         {
           classScheduleId: ENROLLMENT_FIXTURES.classScheduleId,
@@ -2351,7 +2126,6 @@ describe('domain — enrollments', () => {
       startDate: ENROLLMENT_FIXTURES.schedule.StartDate,
       endDate: ENROLLMENT_FIXTURES.schedule.EndDate,
     });
-    // The fabricated capacity fields of the old mapping are gone.
     expect(payload.enrollments[0]).not.toHaveProperty('maxCapacity');
 
     const [request] = stub.requestsTo('/public/v6/enrollment/enrollments', 'GET');
@@ -2420,9 +2194,7 @@ describe('domain — enrollments', () => {
     expect(result.isError).toBeFalsy();
     const payload = resultJson(result);
     expect(payload.success).toBe(false);
-    // Held from that date on: futureVisitB (+10) and futureVisitC (+17). The
-    // late-cancelled and waitlisted rows are not seats.
-    expect(payload.message).toContain(`visit ids ${ENROLLMENT_FIXTURES.futureVisitB}, ${ENROLLMENT_FIXTURES.futureVisitC}`);
+    expect(payload.message, 'held seats from that date: B (+10) and C (+17); late-cancelled and waitlisted rows are not seats').toContain(`visit ids ${ENROLLMENT_FIXTURES.futureVisitB}, ${ENROLLMENT_FIXTURES.futureVisitC}`);
     expect(stub.countTo('/public/v6/enrollment/addclienttoenrollment')).toBe(0);
     const [lookup] = stub.requestsTo('/public/v6/enrollment/enrollments', 'GET');
     expect(lookup.queryAll['ClassScheduleIds[]']).toEqual([String(ENROLLMENT_FIXTURES.classScheduleId)]);
@@ -2456,7 +2228,6 @@ describe('domain — enrollments', () => {
       message: 'Cancelled 2 enrollment session(s).',
     });
 
-    // Verification first: the client's schedule from site-today, then the classes.
     const today = siteDateString(new Date(), STUB_FIXTURES.siteTimeZone);
     const [schedule] = stub.requestsTo(CLIENT_SCHEDULE_PATH, 'GET');
     expect(schedule.query).toMatchObject({ ClientId: STUB_FIXTURES.clientId, StartDate: today, EndDate: addDays(today, 730), IncludeWaitlistEntries: 'true' });
@@ -2503,7 +2274,6 @@ describe('domain — enrollments', () => {
     expect(stub.requestsTo('/public/v6/class/removeclientfromclass', 'POST').map((write) => write.body)).toEqual([
       { ClientId: STUB_FIXTURES.clientId, ClassId: classId, LateCancel: false, SendEmail: true },
     ]);
-    // The guard read the class by id and the client's schedule for that class's day before writing.
     const [lookup] = stub.requestsTo(CLASSES_PATH, 'GET');
     expect(lookup.queryAll['ClassIds[]'].map(Number)).toEqual([classId]);
     const day = LATE_CANCEL_FIXTURES.classes[1].StartDateTime.slice(0, 10);
@@ -2513,7 +2283,6 @@ describe('domain — enrollments', () => {
 
   itE2E('removeClientFromClass refuses a normal cancel of a class that has already started, with no POST', async () => {
     stub.resetLog();
-    // Class 101 started in March 2026; the client's schedule even lists a visit for it.
     const result = await client.callTool({
       name: 'removeClientFromClass',
       arguments: { clientId: STUB_FIXTURES.clientId, classId: 101 },
@@ -2526,9 +2295,6 @@ describe('domain — enrollments', () => {
   });
 
   itE2E('removeClientFromClass bounds lateCancel to a configured 24-hour window', async () => {
-    // A second server, because the shared one deliberately has no window. This is
-    // the inside-window success path that unit tests alone covered before: the
-    // class lookup, the window comparison and the write all run for real.
     const scoped = await startScopedServer(
       buildStubEnv({ apiUrl: stub.apiUrl, scratchDir, lateCancelWindowHours: 24 }),
       scratchDir
@@ -2557,7 +2323,6 @@ describe('domain — enrollments', () => {
         },
       ]);
 
-      // The same server refuses the class two days out, after its lookup, with no write.
       stub.resetLog();
       const outside = await scoped.client.callTool({
         name: 'removeClientFromClass',
@@ -2649,8 +2414,6 @@ describe('domain — site', () => {
       acceptsAmex: true,
       contactEmail: 'studio@example.invalid',
       taxInclusivePrices: false,
-      // The spec's field is CurrencyIsoCode (surfaced as `currency`), and Site has no
-      // ESI and no TotalLocations: the count is derived from GET /site/locations.
       currency: 'USD',
       countryCode: 'US',
       timeZone: 'America/Los_Angeles',
@@ -2676,7 +2439,6 @@ describe('domain — service definitions', () => {
       name: '10 Class Pack',
       price: 220,
       onlinePrice: 199,
-      // TaxIncluded is the tax amount the spec documents, not a flag.
       taxIncludedAmount: 25,
       taxRate: 0.07,
       programId: 3,
@@ -2684,17 +2446,13 @@ describe('domain — service definitions', () => {
       expirationUnit: 'Months',
       expirationLength: 6,
       membershipId: 77,
-      // "High" | "Medium" | "Low" — a string in the spec.
       priority: 'High',
-      // No sessionTypeId and no prerequisite: a Service has neither field.
-      // Session-type applicability is the `sessionTypeIds` request filter above.
     });
 
     const [request] = stub.requestsTo('/public/v6/sale/services', 'GET');
     expect(request.query['SessionTypeIds[]']).toBe('9');
     expect(request.query.LocationId).toBe('1');
-    // The tool's `= false` default must reach the wire.
-    expect(request.query.HideRelatedPrograms).toBe('false');
+    expect(request.query.HideRelatedPrograms, "the tool's HideRelatedPrograms default false reaches the wire").toBe('false');
     expect(request.query.Limit).toBe('200');
   });
 
@@ -2709,10 +2467,7 @@ describe('domain — service definitions', () => {
 
     const payload = resultJson(result);
     expect(payload.totalSessionTypes).toBe(1);
-    // `defaultDuration` is the tool's rename of `DefaultTimeLength`. There is no
-    // `DefaultTimeLengthType` on the spec's SessionType, so no `defaultDurationType`
-    // is reported; `staffTimeLength` and `resourceRequired` are the real fields.
-    expect(payload.sessionTypes[0]).toEqual({
+    expect(payload.sessionTypes[0], 'DefaultTimeLength becomes defaultDuration; there is no DefaultTimeLengthType (C-29)').toEqual({
       id: 9,
       name: 'Personal Training',
       defaultDuration: 60,
@@ -2743,30 +2498,23 @@ describe('tools/call — error handling', () => {
     expect(result.isError).toBe(true);
     expect(resultText(result)).toBe('Unknown tool: thisToolDoesNotExist');
 
-    // The connection survives an unknown tool.
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(EXPECTED_TOOL_NAMES.length);
+    expect(tools, 'the connection survives an unknown tool').toHaveLength(EXPECTED_TOOL_NAMES.length);
   });
 
   itE2E('returns a clean error result when a required argument is missing', async () => {
     const result = await client.callTool({
-      // clientId is required by the schema and by the tool itself.
       name: 'getClientVisits',
       arguments: {},
     });
     expect(result.isError).toBe(true);
 
     const text = resultText(result);
-    // Mindbody's error envelope is surfaced with both its message and code,
-    // rather than a stack trace or a dead transport.
     expect(text).toContain('ClientId is required');
     expect(text).toContain('InvalidParameter');
   });
 
-  itE2E('surfaces an upstream rejection as an error result and keeps serving', async () => {
-    // Deliberately a 4xx: GETs are retried only on network errors and 5xx, and
-    // the 5xx backoff (1s + 2s + 4s) would make this suite too slow for a
-    // pre-commit hook. Retry-on-5xx is covered in tests/api-client-retry.test.ts.
+  itE2E('surfaces an upstream 4xx (not retried; 5xx backoff is in api-client-retry.test.ts) as an error result and keeps serving', async () => {
     stub.setFault('GET', CLIENTS_PATH, {
       status: 400,
       body: { Error: { Code: 'BadRequest', Message: 'stub rejected the request' } },
@@ -2777,7 +2525,6 @@ describe('tools/call — error handling', () => {
       expect(resultText(result)).toContain('stub rejected the request');
       expect(resultText(result)).toContain('BadRequest');
 
-      // Recovered: the next request goes through normally.
       stub.clearFaults();
       const recovered = await client.callTool({
         name: 'getClients',
@@ -2791,8 +2538,6 @@ describe('tools/call — error handling', () => {
   });
 
   itE2E('reports a write failure as success:false rather than an error result', async () => {
-    // The client/sales tools swallow the axios error and report it in-band, so a
-    // failed purchase must not read as a transport error.
     stub.setFault('POST', '/public/v6/sale/purchasecontract', {
       status: 400,
       body: { Error: { Code: 'BadRequest', Message: 'contract not purchasable' } },
@@ -2819,6 +2564,13 @@ describe('tools/call — error handling', () => {
 });
 
 describe('process health', () => {
+  itE2E("tears a server down well inside the SDK's close wait, because it signals first (the server does not exit on stdin EOF)", async () => {
+    const scoped = await startScopedServer(childEnv, scratchDir);
+    const startedAt = Date.now();
+    await scoped.stop();
+    expect(Date.now() - startedAt).toBeLessThan(SDK_STDIO_CLOSE_WAITS_FOR_EXIT_MS);
+  }, 20_000);
+
   itE2E('is still alive and answering after every call above', async () => {
     expect(transport.pid).toBeGreaterThan(0);
     expect(() => process.kill(transport.pid!, 0)).not.toThrow();
@@ -2836,12 +2588,7 @@ describe('process health', () => {
     expect(resultJson(result).totalClients).toBe(1);
   });
 
-  itE2E('sent Limit=200 and an Offset on every paginated GET in the session', () => {
-    // Runtime counterpart of Gate 13. As the gate does, the spec decides what is
-    // paginated: an endpoint that declares both Limit and Offset. Every GET to
-    // one of those must have gone through fetchAllPages, so a single-GET
-    // regression drops Offset. Single-object reads such as
-    // /client/clientcompleteinfo declare neither and are not checked here.
+  itE2E('sent Limit=200 and an Offset on every GET to a path the spec paginates (runtime counterpart of Gate 13)', () => {
     const spec = JSON.parse(readFileSync(resolve(__dirname, '../docs/openapi.json'), 'utf-8'));
     const isPaginated = (path: string) => {
       const specKey = Object.keys(spec.paths).find((key) => key.replace('/v{version}', '/v6') === path);
@@ -2864,11 +2611,6 @@ describe('process health', () => {
       expect(request.host).toBe(`127.0.0.1:${stub.port}`);
     }
 
-    // No request went to a path the stub does not implement, so none was aimed
-    // at a real Mindbody endpoint. Combined with the child env pinning
-    // HTTP(S)_PROXY to a closed loopback port with NO_PROXY=127.0.0.1, any
-    // off-box egress would fail rather than succeed silently. The stub also 404s
-    // anything unimplemented, so such a call could not have gone unnoticed.
     const implemented = new Set(stub.implementedPaths);
     expect(stub.requests.filter((request) => !implemented.has(request.path))).toEqual([]);
   });
@@ -2915,7 +2657,6 @@ describe('multi-site API keys — getSites never guesses', () => {
     const result = await client.callTool({ name: 'getSites', arguments: {} });
     expect(result.isError).toBeFalsy();
     expect(resultJson(result).site.id).toBe(-99);
-    // The record may already be cached from an earlier test; the session log keeps every GET.
     const siteGets = stub.sessionRequests.filter((r) => r.path.endsWith('/public/v6/site/sites') && r.method === 'GET');
     expect(siteGets.length).toBeGreaterThan(0);
     for (const get of siteGets) {

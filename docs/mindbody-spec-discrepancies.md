@@ -285,7 +285,7 @@ Each entry: the wrong field(s), the correct field(s), evidence, and a one-line f
 ### C-19. `getServices` reads `SessionTypeId` and `Prerequisite`
 
 - **File:** `src/tools/salesManagement.ts:51,57`
-- **Correct:** `Service` has no per-service session type or prerequisite field. Session-type applicability is a request filter (`sessionTypeIds`).
+- **Correct:** `Service` has no per-service session type or prerequisite field. Session-type applicability is a request filter (`sessionTypeIds`). `Service.Priority` is a string, `High`, `Medium` or `Low`.
 - **Evidence:** `GET /sale/services` 21 rows: `hasSessionTypeId: false, hasPrerequisite: false`.
 - **Fix:** Drop both output fields.
 
@@ -430,6 +430,7 @@ Each entry: endpoint, what the spec says (JSON pointer), what the sandbox does, 
 - **Spec:** `#/definitions/...ClientController.UpdateClientRequest/properties/CrossRegionalUpdate`: "When `true`, the updated information is propagated to all of the region's sites ... If the subscriber belongs to a region that is not enabled ... the request is handled as a single-site update" (no default stated; the sandbox treats it as `true`).
 - **Sandbox:** `{Client: {Id, FirstName}, Test: true}` → 400 `The current site does not belong to a region. If you are attempting to update a client at a single site, set CrossRegionalUpdate to false. (ValidationFailed)`. Same body with `CrossRegionalUpdate: false` → 200 `{Client}`. Top-level fields without the `Client` wrapper → 400 `Client (MissingRequiredFields)`.
 - **Impact:** Every caller that follows the schema literally fails on a non-regional site. The code sends `false`.
+- **E2E stub:** `tests/support/mindbody-stub.ts` refuses a missing or `true` `CrossRegionalUpdate` with the observed message's first sentence but code `InvalidParameter`. That code is a stub choice, not the sandbox's `ValidationFailed`.
 - **Write-up:** "POST /public/v6/client/updateclient rejects requests from a site that is not in a region unless `CrossRegionalUpdate: false` is sent explicitly, with `The current site does not belong to a region`. The documentation for `CrossRegionalUpdate` says a non-enabled region falls back to a single-site update and states no default. Please default the flag to `false` for non-regional sites, or document that it must be sent."
 
 ### D-7. `GET /sale/services`: singular `SessionTypeId` is silently ignored
