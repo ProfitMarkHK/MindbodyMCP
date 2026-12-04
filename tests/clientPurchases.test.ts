@@ -1,9 +1,3 @@
-/**
- * getClientPurchasesTool (`GET /client/clientpurchases`), issue #25.
- *
- * Requests go through `SpecValidatingClient`, so every query parameter is
- * checked against docs/openapi.json and the fixture is paged as Mindbody pages it.
- */
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "fs";
 import { resolve } from "path";
@@ -17,7 +11,6 @@ const spec = JSON.parse(readFileSync(resolve(__dirname, "../docs/openapi.json"),
 const definitions = spec.definitions as Record<string, { properties: Record<string, unknown> }>;
 const props = (name: string) => Object.keys(definitions[`Mindbody.PublicApi.Dto.Models.V6.${name}`].properties);
 
-/** Routes GETs to spec-validating fixtures by path and refuses every write. */
 class RoutedClient implements IMindbodyClient {
   calls: Array<{ url: string; params: Record<string, unknown> }> = [];
   readonly cache = new SimpleCache(5);
@@ -54,8 +47,9 @@ const page = (key: string, rows: unknown[]) => ({
   [key]: rows,
 });
 
-/** The sandbox web-app sale from the issue: a 10 Class Card sold at an overridden 77. */
-const RECORD = {
+const UTC_STAMP_FOR_1015_IN_LOS_ANGELES = "2026-10-28T17:15:00Z";
+
+const SANDBOX_OVERRIDDEN_PRICE_SALE = {
   Description: "10 Class Card",
   AccountPayment: false,
   Price: 77,
@@ -66,8 +60,7 @@ const RECORD = {
   Quantity: 1,
   Sale: {
     Id: 100170630,
-    // 10:15 in Los Angeles: the stamp's time of day is UTC (D-11).
-    SaleDateTime: "2026-10-28T17:15:00Z",
+    SaleDateTime: UTC_STAMP_FOR_1015_IN_LOS_ANGELES,
     ClientId: "100000123",
     LocationId: 1,
     PurchasedItems: [
@@ -101,9 +94,9 @@ const purchasesClient = (rows: unknown[], extra: Record<string, unknown> = {}) =
     ...extra,
   });
 
-describe("getClientPurchasesTool", () => {
+describe("getClientPurchasesTool (issue #25)", () => {
   it("sends ClientId with explicit StartDate/EndDate and reads every page", async () => {
-    const rows = Array.from({ length: 450 }, (_, i) => ({ ...RECORD, Sale: { ...RECORD.Sale, Id: i + 1 } }));
+    const rows = Array.from({ length: 450 }, (_, i) => ({ ...SANDBOX_OVERRIDDEN_PRICE_SALE, Sale: { ...SANDBOX_OVERRIDDEN_PRICE_SALE.Sale, Id: i + 1 } }));
     const client = purchasesClient(rows);
     const result = await getClientPurchasesTool(
       "100000123",
@@ -121,32 +114,30 @@ describe("getClientPurchasesTool", () => {
       StartDate: "2026-10-01T00:00:00",
       EndDate: "2026-10-31T23:59:59",
     });
-    // One site lookup, for the zone that converts the sale stamps.
-    expect(client.calls.filter((c) => c.url === "/site/sites").length).toBe(1);
+    expect(client.calls.filter((c) => c.url === "/site/sites").length, "one site lookup, for the zone that converts the sale stamps").toBe(1);
   });
 
   it("D-11: converts the UTC time of day and keeps the sale date, as getSales does", async () => {
-    const overnight = { ...RECORD, Sale: { ...RECORD.Sale, SaleDateTime: "2026-11-10T17:30:00Z" } };
+    const overnight = { ...SANDBOX_OVERRIDDEN_PRICE_SALE, Sale: { ...SANDBOX_OVERRIDDEN_PRICE_SALE.Sale, SaleDateTime: "2026-11-10T17:30:00Z" } };
     const client = purchasesClient([overnight], { "/site/sites": sites("Asia/Hong_Kong") });
     const result = await getClientPurchasesTool("c-1", { startDate: "2026-11-10", endDate: "2026-11-10" }, client, client.cache);
     expect(result.purchases[0].sale?.saleDateTime).toBe("2026-11-10T01:30:00");
   });
 
   it("leaves a null sale stamp empty among stamps it converts", async () => {
-    const empty = { ...RECORD, Sale: { ...RECORD.Sale, Id: 2, SaleDateTime: null } };
-    const client = purchasesClient([RECORD, empty]);
+    const empty = { ...SANDBOX_OVERRIDDEN_PRICE_SALE, Sale: { ...SANDBOX_OVERRIDDEN_PRICE_SALE.Sale, Id: 2, SaleDateTime: null } };
+    const client = purchasesClient([SANDBOX_OVERRIDDEN_PRICE_SALE, empty]);
     const result = await getClientPurchasesTool("c-1", {}, client, client.cache);
     expect(result.purchases.map((p) => p.sale?.saleDateTime)).toEqual(["2026-10-28T10:15:00", undefined]);
   });
 
   it("refuses to report sale times when the site timezone cannot be resolved", async () => {
-    const client = new RoutedClient({ "/client/clientpurchases": page("Purchases", [RECORD]) });
+    const client = new RoutedClient({ "/client/clientpurchases": page("Purchases", [SANDBOX_OVERRIDDEN_PRICE_SALE]) });
     const options = { startDate: "2026-10-01", endDate: "2026-10-31" };
     await expect(getClientPurchasesTool("c-1", options, client, client.cache)).rejects.toThrow("timezone");
   });
 
-  it("defaults to 365 days back through the end of today in the site timezone", async () => {
-    // 17:00Z on 31 Oct is already 1 Nov in Hong Kong.
+  it("defaults to 365 days back through the end of today in the site timezone (17:00Z on 31 Oct is already 1 Nov in Hong Kong)", async () => {
     const client = purchasesClient([], { "/site/sites": sites("Asia/Hong_Kong") });
     await getClientPurchasesTool("c-1", {}, client, client.cache, new Date("2026-10-31T17:00:00Z"));
     expect(client.purchaseCalls()[0].params).toMatchObject({
@@ -165,7 +156,7 @@ describe("getClientPurchasesTool", () => {
   });
 
   it("maps every listed field, including the nested sale items and payments", async () => {
-    const client = purchasesClient([RECORD]);
+    const client = purchasesClient([SANDBOX_OVERRIDDEN_PRICE_SALE]);
     const result = await getClientPurchasesTool("100000123", { startDate: "2026-10-28", endDate: "2026-10-28" }, client, client.cache);
 
     expect(result.purchases).toEqual([
@@ -180,7 +171,6 @@ describe("getClientPurchasesTool", () => {
         accountPayment: false,
         sale: {
           id: 100170630,
-          // The UTC time of day is converted to the site zone (D-11).
           saleDateTime: "2026-10-28T10:15:00",
           locationId: 1,
           purchasedItems: [
@@ -204,7 +194,7 @@ describe("getClientPurchasesTool", () => {
   });
 
   it("invents no field: every output key exists on its spec model", async () => {
-    const client = purchasesClient([RECORD]);
+    const client = purchasesClient([SANDBOX_OVERRIDDEN_PRICE_SALE]);
     const [purchase] = (await getClientPurchasesTool("c-1", { startDate: "2026-10-28", endDate: "2026-10-28" }, client, client.cache)).purchases;
     const pascal = (k: string) => k[0].toUpperCase() + k.slice(1);
     const has = (model: string, obj: object) =>
@@ -217,15 +207,15 @@ describe("getClientPurchasesTool", () => {
   });
 
   it("surfaces AccountPayment: true as accountPayment: true", async () => {
-    const accountPayment = { ...RECORD, Description: "Account Payment", AccountPayment: true };
-    const client = purchasesClient([RECORD, accountPayment]);
+    const accountPayment = { ...SANDBOX_OVERRIDDEN_PRICE_SALE, Description: "Account Payment", AccountPayment: true };
+    const client = purchasesClient([SANDBOX_OVERRIDDEN_PRICE_SALE, accountPayment]);
     const result = await getClientPurchasesTool("c-1", { startDate: "2026-10-28", endDate: "2026-10-28" }, client, client.cache);
     expect(result.totalPurchases).toBe(2);
     expect(result.purchases[1]).toMatchObject({ description: "Account Payment", accountPayment: true });
   });
 
   it("saleId narrows the request to that sale and returns one record", async () => {
-    const client = purchasesClient([RECORD]);
+    const client = purchasesClient([SANDBOX_OVERRIDDEN_PRICE_SALE]);
     const result = await getClientPurchasesTool(
       "c-1",
       { startDate: "2026-10-28", endDate: "2026-10-28", saleId: 100170630 },
