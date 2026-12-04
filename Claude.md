@@ -375,12 +375,17 @@ Get available services (class packages, memberships).
 - `locationId` (optional): Filter by location
 - `classId` (optional): Services for specific class
 
+**Returns:** `{ services: [{ id, name, price, onlinePrice, taxIncludedAmount, taxRate, programId, count, expirationUnit, expirationLength, membershipId, priority }], totalServices }`. `taxIncludedAmount` is the amount of tax already in `price` (the spec's `TaxIncluded` is a number, not a flag). `priority` is the string `High`, `Medium` or `Low`. A service has no session type or prerequisite of its own (C-19).
+
 #### `getPackages`
 Get class package options.
 
 **Parameters:**
 - `locationId` (optional): Filter by location
-- `classScheduleId` (optional): Packages for specific class
+- `packageIds` (optional): Specific packages
+- `sellOnline` (optional): Only packages that can be sold online
+
+**Returns:** `{ packages: [{ id, name, discountPercentage, sellOnline, classCount, price, services, products }], totalPackages }`. A `Package` has no price or count of its own (C-20), so `classCount` and `price` are sums over its `services[]`, `price` before `discountPercentage`; both are `undefined` when it has no services. There is no package-level online price: each service carries its own `onlinePrice`. `GET /sale/services` is the authoritative per-service price.
 
 #### `getProducts`
 Get retail products (mats, blocks, apparel).
@@ -390,6 +395,8 @@ Get retail products (mats, blocks, apparel).
 - `searchText` (optional): Search products
 - `categoryIds` (optional): Filter by category
 - `sellOnline` (optional): Online products only
+
+**Returns:** `{ products: [{ id, name, price, onlinePrice, description, longDescription, categoryId, subCategoryId, color, size, taxIncludedAmount, taxRate }], totalProducts }`. `description` is `ShortDescription`. The API returns category ids, not names (C-21); resolve a name with `GET /sale/categories`. `taxIncludedAmount` is the tax already in `price`.
 
 #### `getContracts`
 Get membership contract types.
@@ -424,7 +431,7 @@ Process a complete purchase transaction.
 #### `getCustomPaymentMethods`
 List the site's custom payment methods (`GET /sale/custompaymentmethods`). Takes no parameters; every page is fetched.
 
-**Returns:** `{ paymentMethods: [{ id, name }], totalPaymentMethods }`. The back office shows only names; a `Custom` checkout payment needs the `id`. The `-99` sandbox reports `TotalResults: 0` alongside its rows, so this tool ignores the reported total and counts the rows.
+**Returns:** `{ paymentMethods: [{ id, name }], totalPaymentMethods }`. The back office shows only names; a `Custom` checkout payment needs the `id`. The `-99` sandbox reports `TotalResults: 0` alongside its rows (2026-10-28), so this tool ignores the reported total and counts the rows.
 
 #### `getSales`
 Read-only sales history (`GET /sale/sales`, every page fetched, list key `Sales`). Answers "which staff sold retail products": `SalesRepId` is the rep Mindbody credits at checkout.
@@ -435,7 +442,7 @@ Read-only sales history (`GET /sale/sales`, every page fetched, list key `Sales`
 - `salesRepIds`, `clientIds`: filters applied client-side (the endpoint has none)
 - `matchAppointments` (default false): also read `GET /appointment/staffappointments` for the same range and credit each product sale to the staff on every appointment the same client had on the same site-local day
 
-**Returns:** `{ startDate, endDate, sales: [{ id, saleDateTime, salesRepId, clientId, locationId, items: [{ id, description, isService, categoryId, unitPrice, quantity, totalAmount, returned }], payments: [{ id, amount, method, type }] }], totalSales, bySalesRep: [{ salesRepId, staffName, saleCount, productItemCount, productTotal }] }`. With `matchAppointments`, also `byAppointmentStaff` (same shape, keyed `staffId`), `unmatchedProductSales` and `appointmentMatchNote`. Tip lines (a non-service item described `Tip`; v6 has no tip flag) are dropped from `items` and every summary, and a sale that was only a tip is dropped. Gift cards stay. Summaries count product lines only and skip returned lines; `saleCount` counts every sale for the rep. `saleDateTime` is site-local: Mindbody sends the site's date with a UTC time of day and a `Z`, so the time is converted and the date kept, and the call fails if the site zone cannot be resolved. Do not convert it again. The API's date filter matches the sale date only (`docs/mindbody-spec-discrepancies.md` D-11). The endpoint's `TotalResults` counts sale-payment pairs, not sales (D-12), so it is ignored: paging ends on the first short page and `totalSales` counts the sales returned. Staff names come from one cached `GET /staff/staff`. The appointment match is a correlation, not a record: a client seen by two staff that day credits both.
+**Returns:** `{ startDate, endDate, sales: [{ id, saleDateTime, salesRepId, clientId, locationId, items: [{ id, description, isService, categoryId, unitPrice, quantity, totalAmount, returned }], payments: [{ id, amount, method, type }] }], totalSales, bySalesRep: [{ salesRepId, staffName, saleCount, productItemCount, productTotal }] }`. With `matchAppointments`, also `byAppointmentStaff` (same shape, keyed `staffId`), `unmatchedProductSales` and `appointmentMatchNote`. Tip lines (a non-service item described `Tip`; v6 has no tip flag, and `CategoryId` is site-specific, so the description is the only test) are dropped from `items` and every summary, and a sale that was only a tip is dropped. Gift cards stay. Summaries count product lines only and skip returned lines; `saleCount` counts every sale for the rep. `saleDateTime` is site-local: Mindbody sends the site's date with a UTC time of day and a `Z`, so the time is converted and the date kept, and the call fails if the site zone cannot be resolved. Do not convert it again. The API's date filter matches the sale date only (`docs/mindbody-spec-discrepancies.md` D-11). The endpoint's `TotalResults` counts sale-payment pairs, not sales (D-12), so it is ignored: paging ends on the first short page and `totalSales` counts the sales returned. Staff names come from one cached `GET /staff/staff`. The appointment match is a correlation, not a record: a client seen by two staff that day credits both.
 
 #### `purchaseContract`
 Purchase a membership/contract.

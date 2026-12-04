@@ -563,6 +563,8 @@ A dry-run result carries `dryRun: true`. The response's `ShoppingCart.SaleId` is
 
 The response has `success`, a `shoppingCart` with totals (`subTotal`, `discountTotal`, `taxTotal`, `grandTotal`) and `items`, and a top-level `appointments` list. Each cart item carries `appointments`: the IDs of the appointments that item reconciled. A dry run adds `dryRun: true`.
 
+A cart item's `name`, `price` and `taxRate` come from its nested `Item`. The spec's `CompletedSale.ItemBase` lists no properties, so these follow the shape seen on the sandbox (C-22). `CartItem` has no per-line tax, and the spec gives `Item.TaxRate` no scale, so `taxRate` is passed through raw and no line tax is computed; `taxTotal` is the cart's tax.
+
 #### Examples
 
 ```json

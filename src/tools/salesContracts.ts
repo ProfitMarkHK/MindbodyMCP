@@ -1,34 +1,6 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { errorMessage } from '../utils/errors.js';
 
-/**
- * Purchase a contract (membership / auto-renew).
- *
- * ── Why `useAccountCredit` exists ───────────────────────────────────────────
- * `/sale/purchasecontract` answers HTTP 400 `MissingRequiredFields` — "At
- * least one of the following parameters must be passed: CreditCardInfo,
- * StoredCardInfo, UseDirectDebit, UseAccountCredit" — unless one of those four
- * is present. Three of the four are real payment instruments. `UseAccountCredit`
- * is NOT: it is a boolean meaning "bill this to the client's account balance",
- * and the sandbox accepts it with a zero balance, committing the contract and
- * leaving the charge on account. It is therefore the only way to exercise this
- * endpoint without handing Mindbody payment details, and the reason the live
- * tier can test it at all.
- *
- * The other three are deliberately NOT exposed. This server takes no card
- * numbers, no stored-card ids and no bank details (see the no-op policy in
- * tests/live/README.md), so exposing them would widen the surface for no
- * caller that is allowed to use them.
- *
- * ── Response shape ──────────────────────────────────────────────────────────
- * `PurchaseContractResponse` in docs/openapi.json carries `ClientId,
- * UniqueClientId, LocationId, ContractId, ClientContractId,
- * PaymentProcessingFailures, Totals`. It has NO nested `ClientContract`
- * object — an earlier version of this tool read `response.ClientContract.Id`,
- * which threw on every successful purchase and reported the success as a
- * failure. `ClientContractId` is the id of the ClientContract that was created;
- * read it back through `getClientContracts`.
- */
 export async function purchaseContractTool(
   clientId: string,
   contractId: number,
@@ -41,7 +13,6 @@ export async function purchaseContractTool(
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
   success: boolean;
-  /** The id of the ClientContract that was created; `null` on a dry run. */
   clientContractId?: number | null;
   clientId?: string;
   contractId?: number;
@@ -62,14 +33,6 @@ export async function purchaseContractTool(
       UseAccountCredit: useAccountCredit,
     });
 
-    // `PurchaseContractResponse` is FLAT:
-    // { ClientId, UniqueClientId, LocationId, ContractId, ClientContractId,
-    //   Totals, PaymentProcessingFailures }. There is no `ClientContract`
-    // object; reading one used to throw on every successful purchase and the
-    // catch below then reported `success: false` for a sale that had committed.
-    // `contractName`, `startDate`, `endDate`, `paymentAmount`, `frequency` and
-    // `remainingPayments` are dropped — none exist on the response. A purchased
-    // contract's detail is at `GET /client/clientcontracts`.
     return {
       success: true,
       clientContractId: response.ClientContractId ?? null,
@@ -99,30 +62,6 @@ export async function purchaseContractTool(
   }
 }
 
-/**
- * Get contracts (membership types).
- *
- * `GET /sale/contracts` (`Mindbody.PublicApi.Dto.Models.V6.Contract`).
- *
- * `locationId` is REQUIRED: the spec marks `request.locationId` required and the
- * sandbox answers HTTP 400 `LocationId is a required parameter.
- * (MissingRequiredFields)` without it. It is never defaulted or resolved from a
- * catalogue, so a caller cannot silently ask for "all locations".
- *
- * Removed output fields, none of which exist on `Contract`:
- * - `contractType` — unavailable. `Contract` has no type discriminator; the
- *   closest real fields are `AutopayTriggerType` and `ClientsChargedOn`, which
- *   are left out rather than renamed into something they are not.
- * - `locationId` — unavailable on the row. Contracts are scoped by the request's
- *   `locationId`, which the caller already supplied.
- * - `autopaySchedule.paymentAmount` — `AutopaySchedule` is only
- *   `{ FrequencyType, FrequencyValue, FrequencyTimeUnit }`. The money fields
- *   live on `Contract`: `FirstPaymentAmountTotal`,
- *   `RecurringPaymentAmountTotal`, `TotalContractAmountTotal`. The first two
- *   are exposed; `totalContractAmountTotal` is not yet mapped.
- * - `introOffer` as an object — `Contract.IntroOffer` is a STRING ("None",
- *   "NewAndReturningConsumer"), so `introOffer` is now `string | undefined`.
- */
 export async function getContractsTool(
   locationId: number,
   contractIds?: number[],

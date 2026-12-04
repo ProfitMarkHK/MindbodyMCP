@@ -7,59 +7,108 @@ import {
   OWNERSHIP_LOOKBACK_DAYS,
 } from './appointmentManagement.js';
 
-// Checkout shopping cart
+type TipAmount = number;
+type CustomPaymentMethodId = number;
+type StoredCardLastFour = string;
+
+interface CheckoutItem {
+  item: {
+    type: 'Service' | 'Product' | 'Package' | 'Tip';
+    metadata: {
+      id: number;
+      name?: string;
+      amount?: TipAmount;
+    };
+  };
+  quantity: number;
+  appointmentIds?: number[];
+  discountAmount?: number;
+  appointmentBookingRequests?: Array<{
+    staffId: number;
+    locationId: number;
+    sessionTypeId: number;
+    startDateTime: string;
+    notes?: string;
+  }>;
+}
+
+interface CheckoutPayment {
+  type: 'Cash' | 'Check' | 'CreditCard' | 'Comp' | 'Custom' | 'StoredCard';
+  metadata: {
+    amount: number;
+    id?: CustomPaymentMethodId;
+    notes?: string;
+    lastFour?: StoredCardLastFour;
+    cardholderName?: string;
+    billingAddress?: string;
+    billingCity?: string;
+    billingState?: string;
+    billingPostalCode?: string;
+  };
+}
+
+function refusalForCustomPaymentsWithoutId(payments: CheckoutPayment[]): string | undefined {
+  const withoutId = payments.filter(
+    (payment) => payment.type === 'Custom' && !(Number.isInteger(payment.metadata?.id) && payment.metadata.id! > 0)
+  );
+  return withoutId.length > 0
+    ? 'A Custom payment needs metadata.id, a positive integer from getCustomPaymentMethods; nothing was charged.'
+    : undefined;
+}
+
+function refusalForDiscountsThatCouldRaiseAPrice(items: CheckoutItem[]): string | undefined {
+  const invalid = items.filter(
+    (item) =>
+      item.discountAmount !== undefined &&
+      !(typeof item.discountAmount === 'number' && Number.isFinite(item.discountAmount) && item.discountAmount >= 0)
+  );
+  return invalid.length > 0
+    ? `discountAmount must be a non-negative number (got ${invalid.map((item) => JSON.stringify(item.discountAmount)).join(', ')}); nothing was charged.`
+    : undefined;
+}
+
+async function refusalUnlessClientOwnsEveryAppointment(
+  items: CheckoutItem[],
+  clientId: string,
+  client: IMindbodyClient,
+  cache: SimpleCache
+): Promise<string | undefined> {
+  const appointmentIds = [...new Set(items.flatMap((item) => item.appointmentIds ?? []))];
+  if (appointmentIds.length === 0) return undefined;
+  const invalid = appointmentIds.filter((id) => !Number.isInteger(id) || id <= 0);
+  if (invalid.length > 0) {
+    return `Appointment id(s) ${invalid.map((id) => JSON.stringify(id)).join(', ')} are not positive integers; nothing was charged.`;
+  }
+  const lookup = await lookupAppointmentsForClient(client, cache, clientId, appointmentIds, OWNERSHIP_LOOKBACK_DAYS);
+  if (!lookup.ok) {
+    return `Could not verify the appointments (${lookup.reason}); nothing was charged.`;
+  }
+  const refused = appointmentIds
+    .map((id) => ({ id, owned: ownedAppointmentRow(lookup.rows, id, clientId) }))
+    .filter((entry) => 'reason' in entry.owned)
+    .map((entry) => `${entry.id}: ${(entry.owned as { reason: string }).reason}`);
+  return refused.length > 0 ? `Appointment(s) failed verification (${refused.join('; ')}); nothing was charged.` : undefined;
+}
+
+function itemSentWithOnlyItsIdOrTipAmount(item: CheckoutItem['item']): { Type: string; Metadata: Record<string, unknown> } {
+  return item.type === 'Tip'
+    ? { Type: 'Tip', Metadata: { Amount: item.metadata.amount } }
+    : { Type: item.type, Metadata: { Id: item.metadata.id } };
+}
+
 export async function checkoutShoppingCartTool(
   clientId: string,
-  items: Array<{
-    item: {
-      type: 'Service' | 'Product' | 'Package' | 'Tip';
-      metadata: {
-        id: number;
-        name?: string;
-        amount?: number; // For tips
-      };
-    };
-    quantity: number;
-    /** Existing appointment IDs this item pays for (reconciles). */
-    appointmentIds?: number[];
-    /**
-     * Lowers this item's price, sent as `DiscountAmount`. Non-negative; Mindbody
-     * ignores it for packages. There is no field that raises or replaces a price.
-     */
-    discountAmount?: number;
-    appointmentBookingRequests?: Array<{
-      staffId: number;
-      locationId: number;
-      sessionTypeId: number;
-      startDateTime: string;
-      notes?: string;
-    }>;
-  }>,
-  payments: Array<{
-    type: 'Cash' | 'Check' | 'CreditCard' | 'Comp' | 'Custom' | 'StoredCard';
-    metadata: {
-      amount: number;
-      id?: number; // Custom only: the id from getCustomPaymentMethods
-      notes?: string;
-      lastFour?: string; // For stored cards
-      cardholderName?: string;
-      billingAddress?: string;
-      billingCity?: string;
-      billingState?: string;
-      billingPostalCode?: string;
-    };
-  }>,
+  items: CheckoutItem[],
+  payments: CheckoutPayment[],
   inStore: boolean = false,
   promotionCode?: string,
   sendEmail: boolean = true,
   locationId?: number,
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache,
-  /** Dry run: sends `Test: true`, so Mindbody validates the cart and records nothing. */
   test: boolean = false
 ): Promise<{
   success: boolean;
-  /** Present and true only on a dry run: nothing was charged or recorded. */
   dryRun?: true;
   shoppingCart?: {
     id: string;
@@ -72,12 +121,9 @@ export async function checkoutShoppingCartTool(
       name: string;
       price: number;
       quantity: number;
-      /** As Mindbody reports it. The sandbox reports 0 here even on a discounted line. */
       discountAmount: number;
       taxRate?: number;
-      /** price × quantity, before any discount. Discounts appear only in `discountTotal` and `grandTotal`. */
       total: number;
-      /** IDs of the appointments this cart item reconciled; absent when the API returned none. */
       appointments?: number[];
     }>;
   };
@@ -90,96 +136,21 @@ export async function checkoutShoppingCartTool(
   }>;
   message: string;
 }> {
-  // Mindbody identifies a custom payment method by id only; without one the
-  // payment cannot be attributed, so refuse before any lookup or charge.
-  const badCustom = payments.filter(
-    (payment) => payment.type === 'Custom' && !(Number.isInteger(payment.metadata?.id) && payment.metadata.id! > 0)
-  );
-  if (badCustom.length > 0) {
-    return {
-      success: false,
-      message: 'A Custom payment needs metadata.id, a positive integer from getCustomPaymentMethods; nothing was charged.',
-    };
-  }
-
-  // `DiscountAmount` can only lower a price (a negative value on a 0-priced
-  // service left the total at 0 on the sandbox), so refuse anything else.
-  const badDiscount = items.filter(
-    (item) =>
-      item.discountAmount !== undefined &&
-      !(typeof item.discountAmount === 'number' && Number.isFinite(item.discountAmount) && item.discountAmount >= 0)
-  );
-  if (badDiscount.length > 0) {
-    return {
-      success: false,
-      message: `discountAmount must be a non-negative number (got ${badDiscount.map((item) => JSON.stringify(item.discountAmount)).join(', ')}); nothing was charged.`,
-    };
-  }
-
-  // A cart item's appointmentIds are paid for by THIS client's payments, so each
-  // must be this client's own. All-or-nothing, before anything is sent; fails
-  // closed when the site zone or the lookup is unavailable.
-  const appointmentIds = [...new Set(items.flatMap((item) => item.appointmentIds ?? []))];
-  if (appointmentIds.length > 0) {
-    const invalid = appointmentIds.filter((id) => !Number.isInteger(id) || id <= 0);
-    if (invalid.length > 0) {
-      return {
-        success: false,
-        message: `Appointment id(s) ${invalid.map((id) => JSON.stringify(id)).join(', ')} are not positive integers; nothing was charged.`,
-      };
-    }
-    const lookup = await lookupAppointmentsForClient(client, cache, clientId, appointmentIds, OWNERSHIP_LOOKBACK_DAYS);
-    if (!lookup.ok) {
-      return { success: false, message: `Could not verify the appointments (${lookup.reason}); nothing was charged.` };
-    }
-    const refused = appointmentIds
-      .map((id) => ({ id, owned: ownedAppointmentRow(lookup.rows, id, clientId) }))
-      .filter((entry) => 'reason' in entry.owned)
-      .map((entry) => `${entry.id}: ${(entry.owned as { reason: string }).reason}`);
-    if (refused.length > 0) {
-      return { success: false, message: `Appointment(s) failed verification (${refused.join('; ')}); nothing was charged.` };
-    }
+  const refusal =
+    refusalForCustomPaymentsWithoutId(payments) ??
+    refusalForDiscountsThatCouldRaiseAPrice(items) ??
+    (await refusalUnlessClientOwnsEveryAppointment(items, clientId, client, cache));
+  if (refusal !== undefined) {
+    return { success: false, message: refusal };
   }
 
   try {
-    // Map items to API format. `Item.Metadata` is rebuilt here, not passed
-    // through: only `id` (Service, Product, Package) or `amount` (Tip) is sent,
-    // and any other caller key (e.g. `price`) is dropped. The API has no
-    // per-sale price override (issue #32), so there is nothing else to send.
     const cartItems = items.map(item => {
       const baseItem: any = {
         Quantity: item.quantity,
       };
 
-      if (item.item.type === 'Service') {
-        baseItem.Item = {
-          Type: 'Service',
-          Metadata: {
-            Id: item.item.metadata.id,
-          },
-        };
-      } else if (item.item.type === 'Product') {
-        baseItem.Item = {
-          Type: 'Product',
-          Metadata: {
-            Id: item.item.metadata.id,
-          },
-        };
-      } else if (item.item.type === 'Package') {
-        baseItem.Item = {
-          Type: 'Package',
-          Metadata: {
-            Id: item.item.metadata.id,
-          },
-        };
-      } else if (item.item.type === 'Tip') {
-        baseItem.Item = {
-          Type: 'Tip',
-          Metadata: {
-            Amount: item.item.metadata.amount,
-          },
-        };
-      }
+      baseItem.Item = itemSentWithOnlyItsIdOrTipAmount(item.item);
 
       if (item.appointmentIds && item.appointmentIds.length > 0) {
         baseItem.AppointmentIds = item.appointmentIds;
@@ -202,7 +173,6 @@ export async function checkoutShoppingCartTool(
       return baseItem;
     });
 
-    // Map payments to API format
     const paymentMethods = payments.map(payment => {
       const basePayment: any = {
         Type: payment.type,
@@ -249,9 +219,7 @@ export async function checkoutShoppingCartTool(
       ...(test ? { Test: true } : {}),
     });
 
-    // `ShoppingCart.SaleId` is never surfaced: on a dry run the sandbox returns
-    // one that does not exist as a sale (issue #31).
-    const result = {
+    const resultWithoutSaleId = {
       success: true,
       shoppingCart: response.ShoppingCart ? {
         id: response.ShoppingCart.Id,
@@ -260,27 +228,13 @@ export async function checkoutShoppingCartTool(
         discountTotal: response.ShoppingCart.DiscountTotal,
         grandTotal: response.ShoppingCart.GrandTotal,
         items: (response.ShoppingCart.CartItems ?? []).map((item: any) => ({
-          // `CompletedSale.CartItem` is { Item, DiscountAmount, Quantity, Id,
-          // VisitIds, AppointmentIds, Appointments }. It has no Name/UnitPrice/
-          // TaxAmount/Total; name and money live on the nested `Item`, whose
-          // spec definition (`CompletedSale.ItemBase`) lists no properties, so
-          // the fields read below are the sandbox-observed shape
-          // { Id, Name, Count, OnlinePrice, Price, TaxRate, ProductId,
-          // ProgramId, TaxIncluded }.
           id: item.Id,
           name: item.Item?.Name,
           price: item.Item?.Price,
           quantity: item.Quantity,
           discountAmount: item.DiscountAmount,
-          // No per-line server tax exists on `CartItem`, and `Item.TaxRate` is
-          // documented only as "the tax rate applied" with no scale, so a money
-          // value cannot be derived without guessing. The raw rate is passed
-          // through instead; `shoppingCart.taxTotal` is the authoritative tax.
           taxRate: item.Item?.TaxRate,
-          // Before discount. On -99 (2026-11-16) a 5 discount on a 30 line came
-          // back as line DiscountAmount 0 with DiscountTotal 5, so subtracting
-          // the line figure reported 30 against a GrandTotal of 25.
-          total: Number(item.Item?.Price ?? 0) * Number(item.Quantity ?? 0),
+          total: lineTotalBeforeDiscount(item),
           ...reconciledAppointmentIds(item.Appointments ?? item.AppointmentIds),
         })),
       } : undefined,
@@ -293,7 +247,7 @@ export async function checkoutShoppingCartTool(
       })),
       message: 'Checkout completed successfully',
     };
-    return test ? dryRunResult(result, payments) : result;
+    return test ? dryRunResultWithPaymentsCheckedLocally(resultWithoutSaleId, payments) : resultWithoutSaleId;
   } catch (error: unknown) {
     return {
       success: false,
@@ -302,14 +256,7 @@ export async function checkoutShoppingCartTool(
   }
 }
 
-/**
- * Label a `Test: true` checkout as a dry run and check its payments. Mindbody
- * does not validate payments in test mode (sandbox, 2026-10-28: Cash 107
- * against a total of 100 passed with Test, was refused without), so the tool
- * compares the payment sum with GrandTotal itself, in whole cents, as the
- * committed call would.
- */
-function dryRunResult<T extends { shoppingCart?: { grandTotal: number } }>(
+function dryRunResultWithPaymentsCheckedLocally<T extends { shoppingCart?: { grandTotal: number } }>(
   result: T,
   payments: Array<{ metadata: { amount: number } }>
 ): T & { success: boolean; dryRun: true; message: string } {
@@ -329,16 +276,10 @@ function dryRunResult<T extends { shoppingCart?: { grandTotal: number } }>(
   return { ...result, success: true, dryRun: true, message: `Dry run: cart validated and payments match the calculated total (${grandTotal}). Nothing was charged or recorded.` };
 }
 
-/**
- * Read the appointment IDs a cart item reconciled. `CartItem.Appointments` is
- * documented as "the IDs of the appointments that were reconciled by this cart
- * item" but typed `Appointment[]`, and the sibling `AppointmentIds` ("Gets or
- * sets the item.") is the list we sent. Accept both shapes and surface plain
- * IDs; omitted entirely when neither list is returned.
- *
- * The list is frequently EMPTY even on a sale that reconciled, so callers that
- * need to know which appointment a sale paid for must re-read the appointment.
- */
+function lineTotalBeforeDiscount(cartItem: any): number {
+  return Number(cartItem.Item?.Price ?? 0) * Number(cartItem.Quantity ?? 0);
+}
+
 function reconciledAppointmentIds(raw: unknown): { appointments?: number[] } {
   if (!Array.isArray(raw)) return {};
   const ids = raw
@@ -347,11 +288,6 @@ function reconciledAppointmentIds(raw: unknown): { appointments?: number[] } {
   return { appointments: ids };
 }
 
-/**
- * Lists the site's custom payment methods (GET /sale/custompaymentmethods).
- * A `Custom` checkout payment needs one of these ids as `metadata.id`; the
- * back office shows only names.
- */
 export async function getCustomPaymentMethodsTool(
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
@@ -364,7 +300,6 @@ export async function getCustomPaymentMethodsTool(
     {},
     'PaymentMethods',
     DEFAULT_PAGE_SIZE,
-    // The -99 sandbox reports TotalResults=0 alongside its rows (verified 2026-10-28).
     { ignoreTotalResults: true }
   );
 
