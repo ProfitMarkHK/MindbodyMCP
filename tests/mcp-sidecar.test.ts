@@ -1,8 +1,3 @@
-/**
- * Offline tests for the refs lookup in scripts/mcp-sidecar.sh. Each run stops at the
- * missing-refs check, before any `op` call, with HOME pointed at a temp directory and no
- * MINDBODY_OP_REF_FILE in the environment.
- */
 import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,8 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SIDECAR = join(REPO_ROOT, "scripts", "mcp-sidecar.sh");
-// Nothing listens here, so the pre-flight health probe fails and the refs check is reached.
-const PORT = "47391";
+const UNLISTENED_PORT = "47391";
 
 function withHome(run: (home: string) => void): void {
   const home = mkdtempSync(join(tmpdir(), "sidecar-home-"));
@@ -34,7 +28,7 @@ function homeAsBashSeesIt(home: string): string {
 const SIDECAR_TIMEOUT_MS = 20_000;
 
 function runSidecar(home: string, args: string[], extraEnv: Record<string, string> = {}) {
-  const result = Bun.spawnSync(["bash", SIDECAR, "--port", PORT, ...args], {
+  const result = Bun.spawnSync(["bash", SIDECAR, "--port", UNLISTENED_PORT, ...args], {
     env: { PATH: process.env.PATH ?? "", HOME: home, ...extraEnv },
     stdout: "pipe",
     stderr: "pipe",
@@ -42,7 +36,7 @@ function runSidecar(home: string, args: string[], extraEnv: Record<string, strin
   return { code: result.exitCode, stderr: new TextDecoder().decode(result.stderr) };
 }
 
-describe("mcp-sidecar refs lookup", () => {
+describe("mcp-sidecar refs lookup (the health probe on an unlistened port fails, so each run stops at the refs check, before any op call)", () => {
   it("reads ~/.config/mindbody/sandbox.env by default", () => {
     withHome((home) => {
       const r = runSidecar(home, []);

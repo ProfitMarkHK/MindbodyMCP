@@ -1,17 +1,3 @@
-/**
- * Error handling from the HTTP layer up to the MCP caller (issue #5).
- *
- * Two layers, both hermetic (loopback only, no credentials, no Mindbody site):
- *
- *   1. Tool layer, in process. `getTeacherScheduleTool` gets a real
- *      `MindbodyApiClient` (the `IMindbodyClient` it is injected with) pointed at
- *      a loopback server that fails on demand. A hand-written mock client would
- *      skip the retry, which lives in `MindbodyApiClient.request`, so the fault is
- *      injected one level lower, at HTTP. Auth headers are stubbed.
- *   2. MCP layer. `src/index.ts` runs `main()` on import, so it is spawned over
- *      STDIO against the shared Mindbody stub, as the E2E suite does, and the
- *      `CallToolResult` the caller receives is asserted.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -37,16 +23,16 @@ const ADA_CLASS = {
   TotalBooked: 5,
 };
 
-/** Signs of a raw Axios error or a stack trace leaking to the caller. */
+const FIRST_ATTEMPT_PLUS_THREE_RETRIES = 4;
+const LOOPBACK_NOT_WILDCARD_SO_NO_OTHER_PROCESS_TAKES_THE_PORT = '127.0.0.1';
+
 function expectUserFriendly(message: string) {
   expect(message).not.toMatch(/AxiosError|ECONNREFUSED|ERR_BAD_RESPONSE/);
   expect(message).not.toMatch(/\n\s+at /);
   expect(message).not.toContain('Request failed with status code');
 }
 
-// ── Layer 1: tool + real API client over loopback HTTP ──────────────────────
-
-describe('getTeacherScheduleTool error handling (in process)', () => {
+describe('layer 1 (issue #5): getTeacherScheduleTool error handling in process, over a real MindbodyApiClient and loopback HTTP', () => {
   const savedGetAuthHeaders = mindbodyAuth.getAuthHeaders;
   const servers: Array<{ stop(): void }> = [];
 
@@ -60,13 +46,10 @@ describe('getTeacherScheduleTool error handling (in process)', () => {
     for (const server of servers.splice(0)) server.stop();
   });
 
-  /** Loopback API: `staff(hit)` answers the n-th GET /staff/staff; classes always answer ADA_CLASS. */
-  function api(staff: (hit: number) => Response) {
+  function loopbackApi(staff: (hit: number) => Response) {
     const hits = { staff: 0, classes: 0 };
-    // Bind loopback explicitly: a wildcard bind can lose 127.0.0.1:<port> to
-    // another local process holding that exact address.
     const server = Bun.serve({
-      hostname: '127.0.0.1',
+      hostname: LOOPBACK_NOT_WILDCARD_SO_NO_OTHER_PROCESS_TAKES_THE_PORT,
       port: 0,
       fetch(req) {
         const path = new URL(req.url).pathname;
@@ -90,7 +73,7 @@ describe('getTeacherScheduleTool error handling (in process)', () => {
     Response.json({ PaginationResponse: { TotalResults: members.length }, StaffMembers: members });
 
   it('a persistent 5xx exhausts the retries and surfaces a readable error', async () => {
-    const { hits, client } = api(() => new Response('upstream down', { status: 503, statusText: 'Service Unavailable' }));
+    const { hits, client } = loopbackApi(() => new Response('upstream down', { status: 503, statusText: 'Service Unavailable' }));
 
     const error = await run(client).then(
       () => { throw new Error('expected the tool to fail'); },
@@ -100,20 +83,19 @@ describe('getTeacherScheduleTool error handling (in process)', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error.message).toBe('API Error: 503 - Service Unavailable');
     expectUserFriendly(error.message);
-    // First attempt plus maxRetries (3); the class lookup is never reached.
-    expect(hits.staff).toBe(4);
-    expect(hits.classes).toBe(0);
+    expect(hits.staff).toBe(FIRST_ATTEMPT_PLUS_THREE_RETRIES);
+    expect(hits.classes, 'the class lookup is never reached').toBe(0);
   });
 
   it('a 5xx carrying a Mindbody error body surfaces that message, not the Axios one', async () => {
-    const { client } = api(() =>
+    const { client } = loopbackApi(() =>
       Response.json({ Error: { Message: 'Internal failure', Code: 'InternalError' } }, { status: 500 })
     );
     await expect(run(client)).rejects.toThrow('Mindbody API Error: Internal failure (Code: InternalError)');
   });
 
   it('an empty staff list yields "Teacher not found", not a crash', async () => {
-    const { hits, client } = api(() => staffList([]));
+    const { hits, client } = loopbackApi(() => staffList([]));
     await expect(run(client, 'Nobody Here')).rejects.toThrow(
       'Teacher "Nobody Here" not found. Please check the spelling and try again.'
     );
@@ -122,14 +104,12 @@ describe('getTeacherScheduleTool error handling (in process)', () => {
   });
 
   it('a staff list without the teacher yields "Teacher not found"', async () => {
-    const { client } = api(() => staffList([ADA]));
+    const { client } = loopbackApi(() => staffList([ADA]));
     await expect(run(client, 'Grace Hopper')).rejects.toThrow('Teacher "Grace Hopper" not found');
   });
 
-  it('a 404 on the staff lookup is a readable error and is not retried', async () => {
-    // A 404 means the endpoint is missing, not that the teacher is: reporting
-    // "Teacher not found" here would hide a misconfigured MINDBODY_API_URL.
-    const { hits, client } = api(() => new Response('', { status: 404, statusText: 'Not Found' }));
+  it('a 404 on the staff lookup is a readable API error, not "Teacher not found" (which would hide a wrong MINDBODY_API_URL), and is not retried', async () => {
+    const { hits, client } = loopbackApi(() => new Response('', { status: 404, statusText: 'Not Found' }));
     const error = await run(client).catch((e: Error) => e);
     expect((error as Error).message).toBe('API Error: 404 - Not Found');
     expectUserFriendly((error as Error).message);
@@ -137,7 +117,7 @@ describe('getTeacherScheduleTool error handling (in process)', () => {
   });
 
   it('a 5xx on the first call and success on the second returns the schedule', async () => {
-    const { hits, client } = api((hit) =>
+    const { hits, client } = loopbackApi((hit) =>
       hit === 1 ? new Response('', { status: 502, statusText: 'Bad Gateway' }) : staffList([ADA])
     );
 
@@ -150,9 +130,7 @@ describe('getTeacherScheduleTool error handling (in process)', () => {
   });
 });
 
-// ── Layer 2: what the MCP caller receives ───────────────────────────────────
-
-describe('tool errors as the MCP caller sees them', () => {
+describe('layer 2 (issue #5): tool errors as the MCP caller sees them over STDIO', () => {
   const STAFF_PATH = '/public/v6/staff/staff';
   let stub: MindbodyStub;
   let scratchDir: string;
@@ -199,8 +177,7 @@ describe('tool errors as the MCP caller sees them', () => {
     const text = textOf(result);
     expect(text).toBe('Error: API Error: 503 - Service Unavailable');
     expectUserFriendly(text);
-    // The real retry schedule ran: first attempt plus three retries.
-    expect(stub.countTo(STAFF_PATH, 'GET')).toBe(4);
+    expect(stub.countTo(STAFF_PATH, 'GET')).toBe(FIRST_ATTEMPT_PLUS_THREE_RETRIES);
   }, 20_000);
 
   it('an unknown teacher comes back as an isError "not found" result, not a protocol error', async () => {

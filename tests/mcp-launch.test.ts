@@ -1,7 +1,3 @@
-/**
- * Offline tests for scripts/mcp-launch.ts. Ref files hold short fake op://
- * pointers; the runner captures every spawn, and no `op` binary is invoked.
- */
 import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -72,9 +68,8 @@ describe("reference files", () => {
     const parsed = parseRefFile(`# pointer file\n\n${SANDBOX_REFS}\nNOT_A_KEY=ignored\n`);
     expect(Object.keys(parsed).sort()).toEqual(["MINDBODY_API_KEY", "MINDBODY_SOURCE_NAME", "MINDBODY_SOURCE_PASSWORD"]);
     expect(parsed.MINDBODY_API_KEY).toBe("op://v/i/f");
-    // The quote is built indirectly so scripts/secret-scan.sh does not read this line as a hardcoded secret.
-    const quote = String.fromCharCode(34);
-    expect(parseRefFile(`MINDBODY_API_KEY=${quote}op://v/i/f${quote}`).MINDBODY_API_KEY).toBe("op://v/i/f");
+    const quoteHiddenFromSecretScan = String.fromCharCode(34);
+    expect(parseRefFile(`MINDBODY_API_KEY=${quoteHiddenFromSecretScan}op://v/i/f${quoteHiddenFromSecretScan}`).MINDBODY_API_KEY).toBe("op://v/i/f");
   });
 });
 
@@ -132,11 +127,10 @@ describe("op inject and the server plan", () => {
   });
 
   it("passes resolved values through without trimming or unquoting them", async () => {
-    // Built indirectly so scripts/secret-scan.sh does not read this as a hardcoded secret.
-    const value = [" ", String.fromCharCode(34), "a=b", String.fromCharCode(39), " "].join("");
-    const runner = recordingRunner([{ exitCode: 0, stdout: `MINDBODY_API_KEY=${value}\r\n`, stderr: "" }]);
+    const valueHiddenFromSecretScan = [" ", String.fromCharCode(34), "a=b", String.fromCharCode(39), " "].join("");
+    const runner = recordingRunner([{ exitCode: 0, stdout: `MINDBODY_API_KEY=${valueHiddenFromSecretScan}\r\n`, stderr: "" }]);
     const resolved = await resolveRefs(parseRefFile(SANDBOX_REFS), SAT, runner);
-    expect(resolved).toEqual({ MINDBODY_API_KEY: value });
+    expect(resolved).toEqual({ MINDBODY_API_KEY: valueHiddenFromSecretScan });
   });
 
   it("runs the profile entry under bun with the resolved values in the environment", () => {

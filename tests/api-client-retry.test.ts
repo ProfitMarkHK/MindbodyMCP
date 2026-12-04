@@ -1,12 +1,3 @@
-/**
- * Retry eligibility of `MindbodyApiClient.request` (src/api/client.ts).
- *
- * GETs are replayed on a lost response or a 5xx. A POST is never replayed: the
- * server may have applied it already (a checkout, a cancellation that emails the
- * client), Mindbody's v6 spec defines no idempotency key, and the caller has to
- * reconcile instead. Runs against loopback servers only; no Mindbody site is
- * contacted and no credentials are used.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { createServer as createTcpServer, type Server as TcpServer } from "node:net";
 import { MindbodyApiClient } from "../src/api/client.js";
@@ -18,7 +9,6 @@ const SAVED_ENV = {
 const savedGetAuthHeaders = mindbodyAuth.getAuthHeaders;
 
 beforeAll(() => {
-  // Auth is stubbed out: these cases test retries, not token issuing, and no token request is made.
   process.env.MINDBODY_API_KEY = "stub";
   mindbodyAuth.getAuthHeaders = async () => ({ "Api-Key": "stub" });
 });
@@ -39,7 +29,6 @@ afterEach(() => {
   }
 });
 
-/** An HTTP server that answers the n-th request (1-based) with `respond(n)`. */
 function httpServer(respond: (hit: number) => Response) {
   const state = { hits: 0 };
   const server = Bun.serve({ port: 0, fetch: () => respond(++state.hits) });
@@ -47,7 +36,6 @@ function httpServer(respond: (hit: number) => Response) {
   return { state, url: `http://127.0.0.1:${server.port}` };
 }
 
-/** A TCP server that accepts a request, reads it, then drops the socket: the response is lost. */
 async function droppingServer() {
   const state = { hits: 0 };
   const server = createTcpServer((socket) => {
@@ -92,7 +80,7 @@ describe("MindbodyApiClient.request — GET retry is unchanged", () => {
   });
 });
 
-describe("MindbodyApiClient.request — a POST is never blindly replayed", () => {
+describe("MindbodyApiClient.request — a POST is never blindly replayed (it may already have applied; v6 has no idempotency key)", () => {
   it("does not replay a POST the server applied before it returned 500", async () => {
     const applied: unknown[] = [];
     const server = Bun.serve({

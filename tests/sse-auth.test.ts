@@ -1,17 +1,3 @@
-/**
- * Inbound bearer auth for the SSE transport (issue #40).
- *
- * Two layers:
- *   - in-process: `src/sseAuth.ts` directly, including a spy on the wrapped
- *     request listener, which proves a rejected request never reaches the
- *     routes (and so never reaches the SSE transport);
- *   - subprocess: the real `src/index.ts` started with `--transport sse` on a
- *     free loopback port, driven over raw HTTP so the Host header can be set.
- *
- * The subprocess gets a clean-room env (`buildStubEnv`) pointing Mindbody at a
- * dead port, and runs in an empty scratch dir so the repo `.env` is never read.
- * No test here talks to Mindbody.
- */
 import { afterAll, beforeAll, describe, expect, it, mock } from 'bun:test';
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
@@ -29,14 +15,10 @@ import { buildStubEnv } from './support/mindbody-stub.js';
 
 const SERVER_ENTRY = resolve(__dirname, '../src/index.ts');
 const BUN_BINARY = process.execPath;
-// Random per run (and so not a literal the secret scan would flag), distinctive
-// enough that a leak into any output is unambiguous.
-const TOKEN = `tok-${randomBytes(16).toString('hex')}`;
-const WRONG_SAME_LENGTH = `tok-${'0'.repeat(TOKEN.length - 4)}`;
+const PER_RUN_RANDOM_TOKEN = `tok-${randomBytes(16).toString('hex')}`;
+const WRONG_SAME_LENGTH = `tok-${'0'.repeat(PER_RUN_RANDOM_TOKEN.length - 4)}`;
 const WRONG_OTHER_LENGTH = 'short';
-
-// ---------------------------------------------------------------------------
-// helpers
+const STDERR_PUMP_DRAIN_MS = 50;
 
 interface HttpResult {
   status: number;
@@ -44,11 +26,6 @@ interface HttpResult {
   body: string;
 }
 
-/**
- * One HTTP request over node:http (no proxy, Host header settable). A
- * `text/event-stream` response is read until the `endpoint` event arrives or
- * `streamMs` passes, then the connection is dropped.
- */
 function request(
   port: number,
   options: { method?: string; path: string; headers?: Record<string, string>; body?: string; streamMs?: number },
@@ -105,7 +82,6 @@ interface SpawnedServer {
   proc: ReturnType<typeof Bun.spawn>;
   stdout: () => string;
   stderr: () => string;
-  /** Resolves once stderr contains `pattern`, or rejects at `timeoutMs`. */
   waitFor: (pattern: string, timeoutMs?: number) => Promise<void>;
   stop: () => Promise<void>;
 }
@@ -161,48 +137,42 @@ afterAll(() => {
   rmSync(scratchDir, { recursive: true, force: true });
 });
 
-// ---------------------------------------------------------------------------
-// in-process
-
-describe('hasValidBearerToken', () => {
+describe('hasValidBearerToken (issue #40)', () => {
   it('accepts the exact token with the Bearer scheme, case-insensitively', () => {
-    expect(hasValidBearerToken(`Bearer ${TOKEN}`, TOKEN)).toBe(true);
-    expect(hasValidBearerToken(`bearer ${TOKEN}`, TOKEN)).toBe(true);
+    expect(hasValidBearerToken(`Bearer ${PER_RUN_RANDOM_TOKEN}`, PER_RUN_RANDOM_TOKEN)).toBe(true);
+    expect(hasValidBearerToken(`bearer ${PER_RUN_RANDOM_TOKEN}`, PER_RUN_RANDOM_TOKEN)).toBe(true);
   });
 
   it('rejects a missing header, another scheme and a bare token', () => {
-    expect(hasValidBearerToken(undefined, TOKEN)).toBe(false);
-    expect(hasValidBearerToken('', TOKEN)).toBe(false);
-    expect(hasValidBearerToken(`Basic ${TOKEN}`, TOKEN)).toBe(false);
-    expect(hasValidBearerToken(TOKEN, TOKEN)).toBe(false);
-    expect(hasValidBearerToken('Bearer ', TOKEN)).toBe(false);
+    expect(hasValidBearerToken(undefined, PER_RUN_RANDOM_TOKEN)).toBe(false);
+    expect(hasValidBearerToken('', PER_RUN_RANDOM_TOKEN)).toBe(false);
+    expect(hasValidBearerToken(`Basic ${PER_RUN_RANDOM_TOKEN}`, PER_RUN_RANDOM_TOKEN)).toBe(false);
+    expect(hasValidBearerToken(PER_RUN_RANDOM_TOKEN, PER_RUN_RANDOM_TOKEN)).toBe(false);
+    expect(hasValidBearerToken('Bearer ', PER_RUN_RANDOM_TOKEN)).toBe(false);
   });
 
-  it('parses a long whitespace-padded header in linear time', () => {
+  it('parses a long whitespace-padded header in linear time (the regex it replaced backtracked quadratically)', () => {
     const padding = '\t'.repeat(200_000);
     const started = performance.now();
-    expect(hasValidBearerToken(`bearer${padding}x`, TOKEN)).toBe(false);
-    expect(hasValidBearerToken(`bearer${padding}`, TOKEN)).toBe(false);
-    expect(hasValidBearerToken(`Bearer${padding}${TOKEN}${padding}`, TOKEN)).toBe(true);
-    expect(hasValidBearerToken(`Bearer ${' '.repeat(200_000)}${TOKEN}`, TOKEN)).toBe(true);
-    // The regex this replaced backtracked quadratically: ~200 ms on a failing
-    // match of 20,000 tabs, so seconds at this size.
+    expect(hasValidBearerToken(`bearer${padding}x`, PER_RUN_RANDOM_TOKEN)).toBe(false);
+    expect(hasValidBearerToken(`bearer${padding}`, PER_RUN_RANDOM_TOKEN)).toBe(false);
+    expect(hasValidBearerToken(`Bearer${padding}${PER_RUN_RANDOM_TOKEN}${padding}`, PER_RUN_RANDOM_TOKEN)).toBe(true);
+    expect(hasValidBearerToken(`Bearer ${' '.repeat(200_000)}${PER_RUN_RANDOM_TOKEN}`, PER_RUN_RANDOM_TOKEN)).toBe(true);
     expect(performance.now() - started).toBeLessThan(250);
   });
 
   it('rejects a scheme that only starts with Bearer', () => {
-    expect(hasValidBearerToken(`Bearerx ${TOKEN}`, TOKEN)).toBe(false);
-    expect(hasValidBearerToken(`Bearer${TOKEN}`, TOKEN)).toBe(false);
+    expect(hasValidBearerToken(`Bearerx ${PER_RUN_RANDOM_TOKEN}`, PER_RUN_RANDOM_TOKEN)).toBe(false);
+    expect(hasValidBearerToken(`Bearer${PER_RUN_RANDOM_TOKEN}`, PER_RUN_RANDOM_TOKEN)).toBe(false);
   });
 
   it('rejects a wrong token of the same length and of another length without throwing', () => {
-    expect(WRONG_SAME_LENGTH.length).toBe(TOKEN.length);
-    expect(() => hasValidBearerToken(`Bearer ${WRONG_SAME_LENGTH}`, TOKEN)).not.toThrow();
-    expect(hasValidBearerToken(`Bearer ${WRONG_SAME_LENGTH}`, TOKEN)).toBe(false);
-    expect(() => hasValidBearerToken(`Bearer ${WRONG_OTHER_LENGTH}`, TOKEN)).not.toThrow();
-    expect(hasValidBearerToken(`Bearer ${WRONG_OTHER_LENGTH}`, TOKEN)).toBe(false);
-    // Same character count, different byte length: the length check must use bytes.
-    expect(hasValidBearerToken(`Bearer ${'é'.repeat(TOKEN.length)}`, TOKEN)).toBe(false);
+    expect(WRONG_SAME_LENGTH.length).toBe(PER_RUN_RANDOM_TOKEN.length);
+    expect(() => hasValidBearerToken(`Bearer ${WRONG_SAME_LENGTH}`, PER_RUN_RANDOM_TOKEN)).not.toThrow();
+    expect(hasValidBearerToken(`Bearer ${WRONG_SAME_LENGTH}`, PER_RUN_RANDOM_TOKEN)).toBe(false);
+    expect(() => hasValidBearerToken(`Bearer ${WRONG_OTHER_LENGTH}`, PER_RUN_RANDOM_TOKEN)).not.toThrow();
+    expect(hasValidBearerToken(`Bearer ${WRONG_OTHER_LENGTH}`, PER_RUN_RANDOM_TOKEN)).toBe(false);
+    expect(hasValidBearerToken(`Bearer ${'é'.repeat(PER_RUN_RANDOM_TOKEN.length)}`, PER_RUN_RANDOM_TOKEN), 'same character count, different byte length: the length check must use bytes').toBe(false);
   });
 });
 
@@ -215,7 +185,7 @@ describe('resolveSseAuthToken', () => {
 
   it('returns the trimmed token off loopback, with no warning', () => {
     const warn = mock(() => {});
-    expect(resolveSseAuthToken('0.0.0.0', `  ${TOKEN}\n`, warn)).toBe(TOKEN);
+    expect(resolveSseAuthToken('0.0.0.0', `  ${PER_RUN_RANDOM_TOKEN}\n`, warn)).toBe(PER_RUN_RANDOM_TOKEN);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -237,7 +207,7 @@ describe('withBearerAuth (spy on the wrapped listener)', () => {
   });
 
   beforeAll(async () => {
-    server = http.createServer(withBearerAuth(TOKEN, next));
+    server = http.createServer(withBearerAuth(PER_RUN_RANDOM_TOKEN, next));
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
     port = (server.address() as net.AddressInfo).port;
   });
@@ -253,7 +223,7 @@ describe('withBearerAuth (spy on the wrapped listener)', () => {
       {},
       { Authorization: `Bearer ${WRONG_SAME_LENGTH}` },
       { Authorization: `Bearer ${WRONG_OTHER_LENGTH}` },
-      { Authorization: `Basic ${TOKEN}` },
+      { Authorization: `Basic ${PER_RUN_RANDOM_TOKEN}` },
     ]) {
       const res = await request(port, {
         method: 'POST',
@@ -263,14 +233,14 @@ describe('withBearerAuth (spy on the wrapped listener)', () => {
       });
       expect(res.status).toBe(401);
       expect(res.headers['www-authenticate']).toBe('Bearer');
-      expect(res.body).not.toContain(TOKEN);
+      expect(res.body).not.toContain(PER_RUN_RANDOM_TOKEN);
     }
     expect(next).not.toHaveBeenCalled();
   });
 
   it('passes the correct token, OPTIONS and GET /health through to the listener', async () => {
     next.mockClear();
-    expect((await request(port, { path: '/sse', headers: { Authorization: `Bearer ${TOKEN}` } })).status).toBe(299);
+    expect((await request(port, { path: '/sse', headers: { Authorization: `Bearer ${PER_RUN_RANDOM_TOKEN}` } })).status).toBe(299);
     expect((await request(port, { method: 'OPTIONS', path: '/sse' })).status).toBe(299);
     expect((await request(port, { path: '/health' })).status).toBe(299);
     expect(next).toHaveBeenCalledTimes(3);
@@ -289,9 +259,6 @@ describe('withBearerAuth (spy on the wrapped listener)', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// subprocess: the real server
-
 describe('SSE server off loopback without a token', () => {
   it.each([
     ['unset', undefined],
@@ -303,7 +270,7 @@ describe('SSE server off loopback without a token', () => {
     if (token !== undefined) env.MCP_AUTH_TOKEN = token;
     const server = spawnServer(['--transport', 'sse', '--host', '0.0.0.0', '--port', String(port)], env);
     const exitCode = await server.proc.exited;
-    await Bun.sleep(50); // let the stderr pump drain
+    await Bun.sleep(STDERR_PUMP_DRAIN_MS);
 
     expect(exitCode).not.toBe(0);
     expect(server.stderr()).toContain('MCP_AUTH_TOKEN');
@@ -316,7 +283,7 @@ describe('SSE server with MCP_AUTH_TOKEN set', () => {
   let server: SpawnedServer;
   let port: number;
   const bodies: string[] = [];
-  const auth = { Authorization: `Bearer ${TOKEN}` };
+  const auth = { Authorization: `Bearer ${PER_RUN_RANDOM_TOKEN}` };
   const call = async (options: Parameters<typeof request>[1]) => {
     const res = await request(port, options);
     bodies.push(res.body);
@@ -325,7 +292,7 @@ describe('SSE server with MCP_AUTH_TOKEN set', () => {
 
   beforeAll(async () => {
     port = await freePort();
-    server = spawnServer(['--transport', 'sse', '--host', '127.0.0.1', '--port', String(port)], { MCP_AUTH_TOKEN: TOKEN });
+    server = spawnServer(['--transport', 'sse', '--host', '127.0.0.1', '--port', String(port)], { MCP_AUTH_TOKEN: PER_RUN_RANDOM_TOKEN });
     await server.waitFor('listening on');
   }, 20_000);
 
@@ -336,7 +303,7 @@ describe('SSE server with MCP_AUTH_TOKEN set', () => {
   it('GET /sse without a token, with another scheme or with a wrong token gets 401 and no session', async () => {
     for (const headers of [
       {},
-      { Authorization: `Basic ${TOKEN}` },
+      { Authorization: `Basic ${PER_RUN_RANDOM_TOKEN}` },
       { Authorization: `Bearer ${WRONG_SAME_LENGTH}` },
       { Authorization: `Bearer ${WRONG_OTHER_LENGTH}` },
     ]) {
@@ -418,16 +385,15 @@ describe('SSE server with MCP_AUTH_TOKEN set', () => {
     const unauthenticated = await call({ path: '/sse', headers: { Host: 'evil.example' } });
     expect(unauthenticated.status).toBe(401);
     expect(unauthenticated.body).not.toContain('Host');
-    // Control: the same Host with the token is what the guard rejects.
     const authenticated = await call({ path: '/sse', headers: { ...auth, Host: 'evil.example' } });
-    expect(authenticated.status).toBe(403);
+    expect(authenticated.status, 'control: the same Host with the token is what the guard rejects').toBe(403);
   });
 
   it('never prints or returns the token', async () => {
     await Bun.sleep(50);
-    expect(server.stdout()).not.toContain(TOKEN);
-    expect(server.stderr()).not.toContain(TOKEN);
-    for (const body of bodies) expect(body).not.toContain(TOKEN);
+    expect(server.stdout()).not.toContain(PER_RUN_RANDOM_TOKEN);
+    expect(server.stderr()).not.toContain(PER_RUN_RANDOM_TOKEN);
+    for (const body of bodies) expect(body).not.toContain(PER_RUN_RANDOM_TOKEN);
     expect(bodies.length).toBeGreaterThan(10);
   });
 });

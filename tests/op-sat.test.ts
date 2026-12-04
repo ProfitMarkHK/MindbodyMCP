@@ -1,7 +1,3 @@
-/**
- * Offline tests for the local 1Password service-account-token (SAT) tooling.
- * All commands are captured by an injected runner: no OS store, op, or network.
- */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { join } from "node:path";
 import {

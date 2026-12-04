@@ -1,19 +1,3 @@
-/**
- * SSE message routing (issue #42): a message POSTed to `/sse?sessionId=<id>`
- * must reach the transport that owns that session, and only that one.
- *
- * Two layers:
- *   - in-process: `createSseRequestHandler` (`src/sseServer.ts`) on an
- *     ephemeral loopback port with a small MCP Server per connection, driven
- *     by the SDK's `SSEClientTransport` and by raw HTTP (so streams can be read
- *     event by event and the Host header set);
- *   - subprocess: the real `src/index.ts` with `--transport sse`, pointed at the
- *     local Mindbody stub, so `tools/list` can be compared with STDIO mode and
- *     one real tool call runs end to end.
- *
- * Both layers run with and without `MCP_AUTH_TOKEN`. No test here talks to
- * Mindbody or depends on a pre-started server.
- */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { randomBytes, randomUUID } from 'node:crypto';
 import http from 'node:http';
@@ -31,11 +15,9 @@ import { MindbodyStub, buildStubEnv } from './support/mindbody-stub.js';
 
 const SERVER_ENTRY = resolve(__dirname, '../src/index.ts');
 const BUN_BINARY = process.execPath;
-// Random per run, so not a literal the secret scan would flag.
-const TOKEN = `tok-${randomBytes(16).toString('hex')}`;
-
-// ---------------------------------------------------------------------------
-// helpers
+const NORMAL_CLOSE_OF_DESTROYED_STREAM = 'ECONNRESET';
+const MISROUTED_RESPONSE_GRACE_MS = 150;
+const PER_RUN_RANDOM_TOKEN = `tok-${randomBytes(16).toString('hex')}`;
 
 function freePort(): Promise<number> {
   return new Promise((done, fail) => {
@@ -58,7 +40,6 @@ interface PostResult {
   ms: number;
 }
 
-/** One POST over node:http; resolves when the response ends. */
 function post(
   port: number,
   path: string,
@@ -86,15 +67,15 @@ function post(
   });
 }
 
+type UntypedJsonRpc = Record<string, any>;
+
 interface RawStream {
   sessionId: string;
-  /** Every `message` event's parsed JSON-RPC payload, in arrival order. */
-  messages: Array<Record<string, any>>; // Record<string, any>: JSON-RPC read untyped
-  waitForMessage: (id: number, timeoutMs?: number) => Promise<Record<string, any>>;
+  messages: Array<UntypedJsonRpc>;
+  waitForMessage: (id: number, timeoutMs?: number) => Promise<UntypedJsonRpc>;
   close: () => Promise<void>;
 }
 
-/** Open `GET /sse` and read it event by event until closed. */
 function openRawStream(port: number, headers: Record<string, string> = {}): Promise<RawStream> {
   return new Promise((done, fail) => {
     const req = http.request({ host: '127.0.0.1', port, method: 'GET', path: '/sse', headers }, (res) => {
@@ -147,8 +128,7 @@ function openRawStream(port: number, headers: Record<string, string> = {}): Prom
       });
     });
     req.on('error', (error) => {
-      // A destroyed stream errors after it resolved; that is the normal close.
-      if ((error as NodeJS.ErrnoException).code !== 'ECONNRESET') fail(error);
+      if ((error as NodeJS.ErrnoException).code !== NORMAL_CLOSE_OF_DESTROYED_STREAM) fail(error);
     });
     req.end();
   });
@@ -170,13 +150,9 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 2_000): Promise<v
   }
 }
 
-// ---------------------------------------------------------------------------
-// in-process
-
 interface InProcessServer {
   port: number;
   handler: SseRequestHandler;
-  /** How many tools/call requests reached any Server built by the factory. */
   toolCalls: () => number;
   serversBuilt: () => Server[];
   stop: () => Promise<void>;
@@ -226,11 +202,11 @@ async function startInProcess(token: string | undefined): Promise<InProcessServe
   };
 }
 
-for (const token of [TOKEN, undefined]) {
+for (const token of [PER_RUN_RANDOM_TOKEN, undefined]) {
   const label = token ? 'with MCP_AUTH_TOKEN' : 'without a token (loopback)';
   const auth = authHeaders(token);
 
-  describe(`SSE routing in-process, ${label}`, () => {
+  describe(`SSE routing in-process (issue #42), ${label}`, () => {
     let server: InProcessServer;
 
     beforeAll(async () => {
@@ -281,8 +257,7 @@ for (const token of [TOKEN, undefined]) {
         });
         expect(res.status).toBe(202);
         await a.waitForMessage(11);
-        // Give a misrouted response every chance to arrive before asserting.
-        await Bun.sleep(150);
+        await Bun.sleep(MISROUTED_RESPONSE_GRACE_MS);
         expect(b.messages).toEqual([]);
       } finally {
         await a.close();
@@ -367,10 +342,7 @@ for (const token of [TOKEN, undefined]) {
   });
 }
 
-// ---------------------------------------------------------------------------
-// subprocess: the real server
-
-describe('SSE round trip against the real server and the Mindbody stub', () => {
+describe('SSE round trip (issue #42) against the real server and the Mindbody stub', () => {
   let stub: MindbodyStub;
   let scratchDir: string;
   let env: Record<string, string>;
@@ -381,7 +353,6 @@ describe('SSE round trip against the real server and the Mindbody stub', () => {
     stub = await MindbodyStub.start();
     env = buildStubEnv({ apiUrl: stub.apiUrl, scratchDir });
 
-    // Reference tool list: STDIO mode, same env.
     const stdio = new StdioClientTransport({ command: BUN_BINARY, args: ['run', SERVER_ENTRY], env, cwd: scratchDir, stderr: 'ignore' });
     const client = new Client({ name: 'sse-routing-stdio', version: '1.0.0' }, { capabilities: {} });
     await client.connect(stdio);
@@ -397,7 +368,7 @@ describe('SSE round trip against the real server and the Mindbody stub', () => {
     rmSync(scratchDir, { recursive: true, force: true });
   });
 
-  for (const token of [TOKEN, undefined]) {
+  for (const token of [PER_RUN_RANDOM_TOKEN, undefined]) {
     it(`${token ? 'with' : 'without'} MCP_AUTH_TOKEN: initialize, tools/list matching STDIO, and getLocations`, async () => {
       const port = await freePort();
       const proc = Bun.spawn(
@@ -436,7 +407,7 @@ describe('SSE round trip against the real server and the Mindbody stub', () => {
         } finally {
           await client.close();
         }
-        expect(stderr).not.toContain(TOKEN);
+        expect(stderr).not.toContain(PER_RUN_RANDOM_TOKEN);
       } finally {
         proc.kill();
         await proc.exited;

@@ -1,11 +1,3 @@
-/**
- * The web sign-in recovery script (`scripts/mb-web-login.ts`) is dev-only and needs a browser,
- * Mindbody and the sandbox credentials, so the flow itself is not exercised here. What is pinned
- * is the part that decides whether the password may be typed at all: the site identity read from
- * the sign-in URL, the decision that follows it, and the argument parsing. A regression in the
- * first two would type the sandbox source user's password into whichever business the launch page
- * happened to open. The two `runLogin` cases stop before a browser is launched.
- */
 import { describe, expect, it } from 'bun:test';
 import {
   isSignedInUrl,
@@ -16,19 +8,18 @@ import {
   siteFromSigninUrl,
 } from '../scripts/mb-web-login.js';
 
-/** The shape Mindbody redirects to: the authorize callback is one percent-encoded query value. */
-const SIGNIN_URL =
+const SIGNIN_URL_WITH_ENCODED_AUTHORIZE_CALLBACK =
   'https://signin.mindbodyonline.com/signin?ReturnUrl=%2Fconnect%2Fauthorize%2Fcallback%3Fclient_id%3DMindbody.Web.Clients' +
   '%26response_type%3Dcode%2520id_token%26redirect_uri%3Dhttps%253A%252F%252Fclients.mindbodyonline.com%252FIdentityLogin' +
   '%252FLogin%26subscriberId%3D-99%26staff%3DTrue%26response_mode%3Dform_post%26regionId%3D0';
 
 describe('siteFromSigninUrl', () => {
   it('reads the subscriberId out of the encoded ReturnUrl', () => {
-    expect(siteFromSigninUrl(SIGNIN_URL)).toBe('-99');
+    expect(siteFromSigninUrl(SIGNIN_URL_WITH_ENCODED_AUTHORIZE_CALLBACK)).toBe('-99');
   });
 
   it('reads a numeric production-style site ID unchanged', () => {
-    const url = SIGNIN_URL.replace('%3D-99', '%3D12345');
+    const url = SIGNIN_URL_WITH_ENCODED_AUTHORIZE_CALLBACK.replace('%3D-99', '%3D12345');
     expect(siteFromSigninUrl(url)).toBe('12345');
   });
 
@@ -54,7 +45,7 @@ describe('isSignedInUrl', () => {
   });
 
   it('refuses the sign-in page itself, a look-alike path and another host', () => {
-    expect(isSignedInUrl(SIGNIN_URL)).toBe(false);
+    expect(isSignedInUrl(SIGNIN_URL_WITH_ENCODED_AUTHORIZE_CALLBACK)).toBe(false);
     expect(isSignedInUrl('https://clients.mindbodyonline.com/ASP/login_sel_loc.aspX')).toBe(false);
     expect(isSignedInUrl('https://clients.mindbodyonline.com.evil.test/ASP/login_sel_loc.asp')).toBe(false);
     expect(isSignedInUrl('nonsense')).toBe(false);
@@ -81,7 +72,7 @@ describe('redact', () => {
   });
 });
 
-describe('maySignIn', () => {
+describe('maySignIn (a wrong yes types the sandbox password into whichever business opened)', () => {
   it('allows the sandbox site once the sign-in page names it', () => {
     expect(maySignIn('-99', '-99')).toBe(true);
   });
@@ -99,7 +90,7 @@ describe('maySignIn', () => {
   });
 });
 
-describe('runLogin', () => {
+describe('runLogin (both cases stop before a browser is launched)', () => {
   it('exits 2 before launching a browser when a variable is missing', async () => {
     const lines: string[] = [];
     const code = await runLogin({ env: {}, out: (line) => lines.push(line) });

@@ -1,10 +1,3 @@
-/**
- * Fail-closed user token (src/api/auth.ts, src/api/client.ts).
- *
- * A Mindbody call must never go out with the API key alone: the answer differs
- * from the user's own data set. These tests stub the token endpoint at the axios
- * layer, so no request leaves the process and no real credentials are used.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import axios from "axios";
 import { mindbodyAuth, MindbodyAuthError } from "../src/api/auth.js";
@@ -42,7 +35,7 @@ function refuseIssue(status: number, message: string) {
   };
 }
 
-describe("user token fail-close", () => {
+describe("user token fail-close: no call goes out with the API key alone", () => {
   let post: ReturnType<typeof issueSpy>;
 
   beforeEach(() => {

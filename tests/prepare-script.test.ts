@@ -1,18 +1,10 @@
-/**
- * The `prepare` script installs the pre-commit hook on `bun install`.
- *
- * It runs here under Bun's own shell (`--shell=bun`), which is what Windows
- * uses, so a shell construct it cannot parse fails on Linux CI too.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scripts } from "../package.json";
 
-// A git hook exports GIT_DIR and friends, and the pre-commit hook runs this
-// suite. Left in place, they would point `git config` at the real repository.
-const env = Object.fromEntries(
+const envWithoutGitHookVariables = Object.fromEntries(
   Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
 );
 
@@ -27,7 +19,7 @@ afterEach(() => {
 });
 
 function git(cwd: string, ...args: string[]) {
-  return Bun.spawnSync(["git", ...args], { cwd, env });
+  return Bun.spawnSync(["git", ...args], { cwd, env: envWithoutGitHookVariables });
 }
 
 function hooksPath(repo: string): string {
@@ -36,11 +28,11 @@ function hooksPath(repo: string): string {
 
 function runPrepare(dir: string) {
   writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { prepare: scripts.prepare } }));
-  const result = Bun.spawnSync([process.execPath, "run", "--shell=bun", "prepare"], { cwd: dir, env });
+  const result = Bun.spawnSync([process.execPath, "run", "--shell=bun", "prepare"], { cwd: dir, env: envWithoutGitHookVariables });
   return { exitCode: result.exitCode, stderr: result.stderr.toString() };
 }
 
-describe("prepare script", () => {
+describe("prepare script (run under Bun's own shell, as on Windows)", () => {
   test("sets core.hooksPath in a git checkout", () => {
     git(root, "init", "--quiet");
 

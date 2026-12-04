@@ -1,11 +1,3 @@
-/**
- * Sandbox launcher mapping (scripts/dev-sandbox.ts).
- *
- * The launcher gets its credentials from 1Password (via `op run`), never from a file. It must
- * reach only the sandbox: it always uses site -99, refuses an incoming MINDBODY_SITE_ID that
- * names another site (the signature of production references left in the shell), and refuses
- * to start without credentials.
- */
 import { describe, expect, it } from "bun:test";
 import { sandboxEnv } from "../scripts/dev-sandbox.js";
 import { SITE_RESTRICT_ENV } from "../src/utils/siteTime.js";

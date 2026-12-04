@@ -42,10 +42,9 @@ describe('Cloudflare Access JWT', () => {
   beforeAll(async () => {
     ({ publicKey, privateKey } = await generateKeyPair('RS256'));
     const jwk = { ...(await exportJWK(publicKey)), alg: 'RS256', kid: 'k256' };
-    // A trusted RS384 key too, so the only reason an RS384 token fails is the algorithm allowlist.
-    const pair384 = await generateKeyPair('RS384');
-    rs384Key = pair384.privateKey;
-    const jwk384 = { ...(await exportJWK(pair384.publicKey)), alg: 'RS384', kid: 'k384' };
+    const trustedRs384Pair = await generateKeyPair('RS384');
+    rs384Key = trustedRs384Pair.privateKey;
+    const jwk384 = { ...(await exportJWK(trustedRs384Pair.publicKey)), alg: 'RS384', kid: 'k384' };
     verify = createAccessJwtVerifier({ teamDomain: TEAM, aud: AUD, keys: createLocalJWKSet({ keys: [jwk, jwk384] }) });
     sign = (claims = { email: 'sam@studio.example' }, o = {}) => {
       const jwt = new SignJWT(claims)
@@ -252,7 +251,7 @@ describe('gracefulClose', () => {
   });
 
   it('cuts a request that outlives the grace period', async () => {
-    const server = trackConnections(http.createServer(() => { /* never answers */ }));
+    const server = trackConnections(http.createServer(function neverAnswers() {}));
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const port = (server.address() as AddressInfo).port;
     const inflight = fetch(`http://127.0.0.1:${port}/`).then(() => 'answered', () => 'cut');

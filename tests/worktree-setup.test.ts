@@ -1,9 +1,3 @@
-/**
- * Offline tests for scripts/worktree-setup.sh. Each test builds a throwaway main checkout
- * and a linked worktree in a temp directory, and runs the script with --no-install so no
- * dependencies are fetched. HOME is a temp directory, so the developer's global git
- * ignore file does not change the result.
- */
 import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

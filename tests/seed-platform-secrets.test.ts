@@ -1,7 +1,3 @@
-/**
- * Offline tests for the LOCAL platform-seeding tool. Every op/railway/az call
- * is captured by an injected runner; no platform CLI and no network is used.
- */
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,7 +44,6 @@ function recordingRunner(onCall?: (spec: CommandSpec) => void) {
     run(spec: CommandSpec): CommandResult {
       calls.push(spec);
       onCall?.(spec);
-      // op inject: answer every template placeholder with the fake value.
       if (spec.command === "op") return { exitCode: 0, stdout: readFileSync(spec.args[2], "utf8").replace(/\{\{.*\}\}/g, SAT), stderr: "" };
       return { exitCode: 0, stdout: spec.command === "security" ? SAT : "", stderr: "" };
     },

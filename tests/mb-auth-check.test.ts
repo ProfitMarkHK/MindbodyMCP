@@ -5,7 +5,6 @@ import { parseArgs, runProbe } from '../scripts/mb-auth-check.ts';
 
 type Reply = { status: number; data?: unknown };
 
-/** A fake Mindbody answering raw HTTP by `METHOD path`. Records each call so a test can see what ran. */
 function fakeMindbody(replies: Record<string, Reply>) {
   const calls: string[] = [];
   const adapter: AxiosAdapter = async (config) => {
@@ -18,7 +17,6 @@ function fakeMindbody(replies: Record<string, Reply>) {
   return { http, calls };
 }
 
-/** The server's client stand-in: `/client/clients` answers with the rows given, and records each search. */
 function fakeServerClient(rows: Array<{ Id: number }>) {
   const searches: Array<{ url: string; params: unknown }> = [];
   const client: IMindbodyClient = {
@@ -61,9 +59,7 @@ describe('mb-auth-check probe', () => {
     expect(searches).toHaveLength(1);
     expect(searches[0]?.url).toBe('/client/clients');
     const searchParams = searches[0]?.params as { SearchText?: string } | undefined;
-    // One name part: a full "Ada Lovelace" SearchText returned zero rows on the sandbox even
-    // with a valid token (observed 2026-12-01), so the probe must not use the full name.
-    expect(searchParams?.SearchText).toBe('Ada');
+    expect(searchParams?.SearchText, 'one name part: a full name returned zero rows on the sandbox (docs/beta-smoke.md)').toBe('Ada');
     expect(searchParams?.SearchText).not.toContain(' ');
     expect(lines.filter((line) => line.startsWith('ok'))).toHaveLength(5);
     const text = lines.join('\n');

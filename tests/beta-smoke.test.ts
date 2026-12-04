@@ -35,7 +35,6 @@ interface Call {
   args?: Record<string, unknown>;
 }
 
-/** A fake successful session; the by-ID and by-name reads answer separately. */
 function successSession() {
   const calls: Call[] = [];
   const session: SmokeSession = {
