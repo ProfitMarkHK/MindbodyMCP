@@ -519,6 +519,9 @@ and not needed" from "forgotten":
     credential.", anything else → `[FAIL] Secret scan could not complete`,
     because a *broken* scan must not pass silently. It prints `[PASS]`/`[FAIL]`
     and exits non-zero on failure.
+    A test fixture that needs a credential-shaped name with a fake value writes it
+    as a computed key (`["MINDBODY_API_KEY"]: "…"`): the pattern wants the name
+    directly followed by `:` or `=` and a quoted value, so that shape is not a hit.
   - **Current result: passes.** `bash scripts/secret-scan.sh` run from the repo root
     exits 0 with `[PASS] No hardcoded secrets found`, after printing the one nested
     worktree it excludes, `fix-sandbox-observed-behaviour/` (checked 2026-10-18).

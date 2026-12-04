@@ -1,8 +1,3 @@
-/**
- * Offline tests for the live E2E wrapper. No 1Password binary, OS store, token
- * or Mindbody endpoint is touched: every command is captured by a fake runner,
- * and the ref files hold fake `op://` pointers.
- */
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -29,14 +24,12 @@ import {
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SAT = "ops_fake";
 
-// Computed keys keep these fixtures out of scripts/secret-scan.sh.
 const FAKE = {
   ["MINDBODY_TEST_API_KEY"]: "sandbox-api-key",
   ["MINDBODY_TEST_SOURCE_NAME"]: "sandbox-source",
   ["MINDBODY_TEST_SOURCE_PASSWORD"]: "sandbox-password",
 };
-// Extra keys prove only the three missing ones are injected.
-const REFS = [
+const REFS_WITH_SITE_AND_URL_EXTRAS = [
   "MINDBODY_API_KEY=op://vault/item/api",
   "MINDBODY_SOURCE_NAME=op://vault/item/source",
   "MINDBODY_SOURCE_PASSWORD=op://vault/item/password",
@@ -53,6 +46,11 @@ const TWO_RESOLVED = [
   "MINDBODY_SOURCE_PASSWORD=sandbox-password",
 ].join("\n");
 
+function readInjectTemplateBeforeLauncherDeletesIt(spec: CommandSpec): string {
+  const inFilePath = spec.args[2];
+  return readFileSync(inFilePath, "utf8");
+}
+
 function recordingRunner(results: CommandResult[] = []) {
   const calls: CommandSpec[] = [];
   const templates: string[] = [];
@@ -61,9 +59,7 @@ function recordingRunner(results: CommandResult[] = []) {
     templates,
     run(spec: CommandSpec): CommandResult {
       calls.push(spec);
-      // op inject reads its template from the --in-file path, which the launcher
-      // deletes immediately after the call.
-      if (spec.command === "op") templates.push(readFileSync(spec.args[2], "utf8"));
+      if (spec.command === "op") templates.push(readInjectTemplateBeforeLauncherDeletesIt(spec));
       return results.shift() ?? { exitCode: 0, stdout: "", stderr: "" };
     },
   };
@@ -102,7 +98,7 @@ function makeContext(
   } as TestContext;
 }
 
-function writeSandboxRefs(home: string, text = REFS): void {
+function writeSandboxRefs(home: string, text = REFS_WITH_SITE_AND_URL_EXTRAS): void {
   const dir = join(home, ".config", "mindbody");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "sandbox.env"), text);
@@ -159,9 +155,8 @@ describe("argument parsing and help", () => {
     expect(runner.calls).toHaveLength(0);
   });
 
-  // Windows has no guaranteed bash on PATH; the TypeScript entry point is the
-  // documented direct command there.
-  (process.platform === "win32" ? it.skip : it)("the shell entry point itself exits 2 for --save (AC1)", () => {
+  const itWhereBashIsOnPath = process.platform === "win32" ? it.skip : it;
+  itWhereBashIsOnPath("the shell entry point itself exits 2 for --save (AC1)", () => {
     const result = spawnSync("bash", ["scripts/live-e2e.sh", "--save"], {
       cwd: REPO_ROOT,
       encoding: "utf8",
@@ -178,7 +173,6 @@ describe("skip and site guards", () => {
       const legacy = new Set(legacyCredentialPaths(env, "/home/tester"));
       const runner = recordingRunner();
       const ctx = makeContext("/home/tester", env, runner, {
-        // Only the local legacy-file existence check is allowed on a skip.
         fileExists: (path) => {
           if (legacy.has(path)) return false;
           throw new Error("non-legacy file access during a skip");
@@ -253,7 +247,6 @@ describe("1Password resolution", () => {
     const home = mkdtempSync(join(tmpdir(), "live-e2e-home-"));
     try {
       writeSandboxRefs(home);
-      // A prod ref file exists and the environment asks for it; neither may be used.
       writeFileSync(join(home, ".config", "mindbody", "prod.env"), "MINDBODY_API_KEY=op://prod/item/api\n");
       const runner = recordingRunner([
         { exitCode: 0, stdout: `${SAT}\n`, stderr: "" },
@@ -285,12 +278,11 @@ describe("1Password resolution", () => {
       expect(runner.calls[0].args).toContain("mindbody-sandbox");
       expect(runner.calls[0].args).not.toContain("mindbody-prod");
       expect(runner.calls[1].args).toEqual(["inject", "--in-file", runner.calls[1].args[2]]);
-      // Exactly the three missing keys: no site-id or api-url reference leaked in.
-      expect(runner.templates[0]).toBe(
+      const onlyTheThreeMissingKeys =
         "MINDBODY_API_KEY={{ op://vault/item/api }}\n" +
-          "MINDBODY_SOURCE_NAME={{ op://vault/item/source }}\n" +
-          "MINDBODY_SOURCE_PASSWORD={{ op://vault/item/password }}\n"
-      );
+        "MINDBODY_SOURCE_NAME={{ op://vault/item/source }}\n" +
+        "MINDBODY_SOURCE_PASSWORD={{ op://vault/item/password }}\n";
+      expect(runner.templates[0]).toBe(onlyTheThreeMissingKeys);
       expect(runner.calls[1].input).toBeUndefined();
       expect(runner.calls[1].env).toEqual({ [SAT_ENV_VAR]: SAT });
 

@@ -1,12 +1,3 @@
-/**
- * Isolation rules for the opt-in live E2E tier (tests/live/live-config.ts).
- *
- * The live tier writes records against a real Mindbody environment, so the two
- * properties that keep it away from production credentials are asserted here
- * without a network: it never reads the server's `MINDBODY_*` namespace, and the
- * spawned server gets an environment built from the resolved test values rather
- * than a copy of the parent's.
- */
 import { describe, expect, it } from "bun:test";
 import {
   buildLiveChildEnv,
@@ -15,9 +6,6 @@ import {
   type LiveConfig,
 } from "./live/live-config.js";
 
-// Computed keys keep this fixture out of scripts/secret-scan.sh: its pattern
-// matches an uppercase credential-shaped name directly followed by a quoted
-// value, and `["MINDBODY_API_KEY"]: "…"` is not that shape.
 const PRODUCTION = {
   ["MINDBODY_API_KEY"]: "production-api-key",
   ["MINDBODY_SITE_ID"]: "123456",

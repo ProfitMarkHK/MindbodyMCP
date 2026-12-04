@@ -122,6 +122,8 @@ All credentials are read from a **separate namespace**, never from `MINDBODY_*`:
 
 `bunfig.toml` sets `dotenv = true`, so a bare `bun test` loads the repo's `.env` into `process.env`. If this tier inherited a live credential from an env file or from the shell, it would create clients and appointments inside somebody's live account on the first run anyone made. A separate namespace makes that impossible rather than merely unlikely; the wrapper additionally runs both itself and the test child with `--no-env-file`, so a plaintext `.env` is not a credential path here.
 
+The spawned server's environment is built by `buildLiveChildEnv` from the resolved `MINDBODY_TEST_*` values, not copied from the parent, and its cwd and `HOME` are an empty scratch directory. Proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, either case) are the one deliberate inheritance: unlike the hermetic suite, which points them at a dead port, this tier must reach the real internet and may need a corporate proxy. `SKIP_LIVE_E2E` is checked before the credentials and the SiteId, so an opted-out run prints no diagnostics about either.
+
 Keep the live credentials in your shell environment, or in the sandbox 1Password item behind `~/.config/mindbody/sandbox.env` (see [`docs/SECRETS.md`](../../docs/SECRETS.md)). The wrapper resolves them into `MINDBODY_TEST_*` at run time; there is no saved credentials file. `.env.example` lists the names as **commented-out, empty** entries for reference, and never a value.
 
 ### Required Mindbody parameters are discovered, never hardcoded
