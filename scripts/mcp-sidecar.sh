@@ -87,20 +87,24 @@ healthy() { curl -fsS --max-time 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>
 
 port_owner_pid() {
   if command -v lsof >/dev/null 2>&1; then
+    # lsof exits 1 when nothing listens on the port. No listener means no stale owner.
     lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null || true
   fi
 }
 
 kill_tree() {
   local pid="$1" child
+  # pgrep exits 1 when the process has no children. That is the normal leaf case.
   for child in $(pgrep -P "$pid" 2>/dev/null || true); do
     kill_tree "$child"
   done
+  # The process may already have exited, which is what a stop wants.
   kill "$pid" 2>/dev/null || true
 }
 
 is_this_profiles_sidecar_by_command_line() {
   local args
+  # ps fails when the pid has already gone. An empty command line then fails the match below.
   args="$(ps -o args= -p "$1" 2>/dev/null || true)"
   case "$args" in
     *"$ENTRY"*"--transport http"*) return 0 ;;
@@ -161,6 +165,7 @@ EOF
   exit 0
 fi
 
+# port_owner_pid returns non-zero when nothing holds the port. That means no stale owner.
 stale="$(port_owner_pid || true)"
 if [ -n "${stale:-}" ]; then
   echo "Port $PORT is held by pid $(echo $stale) but /health does not answer." >&2
@@ -213,6 +218,7 @@ echo "Starting sidecar in the background. Unlock 1Password when prompted."
 nohup op "${OP_ARGS[@]}" >>"$LOG_OUT" 2>>"$LOG_ERR" &
 PID=$!
 echo "$PID" >"$PID_FILE"
+# disown is best effort: if it fails the job stays attached to this shell, and the PID file still records it.
 disown "$PID" 2>/dev/null || true
 
 elapsed=0

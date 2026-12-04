@@ -7,7 +7,7 @@ of these documents.
 
 | Document | What it holds |
 |---|---|
-| [`CLAUDE.md`](../../CLAUDE.md) | Every tool, its parameters, guards and return shape. |
+| [`CLAUDE.md`](../../Claude.md) | Every tool, its parameters, guards and return shape. |
 | [`docs/API.md`](../API.md) | Field references, the appointment status table, the pricing map, and the deliberate deviations from the Mindbody spec with the rules for adding one. |
 | [`docs/mindbody-spec-discrepancies.md`](../mindbody-spec-discrepancies.md) | The evidence behind every finding: request, status and response, by id (C-n, D-n, E-n, F-n). |
 | [`docs/beta-smoke.md`](../beta-smoke.md) | The beta deployment model and the read-only sandbox smoke. |

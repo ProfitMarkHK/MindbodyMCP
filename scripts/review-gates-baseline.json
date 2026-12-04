@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "gate": "G2",
+      "key": "link|AGENTS.md|../AGENTS.md#bounded-review-loops",
+      "finding": "83",
+      "reason": "Points at ../AGENTS.md, which is outside this repo, and no bounded-review-loops anchor exists in this file. The intended target needs the owner to choose it."
+    },
+    {
+      "gate": "G22",
+      "key": "files|CLAUDE.md",
+      "finding": "83",
+      "reason": "package.json files names CLAUDE.md, but the tracked file is Claude.md. A macOS pack includes Claude.md and an exact-case pack does not, so whether the package ships it is a publish-content decision for the owner."
+    }
+  ]
+}
