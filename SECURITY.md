@@ -50,6 +50,10 @@ When using Mindbody MCP:
 7. **Rotate credentials**: Regularly rotate your Mindbody API credentials
 8. **Limit permissions**: Use the principle of least privilege for API access
 
+## Design decisions
+
+- **Ownership checks do not reveal the owner.** `updateAppointment`, `cancelAppointments`, `checkoutShoppingCart` (`appointmentIds`) and `cancelEnrollmentVisits` read the record as the requested client sees it. A record that belongs to another client, or whose owner cannot be read, is reported exactly like one that does not exist ("not found for this client"), so a guessed ID cannot be used to discover whose it is. Pinned by the "another client's appointment ... without naming the owner" tests in `tests/appointmentManagement.test.ts` and "treats a visit owned by another client exactly like a missing one" in `tests/enrollmentManagement.test.ts`.
+
 ## Disclosure Policy
 
 When we receive a security bug report, we will:

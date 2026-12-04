@@ -11,12 +11,6 @@ import {
 } from '../utils/siteTime.js';
 import { lateCancelConfig, lateCancelConfigRefusal, lateCancelRefusalFor, positiveIdOrUndefined, type LateCancelConfig } from '../utils/lateCancel.js';
 
-/**
- * The name on an embedded `AppointmentStaff`: `DisplayName` if present, else
- * first and last name joined. `AppointmentStaff` documents only `Id`,
- * `FirstName`, `LastName` and `DisplayName`, so anything else is undefined —
- * never an empty string, which would read as a name the API gave us.
- */
 function appointmentStaffName(staff: any): string | undefined {
   const displayName = typeof staff?.DisplayName === 'string' ? staff.DisplayName.trim() : '';
   if (displayName !== '') return displayName;
@@ -26,11 +20,11 @@ function appointmentStaffName(staff: any): string | undefined {
   return joined === '' ? undefined : joined;
 }
 
-/**
- * A name index for `idField`, read only when at least one row carries a usable
- * id for it. Keeps a read that needs no cross-reference from paying for one.
- */
-async function lazyNames(
+function isPresentButNotBoolean(value: unknown): boolean {
+  return value !== undefined && typeof value !== 'boolean';
+}
+
+async function namesIfAnyRowHasId(
   rows: any[],
   idField: string,
   load: () => Promise<Map<number, string>>
@@ -42,18 +36,6 @@ async function lazyNames(
   return needed ? load() : new Map<number, string>();
 }
 
-// Get appointments
-/**
- * Appointments for the given staff and date range.
- *
- * `GET /appointment/staffappointments` returns `Appointment` rows, which carry
- * only `ClientId`: the client name, email and phone are not returned by this
- * endpoint and are deliberately absent from this result — join `clientId`
- * through `GET /client/clients` if they are needed. `sessionTypeName` and
- * `locationName` are resolved from `SessionTypeId`/`LocationId` against the
- * cached `/site/sessiontypes` and `/site/locations` catalogues, and are
- * undefined when the catalogue does not contain that id.
- */
 export async function getStaffAppointmentsTool(
   staffIds: number[],
   locationIds?: number[],
@@ -96,21 +78,14 @@ export async function getStaffAppointmentsTool(
       StartDate: dates.start,
       EndDate: dates.end,
       AppointmentIds: appointmentIds,
-      // The spec defines a single `request.clientId`, not a list.
       ClientId: clientId,
     },
     'Appointments'
   );
 
-  // `Appointment` has no `SessionType`/`Location` object to read a name from, so
-  // both names come from the cached catalogues (fail-open: a failed catalogue read
-  // leaves the names undefined and the ids intact). Each catalogue is fetched
-  // ONLY when some row actually carries the id it would resolve, so a call whose
-  // rows have no SessionTypeId or no LocationId costs exactly the one request it
-  // always did.
   const [sessionTypes, locations] = await Promise.all([
-    lazyNames(appointmentRows, 'SessionTypeId', () => sessionTypeNames(client, cache)),
-    lazyNames(appointmentRows, 'LocationId', () => locationNames(client, cache)),
+    namesIfAnyRowHasId(appointmentRows, 'SessionTypeId', () => sessionTypeNames(client, cache)),
+    namesIfAnyRowHasId(appointmentRows, 'LocationId', () => locationNames(client, cache)),
   ]);
 
   const appointments = appointmentRows.map((apt: any) => ({
@@ -129,7 +104,6 @@ export async function getStaffAppointmentsTool(
     staffRequested: apt.StaffRequested,
     providerId: apt.ProviderId,
     duration: apt.Duration,
-    // `Appointment` has no `Confirmed` flag; confirmation is the status.
     confirmed: apt.Status === 'Confirmed',
     firstAppointment: apt.FirstAppointment,
     resources: apt.Resources?.map((r: any) => ({ id: r.Id, name: r.Name })),
@@ -141,9 +115,6 @@ export async function getStaffAppointmentsTool(
   };
 }
 
-// Add appointment. `test: true` sends Test and returns a dry-run result with no
-// appointment. Test is documented on AddAppointmentRequest in docs/openapi.json
-// and was observed on -99 (E-6).
 export async function addAppointmentTool(
   clientId: string,
   staffId: number,
@@ -153,9 +124,7 @@ export async function addAppointmentTool(
   resourceIds?: number[],
   notes?: string,
   staffRequested?: boolean,
-  // Accepted for backward compatibility and ignored: `ExecutePayment` is not a
-  // field of AddAppointmentRequest in docs/openapi.json.
-  _executePayment?: boolean,
+  _ignoredExecutePayment?: boolean,
   sendEmail?: boolean,
   applyPayment?: boolean,
   test?: boolean,
@@ -175,9 +144,7 @@ export async function addAppointmentTool(
   };
   message: string;
 }> {
-  // MCP arguments are untyped at runtime. A truthy string would otherwise read
-  // as a dry run to the caller while Mindbody committed the booking.
-  if (test !== undefined && typeof test !== 'boolean') {
+  if (isPresentButNotBoolean(test)) {
     return { success: false, message: `test ${JSON.stringify(test)} is not a boolean` };
   }
   if (test === true && sendEmail === true) {
@@ -210,8 +177,6 @@ export async function addAppointmentTool(
       };
     }
 
-    // The returned `Appointment` carries no `SessionType`/`Location` object, only
-    // their ids, so the ids are what this result reports.
     return {
       success: true,
       appointment: {
@@ -234,24 +199,12 @@ export async function addAppointmentTool(
   }
 }
 
-// Appointment ownership verification
-//
-// updateAppointment, cancelAppointments and checkoutShoppingCart (appointmentIds)
-// all act on appointments that must belong to ONE client, so they share one
-// lookup and one comparison. A row whose
-// owner cannot be read, or whose owner is not the requested client, is reported
-// exactly as a row that was never returned, so a guessed appointment id cannot
-// be used to discover whose an appointment is.
-
-/** How far the shared lookup reaches into the past, in site-calendar days. */
 export const OWNERSHIP_LOOKBACK_DAYS = 365;
-/** How far the shared lookup reaches into the future, in site-calendar days. */
 const OWNERSHIP_LOOKAHEAD_DAYS = 365 * 2;
 
 const NOT_FOUND_FOR_CLIENT = 'not found for this client';
 const AMBIGUOUS_LOOKUP = 'appointment returned more than once by lookup; refusing ambiguous data';
 
-/** One discriminated shape, so `if (!result.ok)` narrows for the compiler too. */
 interface OwnershipLookup {
   ok: boolean;
   timeZone?: string;
@@ -260,12 +213,6 @@ interface OwnershipLookup {
   reason?: string;
 }
 
-/**
- * Read the appointments with these ids AS THIS CLIENT sees them, together with
- * the site's IANA zone, which is what any timing guard has to be judged in.
- * Fails closed: without the zone the caller cannot decide a timing guard, so the
- * failure is reported rather than guessed.
- */
 export async function lookupAppointmentsForClient(
   client: IMindbodyClient,
   cache: SimpleCache,
@@ -291,7 +238,6 @@ export async function lookupAppointmentsForClient(
       '/appointment/staffappointments',
       {
         AppointmentIds: appointmentIds,
-        // The spec defines a single `request.clientId`, not a list.
         ClientId: clientId,
         StartDate: siteDateStringPlusDays(now, timeZone, -lookbackDays),
         EndDate: siteDateStringPlusDays(now, timeZone, OWNERSHIP_LOOKAHEAD_DAYS),
@@ -308,7 +254,6 @@ export async function lookupAppointmentsForClient(
   }
 }
 
-/** The single row for `appointmentId` when it is unambiguously this client's. */
 export function ownedAppointmentRow(
   rows: any[],
   appointmentId: number,
@@ -321,7 +266,6 @@ export function ownedAppointmentRow(
   const row = matches[0];
   const rowClientId = row.ClientId ?? row.Client?.Id;
   if (rowClientId === undefined || rowClientId === null || String(rowClientId) !== clientId) {
-    // Never reveal which client owns it; a mismatch looks exactly like "missing".
     return { reason: NOT_FOUND_FOR_CLIENT };
   }
   return { row };
@@ -454,7 +398,7 @@ export async function updateAppointmentTool(
   notes?: string,
   // Accepted for backward compatibility and ignored: `ExecutePayment` is not a
   // field of UpdateAppointmentRequest in docs/openapi.json.
-  _executePayment?: boolean,
+  _ignoredExecutePayment?: boolean,
   sendEmail?: boolean,
   applyPayment?: boolean,
   execute?: UpdateAppointmentExecute,
@@ -817,7 +761,6 @@ export async function cancelAppointmentsTool(
   };
 }
 
-// Get bookable items (services available for appointment booking)
 export async function getBookableItemsTool(
   sessionTypeIds: number[],
   locationIds?: number[],
@@ -855,7 +798,6 @@ export async function getBookableItemsTool(
       EndDate: dates.end,
       AppointmentId: appointmentId,
     },
-    // GetBookableItemsResponse documents exactly one list key, `Availabilities`.
     'Availabilities'
   );
 
@@ -879,20 +821,6 @@ export async function getBookableItemsTool(
   };
 }
 
-// Get active session times: the start-time increments at which sessions can be
-// scheduled (business hours), not bookable availability (see getBookableItems).
-// GET /appointment/activesessiontimes returns plain "HH:MM:SS" strings in
-// `ActiveSessionTimes`, plus a per-session-type breakdown in
-// `SessionTypeActiveSessionTimes` (documented in GetActiveSessionTimesResponse).
-//
-// The endpoint is paginated. Pages are walked over `ActiveSessionTimes`; the
-// per-session-type breakdown rides along on every page, so it is merged across
-// pages by SessionTypeId (first-seen order, each type's times de-duplicated)
-// rather than read from page one only.
-//
-// There is no day-of-week filter: the endpoint documents only `scheduleType`,
-// `sessionTypeIds`, `startTime` and `endTime`, and the sandbox ignores any other
-// name, so this tool takes no `days` argument.
 export async function getActiveSessionTimesTool(
   scheduleType?: 'All' | 'Class' | 'Enrollment' | 'Appointment',
   sessionTypeIds?: number[],
@@ -917,14 +845,7 @@ export async function getActiveSessionTimesTool(
     'ActiveSessionTimes',
     undefined,
     {
-      onPage: (page) => {
-        const groups = Array.isArray(page?.SessionTypeActiveSessionTimes) ? page.SessionTypeActiveSessionTimes : [];
-        for (const entry of groups) {
-          const times = merged.get(entry?.SessionTypeId) ?? new Set<string>();
-          for (const time of toTimeStrings(entry?.ActiveSessionTimes)) times.add(time);
-          merged.set(entry?.SessionTypeId, times);
-        }
-      },
+      onPage: (page) => mergeSessionTypeTimes(merged, page),
     }
   );
 
@@ -941,11 +862,19 @@ export async function getActiveSessionTimesTool(
   };
 }
 
+function mergeSessionTypeTimes(merged: Map<unknown, Set<string>>, page: any): void {
+  const groups = Array.isArray(page?.SessionTypeActiveSessionTimes) ? page.SessionTypeActiveSessionTimes : [];
+  for (const entry of groups) {
+    const times = merged.get(entry?.SessionTypeId) ?? new Set<string>();
+    for (const time of toTimeStrings(entry?.ActiveSessionTimes)) times.add(time);
+    merged.set(entry?.SessionTypeId, times);
+  }
+}
+
 function toTimeStrings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((time): time is string => typeof time === 'string') : [];
 }
 
-// Get schedule items (appointments in a schedule)
 export async function getScheduleItemsTool(
   locationIds?: number[],
   staffIds?: number[],
@@ -1003,19 +932,12 @@ export async function getScheduleItemsTool(
     'StaffMembers'
   );
 
-  // `Appointment` rows carry `SessionTypeId`/`LocationId` but no `SessionType` or
-  // `Location` object, so the names come from the cached catalogues (fail-open: a
-  // failed catalogue read leaves the names undefined and the ids intact). Read
-  // lazily, so a window with no appointments costs no extra requests.
   const nestedAppointments = scheduleRows.flatMap((member: any) => member.Appointments ?? []);
   const [sessionTypes, locations] = await Promise.all([
-    lazyNames(nestedAppointments, 'SessionTypeId', () => sessionTypeNames(client, cache)),
-    lazyNames(nestedAppointments, 'LocationId', () => locationNames(client, cache)),
+    namesIfAnyRowHasId(nestedAppointments, 'SessionTypeId', () => sessionTypeNames(client, cache)),
+    namesIfAnyRowHasId(nestedAppointments, 'LocationId', () => locationNames(client, cache)),
   ]);
 
-  // The three lists are separate in the spec's model (`Staff.Appointments`,
-  // `Staff.Availabilities`, `Staff.Unavailabilities`), so they stay separate here
-  // rather than being flattened into one row type.
   const appointments = scheduleRows.flatMap((member: any) =>
     (member.Appointments ?? []).map((apt: any) => ({
       id: apt.Id,
