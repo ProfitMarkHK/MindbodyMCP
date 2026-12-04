@@ -4,27 +4,8 @@ import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { runWithCacheScope, sharedLoginScope, type CacheScope } from './cache/scope.js';
 
-/**
- * Streamable HTTP transport for hosted use (Railway etc.), stateless: every POST
- * to /mcp gets its own Server and transport, so concurrent clients share nothing
- * and the process can restart or scale without a session map.
- *
- * Every client acts as the studio's one Mindbody login (shared studio key), so
- * access is gated by a Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`):
- * Cloudflare does the Google Workspace sign-in and the MCP OAuth flow at its edge
- * (Access "Managed OAuth"); this server only verifies the JWT it forwards. There
- * is deliberately no other credential type.
- */
-
 export type AccessJwtVerifier = (jwt: string | undefined) => Promise<string | undefined>;
 
-/**
- * Verifier for the JWT Cloudflare Access adds to requests it has authenticated.
- * `teamDomain` is `<team>.cloudflareaccess.com`; `aud` is the application's AUD tag.
- * Returns who the token is for (email, else the service token's `common_name`,
- * else `sub`) when valid, otherwise undefined. `keys` is injectable for tests; by
- * default Cloudflare's JWKS is fetched lazily and cached.
- */
 export function createAccessJwtVerifier(opts: { teamDomain: string; aud: string; keys?: JWTVerifyGetKey }): AccessJwtVerifier {
   const issuer = `https://${opts.teamDomain}`;
   const keys = opts.keys ?? createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`));
@@ -37,10 +18,8 @@ export function createAccessJwtVerifier(opts: { teamDomain: string; aud: string;
         algorithms: ['RS256'],
         requiredClaims: ['exp'],
       });
-      // `||`, not `??`: a service-token JWT has an empty `sub` and no email.
       return String(payload.email || payload.common_name || payload.sub || 'cloudflare-access');
     } catch (error) {
-      // Log the reason (never the token) so a wrong AUD or team domain is diagnosable.
       console.error(`[mcp] Access JWT rejected: ${(error as { code?: string }).code ?? (error as Error).name}`);
       return undefined;
     }
@@ -51,18 +30,10 @@ export interface HttpServerOptions {
   createServer: () => Server;
   port: number;
   host: string;
-  /** Cloudflare Access JWT verifier (see createAccessJwtVerifier). */
   verifyAccessJwt?: AccessJwtVerifier;
-  /**
-   * Serve /mcp with no auth. Local use only: requires a loopback `host`, rejects
-   * requests whose Host header is not loopback (DNS rebinding), and cannot be
-   * combined with `verifyAccessJwt`.
-   */
   allowUnauthenticated?: boolean;
-  /** Exact Host header values to accept (JWT mode); unset accepts any, since the JWT is the gate. */
   allowedHosts?: string[];
   version?: string;
-  /** The Mindbody site and principal a verified caller's request runs as. Default: the shared studio login for every caller. */
   cacheScopeFor?: (caller: string) => CacheScope;
 }
 
@@ -91,7 +62,6 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
   return trackConnections(http.createServer(async (req, res) => {
     const path = (req.url ?? '').split('?')[0];
 
-    // Railway's healthcheck sends its own Host, so this stays unauthenticated and minimal.
     if (path === '/health' && req.method === 'GET') {
       return json(res, 200, { status: 'healthy', server: 'mindbody-mcp', version: opts.version, transport: 'http' });
     }
@@ -114,7 +84,6 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
       who = verified;
     }
 
-    // Stateless mode has no server-initiated stream to open and no session to delete.
     if (req.method !== 'POST') {
       return json(res, 405, { error: 'Method Not Allowed' }, { Allow: 'POST' });
     }
@@ -146,11 +115,6 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
 
 const openSockets = new WeakMap<http.Server, Set<import('node:net').Socket>>();
 
-/**
- * Record a server's open sockets so `gracefulClose` can destroy them. Bun's
- * `closeAllConnections()` does not cut a request whose handler has not answered
- * (Bun 1.4.0), so the grace-period cut must destroy the sockets itself.
- */
 export function trackConnections(httpServer: http.Server): http.Server {
   const sockets = new Set<import('node:net').Socket>();
   openSockets.set(httpServer, sockets);
@@ -161,12 +125,6 @@ export function trackConnections(httpServer: http.Server): http.Server {
   return httpServer;
 }
 
-/**
- * Stop accepting connections and let in-flight requests finish, up to `timeoutMs`,
- * before cutting the rest. Dropping a write mid-flight (checkout, booking) can leave
- * Mindbody committed while the client sees a failure and retries, so a restart must
- * not do that to requests that finish within the grace period.
- */
 export function gracefulClose(httpServer: http.Server, timeoutMs: number): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
@@ -181,7 +139,6 @@ export function gracefulClose(httpServer: http.Server, timeoutMs: number): Promi
   });
 }
 
-/** Railway's `deploy.drainingSeconds` (.railway/railway.ts) must be at least this. */
 export const SHUTDOWN_GRACE_MS = 25_000;
 
 export async function startHttpServer(opts: HttpServerOptions): Promise<http.Server> {

@@ -31,8 +31,15 @@ only the HTTP transport and Railway.
   are re-fetched on demand.
 - **Deploys and restarts drain.** On SIGTERM the server stops accepting new
   connections and lets in-flight requests (a checkout, a booking) finish for up to
-  25 s before cutting them. `.railway/railway.ts` sets `drainingSeconds: 30` to
-  match. Keep it above 25.
+  25 s (`SHUTDOWN_GRACE_MS`) before cutting them, because a write dropped
+  mid-flight can leave Mindbody committed while the client sees a failure and
+  retries. `.railway/railway.ts` sets `drainingSeconds: 30` to match; keep it above
+  25 (`tests/railway-config.test.ts` checks this). The server destroys the
+  remaining sockets itself at the cut: under Bun 1.4.0, `closeAllConnections()`
+  does not cut a request whose handler has not answered.
+- `/health` is unauthenticated and answers any Host header, because Railway's
+  healthcheck sends its own Host. It returns only status, name, version and
+  transport.
 
 ## Deploy
 

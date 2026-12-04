@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -77,6 +77,19 @@ describe('Cloudflare Access JWT', () => {
     expect(await verify(await sign(undefined, { alg: 'RS384', key: rs384Key }))).toBeUndefined();
     expect(await verify('garbage')).toBeUndefined();
     expect(await verify(undefined)).toBeUndefined();
+  });
+
+  it('logs why a token was rejected, never the token itself', async () => {
+    const token = await sign(undefined, { aud: 'other' });
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await verify(token)).toBeUndefined();
+      const lines = logged.mock.calls.map((args) => args.join(' '));
+      expect(lines.some((line) => line.includes('Access JWT rejected'))).toBe(true);
+      expect(lines.some((line) => line.includes(token))).toBe(false);
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it('gates /mcp on the Cf-Access-Jwt-Assertion header; a bearer token is not a credential', async () => {

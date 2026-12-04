@@ -1,14 +1,3 @@
-/**
- * HTTP routing for the SSE transport (issues #40, #42).
- *
- * `GET /sse` opens a stream. The SDK's `SSEServerTransport` then tells the
- * client, in its `endpoint` event, to POST messages to `/sse?sessionId=<uuid>`.
- * Every open stream is kept in a session map so each POST reaches the transport
- * (and the per-connection `Server`) that owns that session, and nothing else.
- *
- * Kept out of `src/index.ts` so tests can run the real routing in-process on an
- * ephemeral port: `src/index.ts` starts a server as soon as it is imported.
- */
 import type http from 'node:http';
 import { runWithCacheScope, sharedLoginScope } from './cache/scope.js';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -21,33 +10,22 @@ export interface DnsRebindingSettings {
   allowedOrigins: string[];
 }
 
-// Hosts that are always safe for local development. Note these are compared as
-// full `Host` header values, so they are listed with and without the default
-// port because the SDK does an exact string match on the header.
-const LOCAL_DEV_HOSTS = [
-  'localhost',
-  'localhost:3000',
-  '127.0.0.1',
-  '127.0.0.1:3000',
-  '[::1]',
-  '[::1]:3000',
-];
+const LOOPBACK_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'];
+const DEFAULT_SSE_PORT = 3000;
 
-/**
- * Enforce DNS rebinding protection at the HTTP layer, for both the `GET /sse`
- * that opens a stream and the `POST /sse?sessionId=` that carries a message.
- *
- * The SDK's own `validateRequestHeaders()` runs only inside
- * `SSEServerTransport.handlePostMessage()`, so it never covers the GET. This
- * check runs before any header is written (a committed SSE response can no
- * longer become a 403) and before a POST is dispatched.
- *
- * Semantics deliberately mirror the SDK exactly (see validateRequestHeaders in
- * SDK 1.32.1): Host is compared by exact string match against the allowlist, and
- * Origin is only checked when an origin allowlist is configured.
- *
- * @returns an error string when the request must be rejected, else undefined.
- */
+function defaultAllowedHostHeaders(listeningPort: number): string[] {
+  return [
+    ...LOOPBACK_HOSTNAMES.flatMap((hostname) => [hostname, `${hostname}:${DEFAULT_SSE_PORT}`]),
+    ...LOOPBACK_HOSTNAMES.map((hostname) => `${hostname}:${listeningPort}`),
+  ];
+}
+
+const DNS_REBINDING_OPT_OUT_VALUES = new Set(['false', '0', 'no', 'off']);
+
+function isDnsRebindingOptOut(value: string | undefined): boolean {
+  return DNS_REBINDING_OPT_OUT_VALUES.has(value?.trim().toLowerCase() ?? '');
+}
+
 export function checkDnsRebinding(
   req: http.IncomingMessage,
   settings: DnsRebindingSettings,
@@ -73,29 +51,11 @@ export function checkDnsRebinding(
   return undefined;
 }
 
-/**
- * Resolve DNS rebinding protection settings for the SSE transport.
- *
- * Security posture: protection is ON by default.
- *
- * Evidence from SDK 1.32.1 (`dist/esm/server/sse.js`, validateRequestHeaders):
- *   - if `enableDnsRebindingProtection` is falsy, validation is skipped entirely;
- *   - the Host header is only checked when `allowedHosts` is non-empty;
- *   - the Origin header is only checked when `allowedOrigins` is non-empty.
- *
- * So enabling protection with an empty allowlist is a no-op (it does not reject
- * everything), and enabling it with a localhost allowlist keeps local dev
- * working. We therefore default `allowedHosts` to loopback names rather than
- * leaving it undefined.
- */
 export function resolveDnsRebindingSettings(
   port: number,
   env: NodeJS.ProcessEnv = process.env,
 ): DnsRebindingSettings {
-  // Opt-out escape hatch. Anything other than an explicit falsy value keeps
-  // protection enabled.
-  const rawOptOut = env.MCP_DNS_REBINDING_PROTECTION?.trim().toLowerCase();
-  const enabled = rawOptOut !== 'false' && rawOptOut !== '0' && rawOptOut !== 'no' && rawOptOut !== 'off';
+  const enabled = !isDnsRebindingOptOut(env.MCP_DNS_REBINDING_PROTECTION);
 
   const parseList = (value: string | undefined): string[] | undefined => {
     const items = value
@@ -105,23 +65,11 @@ export function resolveDnsRebindingSettings(
     return items && items.length > 0 ? items : undefined;
   };
 
-  const configuredHosts = parseList(env.MCP_ALLOWED_HOSTS);
-
-  // When the operator has not set an explicit allowlist, fall back to loopback
-  // plus the port we are actually listening on, so a non-default MCP_PORT in
-  // local development still works with zero configuration.
-  const allowedHosts = configuredHosts ?? [
-    ...LOCAL_DEV_HOSTS,
-    `localhost:${port}`,
-    `127.0.0.1:${port}`,
-    `[::1]:${port}`,
-  ];
+  const allowedHosts = parseList(env.MCP_ALLOWED_HOSTS) ?? defaultAllowedHostHeaders(port);
 
   return {
     enableDnsRebindingProtection: enabled,
     allowedHosts: enabled ? allowedHosts : [],
-    // Origins are only checked when explicitly configured; the SSE endpoint is
-    // normally driven by native MCP clients that send no Origin header at all.
     allowedOrigins: parseList(env.MCP_ALLOWED_ORIGINS) ?? [],
   };
 }
@@ -132,13 +80,10 @@ export interface SseSession {
 }
 
 export interface SseRequestHandlerOptions {
-  /** Builds a fresh MCP Server per connection (GHSA-345p-7cg4-v4c7). */
   createMcpServer: () => Server;
-  /** Bearer token every non-exempt request must carry; `undefined` turns auth off. */
   authToken: string | undefined;
   dnsRebinding: DnsRebindingSettings;
   corsOrigin: string;
-  /** Written to `/health` and `/info`. */
   serverName: string;
   serverVersion: string;
   log?: (message: string) => void;
@@ -146,21 +91,12 @@ export interface SseRequestHandlerOptions {
 
 export interface SseRequestHandler {
   listener: (req: http.IncomingMessage, res: http.ServerResponse) => unknown;
-  /** Open sessions by `sessionId`. An entry is removed when its stream closes. */
   sessions: Map<string, SseSession>;
-  /** Close every open session (graceful shutdown). */
   closeAll: () => Promise<void>;
 }
 
 const SSE_PATH = '/sse';
 
-/**
- * Build the request listener for the SSE HTTP server.
- *
- * Order for every request: bearer auth (`withBearerAuth`), then routing. The
- * message POST is authenticated exactly like the stream, so knowing a live
- * `sessionId` is not enough to drive a session.
- */
 export function createSseRequestHandler(options: SseRequestHandlerOptions): SseRequestHandler {
   const { createMcpServer, authToken, dnsRebinding, corsOrigin, serverName, serverVersion } = options;
   const log = options.log ?? console.error;
@@ -172,14 +108,20 @@ export function createSseRequestHandler(options: SseRequestHandlerOptions): SseR
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Request-ID');
   };
 
+  const stageStreamHeadersForSdkWriteHead = (res: http.ServerResponse) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    setCorsHeaders(res);
+    res.setHeader('X-Accel-Buffering', 'no');
+  };
+
   const sendText = (res: http.ServerResponse, status: number, text: string) => {
     res.writeHead(status, { 'Content-Type': 'text/plain' });
     res.end(text);
   };
 
   const openStream = async (req: http.IncomingMessage, res: http.ServerResponse) => {
-    // DNS rebinding protection. Must run before any header is written,
-    // otherwise the response is already committed and we cannot send a 403.
     const rebindingError = checkDnsRebinding(req, dnsRebinding);
     if (rebindingError) {
       log(`Rejected SSE connection: ${rebindingError}`);
@@ -187,16 +129,7 @@ export function createSseRequestHandler(options: SseRequestHandlerOptions): SseR
       return;
     }
 
-    // These must be set via setHeader (not writeHead) because the SDK's
-    // SSEServerTransport.start() issues its own res.writeHead(200, ...) when
-    // connect() runs. Calling writeHead here first throws
-    // ERR_HTTP_HEADERS_SENT and kills the SSE endpoint. setHeader values are
-    // merged into that writeHead, with the SDK's own Content-Type winning.
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    setCorsHeaders(res);
-    res.setHeader('X-Accel-Buffering', 'no'); // Disable Nginx buffering
+    stageStreamHeadersForSdkWriteHead(res);
 
     const transport = new SSEServerTransport(SSE_PATH, res, {
       enableDnsRebindingProtection: dnsRebinding.enableDnsRebindingProtection,
@@ -206,8 +139,6 @@ export function createSseRequestHandler(options: SseRequestHandlerOptions): SseR
     const server = createMcpServer();
     const { sessionId } = transport;
 
-    // Registered before connect(): connect() writes the endpoint event, and a
-    // client may POST as soon as it reads it.
     sessions.set(sessionId, { transport, server });
     res.on('close', () => {
       sessions.delete(sessionId);
@@ -240,17 +171,14 @@ export function createSseRequestHandler(options: SseRequestHandlerOptions): SseR
     }
 
     try {
-      // Answers 202 and delivers the JSON-RPC response on this session's stream.
       await runWithCacheScope(sharedLoginScope(), () => session.transport.handlePostMessage(req, res));
     } catch (error) {
-      // handlePostMessage has already answered (500) when it throws.
       log(`SSE message for session ${sessionId} failed: ${error instanceof Error ? error.message : String(error)}`);
       if (!res.headersSent) sendText(res, 500, 'Internal Server Error');
     }
   };
 
   const route = async (req: http.IncomingMessage, res: http.ServerResponse) => {
-    // Handle OPTIONS preflight requests
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
         'Access-Control-Allow-Origin': corsOrigin,
@@ -262,7 +190,6 @@ export function createSseRequestHandler(options: SseRequestHandlerOptions): SseR
       return;
     }
 
-    // Exact match: `withBearerAuth` exempts exactly `GET /health`.
     if (req.url === '/health' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': corsOrigin });
       res.end(JSON.stringify({
@@ -287,7 +214,6 @@ export function createSseRequestHandler(options: SseRequestHandlerOptions): SseR
       return;
     }
 
-    // Route /sse on the pathname: the message POST carries ?sessionId=.
     const url = new URL(req.url ?? '/', 'http://localhost');
     if (url.pathname === SSE_PATH && req.method === 'GET') {
       await openStream(req, res);
@@ -305,11 +231,7 @@ export function createSseRequestHandler(options: SseRequestHandlerOptions): SseR
     const open = [...sessions.values()];
     sessions.clear();
     for (const { server } of open) {
-      try {
-        await server.close();
-      } catch {
-        // Connection already torn down; nothing to do.
-      }
+      await server.close().catch(() => undefined);
     }
   };
 

@@ -169,7 +169,7 @@ kubectl logs -f deployment/mindbody-mcp-sse -n mindbody-mcp
 
 ### How messages are routed
 
-Each `GET /sse` gets its own MCP server instance and a fresh `sessionId`. The server keeps open sessions in memory, keyed by `sessionId`, and removes one when its stream closes. A message POST goes through the same bearer check and the same DNS-rebinding check as the stream, then:
+Each `GET /sse` gets its own MCP server instance and a fresh `sessionId`. The server keeps open sessions in memory, keyed by `sessionId`, and removes one when its stream closes. A session is registered before its `endpoint` event is sent, because a client may POST as soon as it reads that event. A message POST goes through the same bearer check and the same DNS-rebinding check as the stream, then:
 
 | Request | Result |
 |---------|--------|
@@ -259,7 +259,7 @@ MCP_SSL_KEY=/path/to/key.pem
 
 Three settings shape which browsers and hosts can reach the SSE endpoints. They sit beside the bearer token, not in place of it.
 
-**Order of checks.** Every request except `GET /health` and `OPTIONS` is checked for the bearer token first, so a request without it gets `401` whatever its Host. Only an authenticated request reaches the DNS-rebinding check on `GET /sse` and `POST /sse?sessionId=`, which answers `403` on a mismatch.
+**Order of checks.** Every request except `GET /health` and `OPTIONS` is checked for the bearer token first, so a request without it gets `401` whatever its Host. Only an authenticated request reaches the DNS-rebinding check on `GET /sse` and `POST /sse?sessionId=`, which answers `403` on a mismatch. The server runs this check itself on both routes, before any response header is written (a committed stream cannot turn into a `403`): the MCP SDK (1.32.1) validates headers only inside `handlePostMessage`, so its own check never covers `GET /sse`. The server's check mirrors the SDK's: it is skipped when protection is off, and Host and Origin are each compared only when their allowlist is non-empty.
 
 **`MCP_ALLOWED_HOSTS` (DNS-rebinding protection).** On by default. The `Host` header must match an entry exactly, port included. Unset, the list is `localhost`, `127.0.0.1` and `[::1]`, each bare, with `:3000` and with the listening port, so local development needs no setting. Behind a public hostname, set it to the `Host` your clients send, or every remote request is refused with `403`. The server prints a warning at startup when it binds off loopback with this unset.
 

@@ -53,6 +53,7 @@ When using Mindbody MCP:
 ## Design decisions
 
 - **Ownership checks do not reveal the owner.** `updateAppointment`, `cancelAppointments`, `checkoutShoppingCart` (`appointmentIds`) and `cancelEnrollmentVisits` read the record as the requested client sees it. A record that belongs to another client, or whose owner cannot be read, is reported exactly like one that does not exist ("not found for this client"), so a guessed ID cannot be used to discover whose it is. Pinned by the "another client's appointment ... without naming the owner" tests in `tests/appointmentManagement.test.ts` and "treats a visit owned by another client exactly like a missing one" in `tests/enrollmentManagement.test.ts`.
+- **A rejected Cloudflare Access JWT is logged by reason, never by value.** The log names the `jose` error code so a wrong AUD or team domain can be diagnosed, and the token itself is never written. Test: `tests/http-server.test.ts`, "logs why a token was rejected, never the token itself".
 
 ## Disclosure Policy
 
