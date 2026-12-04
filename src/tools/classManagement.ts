@@ -133,11 +133,11 @@ export async function getClassDescriptionsTool(
   totalTypes: number;
 }> {
   const cacheKey = 'class-descriptions';
-  let cached = cache.get<any[]>(cacheKey);
+  let cached = cache.getSiteWide<any[]>(cacheKey);
 
   if (!cached) {
     ({ items: cached } = await fetchAllPages<any>(client, '/class/classdescriptions', {}, 'ClassDescriptions'));
-    cache.set(cacheKey, cached, 60); // Cache for 60 minutes
+    cache.setSiteWide(cacheKey, cached, 60);
   }
 
   const classTypes = cached.map((desc: any) => ({

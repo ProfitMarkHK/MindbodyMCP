@@ -45,10 +45,11 @@ async function cachedNameMap(
   cacheKey: string,
   cache: SimpleCache,
   cacheMinutes: number,
+  siteWide: boolean,
   load: () => Promise<any[]>,
   nameOf: (row: any) => string | undefined
 ): Promise<ReadonlyMap<number, string>> {
-  let cached = cache.get<Array<[number, string]>>(cacheKey);
+  let cached = siteWide ? cache.getSiteWide<Array<[number, string]>>(cacheKey) : cache.get<Array<[number, string]>>(cacheKey);
   if (!cached) {
     cached = [];
     for (const row of await load()) {
@@ -57,7 +58,8 @@ async function cachedNameMap(
       if (!Number.isInteger(id) || !name) continue;
       cached.push([id, name]);
     }
-    cache.set(cacheKey, cached, cacheMinutes);
+    if (siteWide) cache.setSiteWide(cacheKey, cached, cacheMinutes);
+    else cache.set(cacheKey, cached, cacheMinutes);
   }
   return new Map(cached);
 }
@@ -91,7 +93,7 @@ export async function getLocationNames(
 ): Promise<ReadonlyMap<number, string>> {
   const cache = deps.cache ?? classCache;
   try {
-    return await cachedNameMap('refdata:locations', cache, 60, async () => {
+    return await cachedNameMap('refdata:locations', cache, 60, true, async () => {
       const { items } = await fetchAllPages<any>(
         deps.client ?? mindbodyClient,
         '/site/locations',
@@ -101,7 +103,7 @@ export async function getLocationNames(
       return items;
     }, (row) => row?.Name);
   } catch {
-    cache.delete('refdata:locations');
+    cache.deleteSiteWide('refdata:locations');
     return EMPTY;
   }
 }
@@ -112,7 +114,7 @@ export async function getSessionTypeNames(
 ): Promise<ReadonlyMap<number, string>> {
   const cache = deps.cache ?? classCache;
   try {
-    return await cachedNameMap('refdata:sessiontypes', cache, 60, async () => {
+    return await cachedNameMap('refdata:sessiontypes', cache, 60, true, async () => {
       const { items } = await fetchAllPages<any>(
         deps.client ?? mindbodyClient,
         '/site/sessiontypes',
@@ -122,7 +124,7 @@ export async function getSessionTypeNames(
       return items;
     }, (row) => row?.Name);
   } catch {
-    cache.delete('refdata:sessiontypes');
+    cache.deleteSiteWide('refdata:sessiontypes');
     return EMPTY;
   }
 }
@@ -133,7 +135,7 @@ export async function getStaffNames(
 ): Promise<ReadonlyMap<number, string>> {
   const cache = deps.cache ?? teacherCache;
   try {
-    return await cachedNameMap('refdata:staff', cache, 60, async () => {
+    return await cachedNameMap('refdata:staff', cache, 60, false, async () => {
       const { items } = await fetchAllPages<any>(
         deps.client ?? mindbodyClient,
         '/staff/staff',

@@ -1,6 +1,17 @@
+import { currentCacheScope } from './scope.js';
+
+export { runWithCacheScope, currentCacheScope, SOURCE_USER_PRINCIPAL, type CacheScope } from './scope.js';
+
 interface CacheEntry<T> {
   data: T;
   expiresAt: Date;
+}
+
+const SITE_WIDE = '*';
+
+function scopedKey(key: string, siteWide: boolean): string {
+  const { siteId, principal } = currentCacheScope();
+  return JSON.stringify([siteId, siteWide ? SITE_WIDE : principal, key]);
 }
 
 export class SimpleCache {
@@ -8,47 +19,41 @@ export class SimpleCache {
   private defaultTTL: number;
 
   constructor(defaultTTLMinutes: number = 5) {
-    this.defaultTTL = defaultTTLMinutes * 60 * 1000; // Convert to milliseconds
+    this.defaultTTL = defaultTTLMinutes * 60 * 1000;
   }
 
   set<T>(key: string, value: T, ttlMinutes?: number): void {
-    const ttl = ttlMinutes ? ttlMinutes * 60 * 1000 : this.defaultTTL;
-    const expiresAt = new Date(Date.now() + ttl);
-    
-    this.cache.set(key, {
-      data: value,
-      expiresAt,
-    });
+    this.store(scopedKey(key, false), value, ttlMinutes);
   }
 
   get<T>(key: string): T | null {
-    const entry = this.cache.get(key);
-    
-    if (!entry) {
-      return null;
-    }
-
-    if (entry.expiresAt < new Date()) {
-      this.cache.delete(key);
-      return null;
-    }
-
-    return entry.data as unknown as T;
+    return this.lookup<T>(scopedKey(key, false));
   }
 
   has(key: string): boolean {
     return this.get(key) !== null;
   }
 
+  delete(key: string): void {
+    this.cache.delete(scopedKey(key, false));
+  }
+
+  setSiteWide<T>(key: string, value: T, ttlMinutes?: number): void {
+    this.store(scopedKey(key, true), value, ttlMinutes);
+  }
+
+  getSiteWide<T>(key: string): T | null {
+    return this.lookup<T>(scopedKey(key, true));
+  }
+
+  deleteSiteWide(key: string): void {
+    this.cache.delete(scopedKey(key, true));
+  }
+
   clear(): void {
     this.cache.clear();
   }
 
-  delete(key: string): void {
-    this.cache.delete(key);
-  }
-
-  // Clean up expired entries
   cleanup(): void {
     const now = new Date();
     for (const [key, entry] of this.cache.entries()) {
@@ -57,14 +62,27 @@ export class SimpleCache {
       }
     }
   }
+
+  private store<T>(fullKey: string, value: T, ttlMinutes?: number): void {
+    const ttl = ttlMinutes ? ttlMinutes * 60 * 1000 : this.defaultTTL;
+    this.cache.set(fullKey, { data: value, expiresAt: new Date(Date.now() + ttl) });
+  }
+
+  private lookup<T>(fullKey: string): T | null {
+    const entry = this.cache.get(fullKey);
+    if (!entry) return null;
+    if (entry.expiresAt < new Date()) {
+      this.cache.delete(fullKey);
+      return null;
+    }
+    return entry.data as T;
+  }
 }
 
-// Create singleton instances for different cache purposes
-export const teacherCache = new SimpleCache(60); // 1 hour for teacher data
-export const classCache = new SimpleCache(5);    // 5 minutes for class data
-export const generalCache = new SimpleCache(10); // 10 minutes for general data
+export const teacherCache = new SimpleCache(60);
+export const classCache = new SimpleCache(5);
+export const generalCache = new SimpleCache(10);
 
-// Run cleanup every 5 minutes
 setInterval(() => {
   teacherCache.cleanup();
   classCache.cleanup();

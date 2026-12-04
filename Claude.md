@@ -837,7 +837,9 @@ Mindbody takes and returns dates and times as the site's local time with no UTC 
 ### Caching
 - Class data cached for 5 minutes
 - Static data (locations, staff) cached for 60 minutes
-- Cache clears automatically on write operations
+- Cache clears automatically on write operations, for every site and principal
+- Every entry is keyed by site and by the Mindbody principal whose credential fetched it (`src/cache/scope.ts`). `get`/`set`/`delete` are per principal; `getSiteWide`/`setSiteWide`/`deleteSiteWide` share an entry across principals of one site. Only site configuration is site-wide: the site record, locations, session types and class descriptions. Staff, classes and client data stay per principal until Mindbody is shown to give every staff member the same answer.
+- The scope defaults to `MINDBODY_SITE_ID` and the source user, which is right while every caller uses the one source-user credential. Per-user tokens will run each request in `runWithCacheScope({ siteId, principal })`.
 
 ## Troubleshooting
 

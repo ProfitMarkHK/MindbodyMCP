@@ -411,7 +411,7 @@ describe("getLocationsTool — image URLs are strings, and a location has no hou
 
   it("still honours a cached raw { Locations, PaginationResponse } response", async () => {
     const cache = emptyCache();
-    cache.set(
+    cache.setSiteWide(
       "locations",
       { Locations: [SECOND_LOCATION], PaginationResponse: { TotalResults: 2 } },
       60
