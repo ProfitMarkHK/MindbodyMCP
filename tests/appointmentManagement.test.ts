@@ -164,6 +164,14 @@ describe("cancelAppointmentsTool — verification guards make no writes", () => 
     expect(client.posts).toHaveLength(0);
   });
 
+  it("D-4: refuses an already-cancelled appointment as not found, because staffappointments omits cancelled rows", async () => {
+    const client = new RecordingClient([row(1)]);
+    const result = await cancelAppointmentsTool(CLIENT, [1, 9], false, false, undefined, client, client.cache);
+    expect(result.success).toBe(false);
+    expect(result.rejected).toEqual([{ id: 9, reason: "not found for this client" }]);
+    expect(client.posts).toHaveLength(0);
+  });
+
   it("compares ClientId as strings, strictly", async () => {
     const client = new RecordingClient([row(1, { ClientId: 100 })]);
     const numeric = await cancelAppointmentsTool("100", [1], false, false, undefined, client, client.cache);
@@ -545,7 +553,7 @@ describe("cancelAppointmentsTool — execution", () => {
     ]);
   });
 
-  it("reports the requested cancel and the verified start when Mindbody echoes NoShow placeholders (issue #82)", async () => {
+  it("D-14: reports the requested cancel and the verified start when Mindbody echoes NoShow placeholders (issue #82)", async () => {
     const start = siteLocal(2 * DAY_MS);
     const client = new RecordingClient([row(1, { StartDateTime: start })], () => ({
       Appointment: { Id: 1, Status: "NoShow", StartDateTime: "0001-01-01T00:00:00" },
@@ -1356,7 +1364,7 @@ describe("getActiveSessionTimesTool", () => {
     });
   });
 
-  it("pages over ActiveSessionTimes and merges SessionTypeActiveSessionTimes by SessionTypeId across pages", async () => {
+  it("D-1: pages over ActiveSessionTimes and merges SessionTypeActiveSessionTimes by SessionTypeId across pages", async () => {
     // Two pages of two times each. Session type 23 appears on both pages with an
     // overlapping time, so a page-one-only read would lose 07:00:00 and a naive
     // concatenation would emit 23 twice and 06:30:00 twice.

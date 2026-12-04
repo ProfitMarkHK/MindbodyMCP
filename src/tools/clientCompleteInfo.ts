@@ -57,9 +57,8 @@ function toService(service: ClientServiceWithActivationType) {
  * `options.startDate` sends `StartDate`. It is NOT sent by default, because
  * the default window — every service expiring on or after today — is exactly
  * the snapshot this tool wants. Send a wide past date (for example
- * `2000-01-01`) to include expired purchase history; see the
- * SANDBOX-OBSERVED note at the call site for what the filter actually
- * compares.
+ * `2000-01-01`) to include expired purchase history. The filter compares
+ * expiry dates, not purchase dates: F-3 in docs/API.md.
  *
  * `client` is `undefined` when the response carries no `Client`. `arrivals`
  * location names come from the cached location catalogue and are `undefined`
@@ -119,15 +118,9 @@ export async function getClientCompleteInfoTool(
     params.ShowActiveOnly = true;
   }
   if (options.startDate !== undefined) {
-    // SANDBOX-OBSERVED (differs from spec): StartDate filters services by EXPIRATION
-    // date ("expiring on or after"), not the documented purchase date, and omitted it
-    // defaults to today and silently drops expired purchases. Evidence: F-3.
     params.StartDate = options.startDate;
   }
 
-  // SANDBOX-OBSERVED (differs from spec): with RequiredClientData set, the unrequested
-  // collections come back as JSON null, not the arrays the response model declares, so
-  // the `?? []` mappings below are load-bearing. Evidence: F-3.
   const response = await client.get<GetClientCompleteInfoResponse>('/client/clientcompleteinfo', {
     params,
   });

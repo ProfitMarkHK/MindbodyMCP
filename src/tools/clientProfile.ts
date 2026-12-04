@@ -156,15 +156,10 @@ export async function addClientTool(
       ReferredBy: referredBy ?? 'MindbodyMCP',
     };
 
-    // SANDBOX-OBSERVED (differs from spec): addclient on site -99 rejects a request with no Birthday, a field AddClientRequest does not define (the schema field is BirthDate), so both spellings are sent.
-    // See docs/mindbody-spec-discrepancies.md section D-5.
-    // `Street` and `MobileNumber` are likewise undocumented aliases the sandbox tolerates for `AddressLine1` and `MobilePhone`.
     if (addressLine1) payload.Street = addressLine1;
     if (mobilePhone) payload.MobileNumber = mobilePhone;
     if (birthDate) payload.Birthday = birthDate;
 
-    // SANDBOX-OBSERVED (differs from spec): addclient refuses Test: true ("Test mode is not allowed for this endpoint"), so no Test flag is sent and this tool always commits a real client.
-    // See docs/mindbody-spec-discrepancies.md section D-10.
     const response = await client.post<AddClientResponse>('/client/addclient', payload);
 
     return {
@@ -234,8 +229,6 @@ export async function updateClientTool(
     if (updates.emergencyContactPhone) updateData.EmergencyContactInfoPhone = updates.emergencyContactPhone;
     if (updates.sendAccountEmails !== undefined) updateData.SendAccountEmails = updates.sendAccountEmails;
 
-    // SANDBOX-OBSERVED (differs from spec): updateclient on a non-regional site answers "The current site does not belong to a region" unless CrossRegionalUpdate is explicitly false; the spec documents no default.
-    // See docs/mindbody-spec-discrepancies.md section D-6.
     const response = await client.post<UpdateClientResponse>('/client/updateclient', {
       Client: updateData,
       CrossRegionalUpdate: false,

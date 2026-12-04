@@ -123,8 +123,6 @@ export async function getSalesTool(
     { StartSaleDateTime: `${start}T00:00:00`, EndSaleDateTime: `${end}T23:59:59` },
     'Sales',
     DEFAULT_PAGE_SIZE,
-    // SANDBOX-OBSERVED (differs from spec): TotalResults counts sale-payment pairs while Offset counts sales, and the empty last page reports 0, so trusting it throws or truncates.
-    // docs/mindbody-spec-discrepancies.md D-12 (also seen on production).
     { ignoreTotalResults: true }
   );
 

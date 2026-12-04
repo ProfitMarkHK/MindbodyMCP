@@ -251,8 +251,6 @@ export async function getResourcesTool(
     // docs/openapi.json types this 200 response only as `{"type": "object"}` (no
     // schema, so no documented list key). 'Resources' is the key the live API
     // returns; it cannot be checked against the spec until the spec documents it.
-    // SANDBOX-OBSERVED (differs from spec): the 200 response is untyped in docs/openapi.json; the sandbox returns {PaginationResponse, Resources: [{Id, Name}]}, and undocumented SessionTypeIds on this path returns HTTP 500 rather than being ignored.
-    // See docs/mindbody-spec-discrepancies.md section D-2.
     'Resources'
   );
 

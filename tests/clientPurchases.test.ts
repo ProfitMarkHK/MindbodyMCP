@@ -125,7 +125,7 @@ describe("getClientPurchasesTool", () => {
     expect(client.calls.filter((c) => c.url === "/site/sites").length).toBe(1);
   });
 
-  it("converts the UTC time of day and keeps the sale date, as getSales does (D-11)", async () => {
+  it("D-11: converts the UTC time of day and keeps the sale date, as getSales does", async () => {
     const overnight = { ...RECORD, Sale: { ...RECORD.Sale, SaleDateTime: "2026-11-10T17:30:00Z" } };
     const client = purchasesClient([overnight], { "/site/sites": sites("Asia/Hong_Kong") });
     const result = await getClientPurchasesTool("c-1", { startDate: "2026-11-10", endDate: "2026-11-10" }, client, client.cache);

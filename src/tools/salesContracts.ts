@@ -51,8 +51,6 @@ export async function purchaseContractTool(
   message: string;
 }> {
   try {
-    // SPEC-ALIGNED BUT UNVERIFIED: POST /sale/purchasecontract cannot be exercised on the sandbox (it rejects the call before producing a body unless a payment instrument is supplied), so the response shape below is taken from docs/openapi.json alone.
-    // Recorded in docs/mindbody-spec-discrepancies.md section E-3.
     const response = await client.post<any>('/sale/purchasecontract', {
       ClientId: clientId,
       ContractId: contractId,

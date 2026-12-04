@@ -1032,15 +1032,15 @@ names the section quoted in the last column.
 
 | Endpoint | The spec says | The sandbox does | What the code does | Evidence |
 |---|---|---|---|---|
-| `GET /appointment/activesessiontimes` | `GetActiveSessionTimesResponse` documents `PaginationResponse`, `ActiveSessionTimes: string[]` and `SessionTypeActiveSessionTimes`, described as "omitted when `SessionTypeIds` is not supplied". | `SessionTypeActiveSessionTimes: [{SessionTypeId, ActiveSessionTimes}]` is present when `SessionTypeIds` is sent and absent otherwise, exactly as described. `ActiveSessionTimes` are `HH:MM:SS` strings, not objects. | Handles both shapes and merges the per-session-type grid across pages rather than reading page one. Marked at the call site. | D-1 |
-| `GET /site/resources` | The 200 body is typed `{"type": "object"}`. No `Resource` model is referenced, so there is no documented list key. | Returns `{PaginationResponse, Resources: [{Id, Name}]}`. The documented `locationIds` and `resourceIds` filters return the full list. An unrecognised `SessionTypeIds` returns **HTTP 500** instead of being ignored. | Sends only documented parameters, reads the undocumented `Resources` key, and says so at the call site. | D-2 |
-| `GET /appointment/staffappointments` | `Appointment.Status` documents `Cancelled` and `LateCancelled`; no status filter or exclusion is documented. | Never returns either status. A just-cancelled appointment disappears from the list instead of coming back as `Cancelled`. | Reads back a cancellation as *absent*. `cancelAppointments` verifies ownership, time and status against this list, so an absent row is the expected result. Marked at the call site. | D-4 |
+| `GET /appointment/activesessiontimes` | `GetActiveSessionTimesResponse` documents `PaginationResponse`, `ActiveSessionTimes: string[]` and `SessionTypeActiveSessionTimes`, described as "omitted when `SessionTypeIds` is not supplied". | `SessionTypeActiveSessionTimes: [{SessionTypeId, ActiveSessionTimes}]` is present when `SessionTypeIds` is sent and absent otherwise, exactly as described. `ActiveSessionTimes` are `HH:MM:SS` strings, not objects. | Handles both shapes and merges the per-session-type grid across pages rather than reading page one. | D-1 |
+| `GET /site/resources` | The 200 body is typed `{"type": "object"}`. No `Resource` model is referenced, so there is no documented list key. | Returns `{PaginationResponse, Resources: [{Id, Name}]}`. The documented `locationIds` and `resourceIds` filters return the full list. An unrecognised `SessionTypeIds` returns **HTTP 500** instead of being ignored. | Sends only documented parameters, reads the undocumented `Resources` key. | D-2 |
+| `GET /appointment/staffappointments` | `Appointment.Status` documents `Cancelled` and `LateCancelled`; no status filter or exclusion is documented. | Never returns either status. A just-cancelled appointment disappears from the list instead of coming back as `Cancelled`. | Reads back a cancellation as *absent*. `cancelAppointments` verifies ownership, time and status against this list, so an absent row is the expected result. | D-4 |
 | `POST /client/addclient` | `AddClientRequest` requires only `FirstName` and `LastName`. Its date-of-birth field is `BirthDate`; there is no `Birthday`. Required fields are not described as site-configurable. | Answers `The following are required: Birthday (Code: MissingRequiredFields)` when no date of birth is sent. | Sends `BirthDate` **and** `Birthday`, plus the undocumented aliases `Street` and `MobileNumber`. `addClient` therefore always creates a real client — see the next row. | D-5 |
-| `POST /client/updateclient` | `CrossRegionalUpdate` is documented as propagating to every site in the region, falling back to a single-site update for a region that is not enabled. No default is stated. | Defaults to true and answers HTTP 400 `The current site does not belong to a region. If you are attempting to update a client at a single site, set CrossRegionalUpdate to false.` | Always sends `CrossRegionalUpdate: false`. Marked at the call site. | D-6 |
+| `POST /client/updateclient` | `CrossRegionalUpdate` is documented as propagating to every site in the region, falling back to a single-site update for a region that is not enabled. No default is stated. | Defaults to true and answers HTTP 400 `The current site does not belong to a region. If you are attempting to update a client at a single site, set CrossRegionalUpdate to false.` | Always sends `CrossRegionalUpdate: false`. | D-6 |
 | `POST /sale/checkoutshoppingcart` | `CartItem.Appointments` is described as "the IDs of the appointments that were reconciled by this cart item" but typed as `Appointment[]`. The sibling `AppointmentIds` has the placeholder description "Gets or sets the item." | A committed sale that sent `AppointmentIds: [<id>]` did reconcile the appointment (it read back `Completed`), yet `CartItems[].Appointments`, `CartItems[].AppointmentIds` and the top-level `Appointments` all came back empty. | Accepts both shapes of `Appointments`, and states that an absent reconciliation list does not mean the sale failed. **To confirm which appointment a sale paid for, re-read the appointment.** | D-8 |
 | `POST /client/addclient` and `POST /sale/purchasecontract` | Both request definitions document `Test: boolean` — "input information is validated, but not committed". | `addclient` with `Test: true` answers HTTP 400 `Test mode is not allowed for this endpoint.` `purchasecontract` with `Test: true` and no card demands a payment instrument the sandbox cannot supply. | Sends no `Test` flag to either. **`addClient` and `purchaseContract` always commit.** The endpoint behind `purchaseContract` does accept `Test: true` when paired with `UseAccountCredit: true` (D-10), but the tool does not expose it. | D-10 |
-| `GET /sale/sales` and `GET /client/clientpurchases` | `SaleDateTime` is a `date-time`; Mindbody date-times are documented as site-local with no offset. | Returns the site-local sale date joined to a **UTC** time of day, with a `Z`. It is not an instant. Both parts were seen on the sandbox and on production. | Keeps the date and converts the time of day to the site zone. Fails if the zone cannot be resolved. Marked at the call site. | D-11 |
-| `GET /sale/sales` | `PaginationResponse.TotalResults` is "Total number of results in dataset"; `Offset`/`Limit` index `Sales`. | Reports the sum of `Payments.length` (sale-payment pairs) while `Offset` counts sales; the empty page past the end reports `0`. Seen on the sandbox and on production. | Reads with `ignoreTotalResults`, so paging ends on a short page and `totalSales` counts sales returned. Marked at the call site. | D-12 |
+| `GET /sale/sales` and `GET /client/clientpurchases` | `SaleDateTime` is a `date-time`; Mindbody date-times are documented as site-local with no offset. | Returns the site-local sale date joined to a **UTC** time of day, with a `Z`. It is not an instant. Both parts were seen on the sandbox and on production. | Keeps the date and converts the time of day to the site zone. Fails if the zone cannot be resolved. | D-11 |
+| `GET /sale/sales` | `PaginationResponse.TotalResults` is "Total number of results in dataset"; `Offset`/`Limit` index `Sales`. | Reports the sum of `Payments.length` (sale-payment pairs) while `Offset` counts sales; the empty page past the end reports `0`. Seen on the sandbox and on production. | Reads with `ignoreTotalResults`, so paging ends on a short page and `totalSales` counts sales returned. | D-12 |
 | `GET /sale/services` | Only the array filter `request.sessionTypeIds` is documented; there is no singular form. | `SessionTypeId=23` returns the unfiltered 21 services; `SessionTypeIds=23` returns 1. Unknown query names are dropped without error, as they are across the API. | Sends the documented plural only. Worth knowing when a filter appears to do nothing: a mis-pluralised filter degrades to a full-table read with a 200, not an error. | D-7 |
 | `GET /client/clientcompleteinfo` | `GetClientCompleteInfoResponse` types all four collections as arrays. | With `RequiredClientData` set, the unrequested collections come back as **JSON `null`**, not `[]`. Unknown `RequiredClientData` values are silently ignored with HTTP 200 and every collection is returned. | Maps every collection with `?? []` (load-bearing) and exposes `requiredClientData` validated to the four verified values, so a typo fails loudly instead of silently widening the response. | F-3 |
 | `GET /client/clientcompleteinfo` | `StartDate` "Filters results to pricing options that are purchased on or after this date. Default: today's date." | Filters by **expiration** date; omitted, the window is expiry ≥ today and it silently drops expired purchase history. `EndDate` has no observable effect. | Sends no date by default — the observed default window is the snapshot the tool wants — and documents the observed semantics on `startDate` so a wide past value can recover history. | F-3 |
@@ -1063,9 +1063,9 @@ call.
 4. **The accommodation is load-bearing**: the call fails or silently does the
    wrong thing without it.
 5. **Every record changes together**: the row in the table above, the evidence
-   section, and the `// SANDBOX-OBSERVED (differs from spec):` (or
-   `PRODUCTION-OBSERVED`) marker at the call site. A deviation in code with no
-   row here is a defect.
+   section, and a test whose name starts with the row's evidence id (`D-5: …`).
+   `tests/deviation-records.test.ts` fails when a row has no such test, or a
+   test names an id the table does not list.
 
 If the sandbox and production disagree with each other, the entry records both
 and says which one the code follows and why.
@@ -1075,9 +1075,11 @@ it happens. This repository is public, so production evidence is recorded
 without client data, record identifiers, sales figures or the business's name.
 
 **Writes that cannot be probed** without creating a real record are aligned to
-the specification and marked `// SPEC-ALIGNED BUT UNVERIFIED:` at the call
-site. They are not deviations and get no row here, because the table records
-what the API was seen to do.
+the specification. They are not deviations and get no row here, because the
+table records what the API was seen to do. One remains:
+`POST /class/substituteclassteacher` has no `Test` flag, so its request and
+response shapes come from `docs/openapi.json` alone and have never been run
+against the sandbox (E-1 in the discrepancies doc).
 
 **The observed API does not get to invent response fields.** A field that
 exists in neither the specification nor the observed response is not mapped. If
@@ -1087,11 +1089,11 @@ there; otherwise it is dropped and the tool's documentation says so. A field
 that renders as `''` or `"Unknown"` without saying why is a defect.
 
 **Some accommodations look like mistakes.** Sending `BirthDate` and `Birthday`
-together (D-5) invites a well-meaning cleanup. Its row here and its call-site
-marker are what protect it.
+together (D-5) invites a well-meaning cleanup. Its row here and its `D-5:`
+test are what protect it.
 
 **When a deviation goes.** If Mindbody publishes a schema that matches the
-observed behaviour, delete the row, the marker and the code
+observed behaviour, delete the row, the test and the code
 accommodation together. D-5 is a site setting, not an API rule: if a production site does not
 require `Birthday`, scope the accommodation to the site instead of sending it
 unconditionally. The evidence is a dated audit; if the sandbox changes, re-run

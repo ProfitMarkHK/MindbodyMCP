@@ -87,8 +87,6 @@ export async function getStaffAppointmentsTool(
   totalAppointments: number;
 }> {
   const dates = await withDefaultDates(startDate, endDate, 7, client, cache);
-  // SANDBOX-OBSERVED (differs from spec): rows with Status Cancelled or LateCancelled are never returned, although Appointment.Status documents both values.
-  // Recorded in docs/mindbody-spec-discrepancies.md section D-4.
   const { items: appointmentRows, totalResults } = await fetchAllPages<any>(
     client,
     '/appointment/staffappointments',
@@ -201,9 +199,6 @@ export async function addAppointmentTool(
       StaffRequested: staffRequested,
       SendEmail: sendEmail,
       ApplyPayment: applyPayment,
-      // SANDBOX-OBSERVED (matches spec, 2026-11-27): -99 accepted Test: true and
-      // saved no appointment; the same slot then booked for real.
-      // See docs/mindbody-spec-discrepancies.md, E-6.
       ...(test === true ? { Test: true } : {}),
     });
 
@@ -550,7 +545,6 @@ export async function updateAppointmentTool(
       Execute: execute,
       SendEmail: sendEmail,
       ApplyPayment: applyPayment,
-      // SANDBOX-OBSERVED (matches spec, 2026-11-16, issue #30): updateappointment on -99 accepts Test: true with a changed Notes value and saves nothing; a re-read shows the original notes, times, staff and status. Unlike addclient, which refuses Test.
       Test: test,
     });
 
@@ -782,14 +776,9 @@ export async function cancelAppointmentsTool(
         AppointmentId: id,
         Execute: execute,
         SendEmail: sendEmail ?? false,
-        // SANDBOX-OBSERVED (matches spec, 2026-11-27): -99 accepted Execute: cancel
-        // with Test: true and the appointment stayed Booked.
-        // See docs/mindbody-spec-discrepancies.md, E-7.
         ...(test === true ? { Test: true } : {}),
       });
       const row = verified.get(id);
-      // SANDBOX-OBSERVED (differs from spec): a successful cancel POST echoes Status "NoShow" and StartDateTime "0001-01-01T00:00:00"; report the outcome requested and the start the guards verified (issue #82).
-      // See docs/mindbody-spec-discrepancies.md, D-14.
       cancelled.push({
         id,
         status: lateCancel ? 'LateCancelled' : 'Cancelled',
@@ -916,8 +905,6 @@ export async function getActiveSessionTimesTool(
   totalActiveTimes: number;
 }> {
   const merged = new Map<unknown, Set<string>>();
-  // SANDBOX-OBSERVED (differs from spec): SessionTypeActiveSessionTimes is present only when SessionTypeIds is sent, which the published schema documents as "omitted when SessionTypeIds is not supplied".
-  // Recorded in docs/mindbody-spec-discrepancies.md section D-1.
   const { items: timeRows } = await fetchAllPages<unknown>(
     client,
     '/appointment/activesessiontimes',

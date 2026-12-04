@@ -296,9 +296,6 @@ describe("getSitesTool — reads only fields the Site model has", () => {
 
     expect(site).toBeDefined();
     expect("esi" in (site as object)).toBe(false);
-    // The drop is deliberate and documented in the tool's JSDoc.
-    const source = readFileSync(resolve(__dirname, "../src/tools/siteManagement.ts"), "utf-8");
-    expect(source).toContain("Site` has neither `ESI` nor `TotalLocations`");
   });
 
   it("reads the site record and the locations through the same injected client and cache", async () => {
@@ -466,7 +463,7 @@ describe("getResourcesTool — sends only the parameters the path defines", () =
     expect("IncludeInactive" in params).toBe(false);
   });
 
-  it("rejects the undocumented SessionTypeIds through spec validation", async () => {
+  it("D-2: rejects the undocumented SessionTypeIds through spec validation", async () => {
     const client = makeClient(fixture());
 
     await expect(
@@ -474,13 +471,6 @@ describe("getResourcesTool — sends only the parameters the path defines", () =
     ).rejects.toThrow(SpecValidationError);
   });
 
-  it("records the untyped response as sandbox-observed, naming section D-2", () => {
-    const source = readFileSync(resolve(__dirname, "../src/tools/siteManagement.ts"), "utf-8");
-    expect(source).toContain(
-      "// SANDBOX-OBSERVED (differs from spec): the 200 response is untyped in docs/openapi.json; the sandbox returns {PaginationResponse, Resources: [{Id, Name}]}, and undocumented SessionTypeIds on this path returns HTTP 500 rather than being ignored."
-    );
-    expect(source).toContain("docs/mindbody-spec-discrepancies.md section D-2");
-  });
 });
 
 // ── C-29 · getSessionTypesTool ────────────────────────────────────────────────

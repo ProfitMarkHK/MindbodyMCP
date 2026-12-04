@@ -1249,7 +1249,7 @@ export class MindbodyStub {
     });
 
     this.route('GET', '/client/clientcompleteinfo', (request) => {
-      // SANDBOX-OBSERVED (differs from spec): modelled behaviours, evidence
+      // Modelled behaviours, evidence
       // docs/mindbody-spec-discrepancies.md F-3 —
       // - ClientId OR UniqueClientId satisfies the lookup (the spec marks
       //   clientId required and documents uniqueClientId with an unrelated

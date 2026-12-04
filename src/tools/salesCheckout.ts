@@ -329,8 +329,6 @@ function dryRunResult<T extends { shoppingCart?: { grandTotal: number } }>(
   return { ...result, success: true, dryRun: true, message: `Dry run: cart validated and payments match the calculated total (${grandTotal}). Nothing was charged or recorded.` };
 }
 
-// SANDBOX-OBSERVED (differs from spec): a committed reconciling checkout returns empty CartItem.Appointments/AppointmentIds, so an absent list here does not mean the sale failed to reconcile.
-// Recorded in docs/mindbody-spec-discrepancies.md section D-8.
 /**
  * Read the appointment IDs a cart item reconciled. `CartItem.Appointments` is
  * documented as "the IDs of the appointments that were reconciled by this cart

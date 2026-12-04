@@ -194,9 +194,6 @@ export async function addClientToClassTool(
       ClassId: classId,
       RequirePayment: requirePayment,
       Waitlist: waitlist,
-      // SANDBOX-OBSERVED (matches spec, 2026-11-17): AddClientToClassRequest
-      // documents Test and -99 accepted Test: true without committing a visit
-      // (60 future classes probed). No divergence; not an ADR deviation.
       ...(test === true ? { Test: true } : {}),
     });
 
@@ -505,8 +502,6 @@ export async function getWaitlistEntriesTool(
  * boolean `Substitute`. There is no `Class.SubstituteTeacher` field, so
  * `teacherName` is the (now substituting) staff member's name.
  */
-// SPEC-ALIGNED BUT UNVERIFIED: POST /class/substituteclassteacher has no Test flag, so the request
-// and response shapes above are taken from docs/openapi.json alone and have never been exercised against the sandbox.
 export async function substituteClassTeacherTool(
   classId: number,
   substituteTeacherId: number,

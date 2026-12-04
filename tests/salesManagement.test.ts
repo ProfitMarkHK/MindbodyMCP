@@ -146,8 +146,7 @@ describe("getServicesTool (C-19)", () => {
     expect(Object.keys(service)).not.toContain("prerequisite");
   });
 
-  it("sends sessionTypeIds as the session-type filter", async () => {
-    // Validates against the spec: SessionTypeIds is a documented request filter.
+  it("D-7: sends the documented plural SessionTypeIds, which the spec-validating client accepts", async () => {
     const result = await getServicesTool(
       undefined, [23], 1, undefined, false, makeClient(serviceFixture)
     );
@@ -448,7 +447,7 @@ describe("checkoutShoppingCartTool (C-22)", () => {
     expect(result.shoppingCart!.grandTotal).toBe(98.25);
   });
 
-  it("still sends AppointmentIds when reconciling (D-8)", async () => {
+  it("D-8: still sends AppointmentIds when reconciling", async () => {
     const client = new OwnershipClient(checkoutResponse, [OWNED]);
     await checkoutShoppingCartTool(
       "c1",

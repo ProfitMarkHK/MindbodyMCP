@@ -430,14 +430,13 @@ watching for:
 
 **Where the spec and the live API disagree, the observed API wins**, whether it
 was seen on the sandbox or on production — and the divergence is recorded in
-three places: a `// SANDBOX-OBSERVED (differs from spec):` or
-`// PRODUCTION-OBSERVED (differs from spec):` comment at the call site, a
-row in the "Deliberate deviations from the spec" section of
+three places: a row in the "Deliberate deviations from the spec" section of
 [`docs/API.md`](docs/API.md), which states the five conditions for adding a new
-one, and its evidence in `docs/mindbody-spec-discrepancies.md`. A write that cannot be
-probed without committing a real record is aligned to the spec and marked
-`// SPEC-ALIGNED BUT UNVERIFIED:` instead — a weaker claim, and never added to
-the deviations table.
+one, its evidence in `docs/mindbody-spec-discrepancies.md`, and a test named
+for its evidence id (`D-5: …`), which `tests/deviation-records.test.ts`
+enforces. A write that cannot be probed without committing a real record is
+aligned to the spec and listed there as unverified, never added to the
+deviations table.
 
 The full audit of every API call site, with the evidence for every finding, is
 [`docs/mindbody-spec-discrepancies.md`](docs/mindbody-spec-discrepancies.md).

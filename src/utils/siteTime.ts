@@ -276,8 +276,6 @@ export async function resolveReadTimeZone(
  * A `Sale.SaleDateTime` as site-local "YYYY-MM-DDTHH:mm:ss". The date is kept and
  * the time of day converted. A value without a trailing `Z` is returned as is.
  */
-// SANDBOX-OBSERVED (differs from spec): the stamp is the site-local date with a UTC time of day.
-// docs/mindbody-spec-discrepancies.md D-11 (also seen on production).
 function saleStampToSiteLocal(stamp: string, timeZone: string): string {
   if (!stamp.endsWith('Z')) return stamp;
   const ms = siteLocalToEpochMs(stamp, timeZone);

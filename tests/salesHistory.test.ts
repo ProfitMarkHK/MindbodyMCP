@@ -359,7 +359,7 @@ describe("getSalesTool with a pair-counted TotalResults (issue #36)", () => {
     expect(client.salesCalls).toBe(2);
   });
 
-  it("returns all sales when the empty last page reports TotalResults 0, as the sandbox does", async () => {
+  it("D-12: returns all sales when the empty last page reports TotalResults 0, as the sandbox does", async () => {
     const sales = [pairSale(1, 2), pairSale(2, 2), pairSale(3, 2), pairSale(4, 1)];
     const client = new PairCountedSalesClient(sales, (rows) => (rows.length ? pairs(sales) : 0));
     const result = await runPaired(client);

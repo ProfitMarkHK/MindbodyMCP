@@ -634,7 +634,7 @@ const createdClientResponse = {
 };
 
 describe("addClientTool", () => {
-  it("sends both Birthday and BirthDate, because the sandbox demands Birthday", async () => {
+  it("D-5: sends both Birthday and BirthDate, because the sandbox demands Birthday", async () => {
     const recorder = new RecordingClient(createdClientResponse);
 
     const result = await addClientTool(
@@ -678,7 +678,7 @@ describe("addClientTool", () => {
     expect(post.body.LastName).toBe("Johnson");
   });
 
-  it("sends no Test flag, so the call always commits", async () => {
+  it("D-10: sends no Test flag, so the call always commits", async () => {
     // D-10: the endpoint answers "Test mode is not allowed for this endpoint"
     // even though `AddClientRequest.Test` is documented.
     const recorder = new RecordingClient(createdClientResponse);
@@ -696,7 +696,7 @@ describe("addClientTool", () => {
 });
 
 describe("updateClientTool", () => {
-  it("always sends CrossRegionalUpdate: false", async () => {
+  it("D-6: always sends CrossRegionalUpdate: false", async () => {
     // D-6: a site outside a region is refused unless the flag is explicitly
     // false, and the spec documents no default.
     const recorder = new RecordingClient(createdClientResponse);
@@ -1008,7 +1008,7 @@ describe("getClientCompleteInfoTool", () => {
     expect(client.gets).toHaveLength(0);
   });
 
-  it("maps the null collections of a filtered response to empty arrays", async () => {
+  it("F-3: maps the null collections of a filtered response to empty arrays", async () => {
     // F-3: with RequiredClientData set, the unrequested collections come back
     // as JSON null, not the arrays the spec's response model declares.
     const client = new RoutedClient({
