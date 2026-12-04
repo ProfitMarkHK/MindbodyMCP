@@ -1,52 +1,14 @@
 #!/usr/bin/env bash
-# Definition-of-done gate runner for MindbodyMCP
-#
-# Runs every automated quality gate in one command and exits non-zero on any
-# automated failure, so the same command serves the pre-commit hook and any
-# local or remote automation.
-#
-#   Gate 8  scripts/secret-scan.sh + staged .env guard — offline, fail-closed,
-#                                 run first so a credential is refused in the
-#                                 first seconds, not after the two builds
-#   Gate 16 sha256(docs/openapi.json) == docs/openapi.lock — offline, fail-closed,
-#                                 runs second: Gates 1 and 13 both reason against
-#                                 the spec, so its identity is settled first
-#   Gate 3  bun run lint        — oxlint --deny-warnings (complexity budget 3b not wired)
-#   Gate 6  bun run typecheck   — tsc --noEmit
-#   Gate 1  bun test            — full suite (tests + hermetic E2E tier)
-#   Gate 2  (derived from Gate 1)— end-to-end acceptance suite, see below
-#   Gate 13 (derived from Gate 1)— mandatory pagination (tests/pagination-gate.test.ts),
-#                                 scanning src/
-#   Gate 7  bun run build       — tsc && chmod +x dist/index.js  (writes dist/, gitignored)
-#
-# Gates 4, 5, 9, 10, 11 and 12 are NOT run here. Gates 4, 5, 9, 10 and 11
-# need human judgement. Gate 3's complexity budget (3b) is a gap.
-# Gate 12 is retired (no vendored skills left to validate); see
-# docs/quality-gates.md. Gate 8 is wired, but only its
-# offline half: `npm audit --audit-level=moderate` needs the registry, so it is
-# left to CI; the secret scan — the fail-closed half, and the half that can
-# actually block a commit — runs here on every invocation.
-#
-# The opt-in live E2E tier (tests/live/mindbody-live.e2e.ts) is also not run here:
-# it needs real sandbox credentials and is excluded from `bun test` by filename on
-# purpose, so no sentinel from Gate 1 can extend to it. See docs/quality-gates.md.
-#
-# Usage:
-#   bash scripts/check-gates.sh
-#   bun run check
-#
-# Full checklist, including every gap and no-op:
-#   docs/quality-gates.md
 
 set -uo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
-# ── Loop guard (optional) ─────────────────────────────────────────────────────
-# If someone wires this into a Stop-style hook, Claude Code re-invokes the hook
-# with STOP_HOOK_ACTIVE=true. Honour it only when explicitly enabled, so a
-# pre-commit hook is never affected. stdin is never read, so this cannot hang.
-if [ "${QUALITY_GATES_RESPECT_STOP_HOOK:-0}" = "1" ] && [ "${STOP_HOOK_ACTIVE:-false}" = "true" ]; then
+stop_hook_already_ran() {
+  [ "${QUALITY_GATES_RESPECT_STOP_HOOK:-0}" = "1" ] && [ "${STOP_HOOK_ACTIVE:-false}" = "true" ]
+}
+
+if stop_hook_already_ran; then
   echo "SKIP  gates already ran on this stop (STOP_HOOK_ACTIVE=true). Verify manually before pushing."
   exit 0
 fi
@@ -56,33 +18,22 @@ trap 'rm -rf "$LOG_DIR"' EXIT
 
 FAILURES=()
 
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    sha256sum "$1" | awk '{print $1}'
+  fi
+}
+
 pass() { printf 'PASS   %s\n' "$1"; }
 fail() { printf 'FAIL   %s\n' "$1"; FAILURES+=("$1"); }
 
-# ── Gate 8: no committed credentials ─────────────────────────────────────────
-# Two offline parts, ~2s together, and deliberately the FIRST thing that runs so
-# a credential is refused in the first seconds of a commit instead of after two
-# builds and a full test suite.
-#
-# Part 1 — the secret scan. `scripts/secret-scan.sh`, byte for byte the same
-# script both CI workflows call, so there is exactly one pattern and one
-# exclusion list. It is fail-closed itself (a broken scan exits non-zero) and
-# prints filenames only.
-#
-# Part 2 — the staged .env guard. The scan deliberately EXCLUDES `.env` and
-# `.env.*`: a scanner must never read a real credential file to prove it cannot
-# contain one. That makes .gitignore the only thing between `.env.production`
-# and a commit, and `git add -f` defeats it silently. This part reads only the
-# index (`git diff --cached --name-only`) — names, never contents — and refuses
-# the file outright. `.env.example` is the one tracked `.env*` file and stays
-# allowed. With nothing staged (a bare `bun run check`) this part has nothing to
-# check and passes on an empty list.
 echo
 echo "=== Gate 8: secret scan (scripts/secret-scan.sh) + staged .env guard ==="
 SCAN_LOG="$LOG_DIR/secret-scan.log"
 if bash scripts/secret-scan.sh . >"$SCAN_LOG" 2>&1; then
   sed 's/^/    /' "$SCAN_LOG"
-  # Count read from the checkout at run time, not a number in this script.
   SCAN_SCOPE=$(git ls-files | wc -l | tr -d ' ')
   pass "Gate 8  secret scan  (no match across ${SCAN_SCOPE} tracked path(s) in scope)"
 else
@@ -93,39 +44,12 @@ fi
 STAGED_ENV=$(git diff --cached --name-only | grep -E '(^|/)\.env($|\.)' | grep -vE '(^|/)\.env\.example$' || true)
 if [ -n "$STAGED_ENV" ]; then
   STAGED_COUNT=$(printf '%s\n' "$STAGED_ENV" | grep -c .)
-  # Names only. The staged .env* file is never read.
   printf '%s\n' "$STAGED_ENV" | sed 's/^/    staged: /'
   fail "Gate 8  staged .env guard  (${STAGED_COUNT} gitignored credential file(s) staged; .gitignore does not stop git add -f)"
 else
   pass "Gate 8  staged .env guard  (no .env* file staged; .env.example allowed)"
 fi
 
-# ── Gate 16: OpenAPI spec integrity ──────────────────────────────────────────
-# docs/openapi.json is a PINNED mirror of a document Mindbody controls, served
-# unauthenticated at https://api.mindbodyonline.com/public/v6/swagger/doc and
-# maintained by `bun run spec:update` (scripts/update-spec.ts), which refreshes
-# both files together. docs/openapi.lock holds the SHA-256 of the file. This gate
-# re-hashes the file and compares, offline — no network, no credentials, no API
-# call — in well under a second.
-#
-# Why it runs SECOND, immediately after Gate 8 and before the test suite: Gates 1
-# and 13 both reason against this file. tests/classManagement.test.ts validates
-# tool calls against it at runtime, and Gate 13 generates its paged/single GET
-# path types from it. If the spec had drifted, those two gates would be
-# checking the WRONG document and their green result would be meaningless, so
-# settling the spec's identity first is the fail-fast order that actually buys
-# something. Gate 8 still runs before it: a committed credential outranks a stale
-# spec.
-#
-# Fail-closed on four conditions, never silent: missing spec, missing lock,
-# unparseable digest on either side, and mismatch. The two "unparseable" checks
-# matter more than they look — without them an empty lock file would hash-compare
-# against an empty digest and PASS, turning a deleted lock into a green gate.
-#
-# What this gate does NOT prove: that the spec is the CURRENT upstream document.
-# It only proves the two committed files agree. Drift against upstream is a
-# deliberate choice in this repo — the spec is pinned, not auto-followed — and is
-# the subject of the drift policy in docs/quality-gates.md under Gate 16.
 echo
 echo "=== Gate 16: OpenAPI spec integrity (sha256 of docs/openapi.json vs docs/openapi.lock) ==="
 SPEC_JSON="docs/openapi.json"
@@ -139,12 +63,7 @@ elif [ ! -f "$SPEC_LOCK" ]; then
 elif ! command -v shasum >/dev/null 2>&1 && ! command -v sha256sum >/dev/null 2>&1; then
   fail "Gate 16 OpenAPI spec integrity could not run: no sha256 tool found (neither shasum nor sha256sum is on PATH)"
 else
-  # shasum ships with macOS and most Linux; Git Bash on Windows has sha256sum.
-  if command -v shasum >/dev/null 2>&1; then
-    SPEC_ACTUAL=$(shasum -a 256 "$SPEC_JSON" | awk '{print $1}')
-  else
-    SPEC_ACTUAL=$(sha256sum "$SPEC_JSON" | awk '{print $1}')
-  fi
+  SPEC_ACTUAL=$(sha256_of "$SPEC_JSON")
   SPEC_PINNED=$(head -n 1 "$SPEC_LOCK" | tr -d '[:space:]')
 
   if ! printf '%s' "$SPEC_ACTUAL" | grep -qE "$SPEC_HEX"; then
@@ -158,24 +77,8 @@ else
   fi
 fi
 
-# ── Gate 1: all tests pass ───────────────────────────────────────────────────
-# bunfig.toml sets [test] coverageThreshold = 0.10. Bun 1.4.0 reads that as a
-# FRACTION (0.0-1.0) enforced PER FILE against % Funcs, and 0.10 is the measured
-# floor, so a green suite exits 0 today. The gate still tells the two reasons a
-# run can exit non-zero apart: a real test failure, and anything else — a coverage
-# threshold breach, a crash after the last assertion, an unhandled rejection.
-# Both fail the runner; they are reported separately because the fix differs, and
-# because the second must never be mistaken for "tests are fine, ignore it".
 echo "=== Gate 1: bun test ==="
 TEST_LOG="$LOG_DIR/test.log"
-# Discovery is scoped twice, on purpose. bunfig.toml sets `[test] root = "./tests"`,
-# so even a bare `bun test` (and `bun run test`) no longer walks nested sibling
-# worktrees or scratch checkouts sitting in the repo root — each of which would
-# otherwise run a second copy of the whole suite and print its own GATE2/GATE13
-# sentinels. Bun does not honour .gitignore for discovery, so the bunfig setting is
-# the real fix. The explicit path here is the belt-and-braces layer: it pins this
-# runner to tests/ even if that config is lost. Every suite in this repo lives in
-# tests/.
 bun test ./tests >"$TEST_LOG" 2>&1
 TEST_RC=$?
 sed 's/^/    /' "$TEST_LOG"
@@ -193,25 +96,6 @@ else
   pass "Gate 1  bun test  (${TEST_PASSES} passing)"
 fi
 
-# ── Gate 2: end-to-end / acceptance suite ────────────────────────────────────
-# Gate 1 ALREADY SUBSUMES GATE 2, deliberately.
-#
-# tests/e2e-mcp-server.test.ts is named *.test.ts, so `bun test` above already
-# spawned it: it starts a real MCP server subprocess over STDIO, speaks real MCP
-# JSON-RPC to it, and points it at a local stub Mindbody API. Running it again
-# here would spawn that whole subprocess suite a second time for no extra signal,
-# so Gate 2's verdict is derived from Gate 1's log rather than re-run.
-#
-# The suite prints its own result line, `GATE2_E2E_RESULT tests=N failures=M`,
-# from its afterAll hook. That is the only reliable "it ran" signal: bun prints a
-# file header only when a test in that file FAILS, so on a green run the file name
-# never appears in the output at all.
-#
-# Gate 2 is a real failing gate, and fail-closed:
-#   - sentinel missing  => the suite did not run (renamed, deleted, excluded, or
-#                          beforeAll threw) => FAIL;
-#   - failures > 0      => an acceptance test failed => FAIL;
-#   - otherwise         => PASS.
 echo
 echo "=== Gate 2: end-to-end acceptance suite (derived from Gate 1's bun test run) ==="
 E2E_RESULT=$(grep -E '^GATE2_E2E_RESULT tests=[0-9]+ failures=[0-9]+$' "$TEST_LOG" | tail -1)
@@ -231,20 +115,6 @@ else
   fi
 fi
 
-# ── Gate 13: mandatory pagination ────────────────────────────────────────────
-# Also subsumed by Gate 1, for the same reason as Gate 2: tests/pagination-gate.test.ts
-# is a *.test.ts file the single `bun test` above already ran. The type checker does
-# the enforcing (src/api/specPaths.ts types the client's paths, so a paged endpoint
-# compiles only through fetchAllPages); the suite proves that is in place: the path
-# list is fresh, the escape fixtures still fail to compile, the runtime net throws,
-# and no network client exists outside src/api/. There is no allowlist.
-#
-# The suite prints `GATE13_PAGINATION_CHECKS passed=N total=M` from its afterAll
-# hook. Fail-closed on all three:
-#   - sentinel missing         => the suite did not run                  => FAIL;
-#   - total < GATE13_MIN_CHECKS => checks were deleted (vacuous)          => FAIL;
-#   - passed != total          => at least one check failed or never ran => FAIL.
-# Raise GATE13_MIN_CHECKS when checks are added; lower it only with a reason.
 GATE13_MIN_CHECKS=17
 echo
 echo "=== Gate 13: mandatory pagination (derived from Gate 1's bun test run) ==="
@@ -265,7 +135,6 @@ else
   fi
 fi
 
-# ── Gate 3: lint ─────────────────────────────────────────────────────────────
 echo
 echo "=== Gate 3: bun run lint ==="
 if bun run lint; then
@@ -274,7 +143,6 @@ else
   fail "Gate 3  bun run lint"
 fi
 
-# ── Gate 6: type checking ────────────────────────────────────────────────────
 echo
 echo "=== Gate 6: bun run typecheck ==="
 if bun run typecheck; then
@@ -283,7 +151,6 @@ else
   fail "Gate 6  bun run typecheck"
 fi
 
-# ── Gate 7: build ────────────────────────────────────────────────────────────
 echo
 echo "=== Gate 7: bun run build (writes dist/, which is gitignored) ==="
 if bun run build; then
@@ -292,7 +159,6 @@ else
   fail "Gate 7  bun run build"
 fi
 
-# ── Report ───────────────────────────────────────────────────────────────────
 echo
 echo "=== Summary ==="
 if [ "${#FAILURES[@]}" -gt 0 ]; then

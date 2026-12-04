@@ -68,3 +68,13 @@ describe("mcp-sidecar refs lookup", () => {
     });
   }, SIDECAR_TIMEOUT_MS);
 });
+
+describe("mcp-sidecar port validation", () => {
+  it("refuses a port that is not digits only, since 1@host would point the health URL at another host", () => {
+    withHome((home) => {
+      const r = runSidecar(home, ["--port", "1@example.com"]);
+      expect(r.code).toBe(2);
+      expect(r.stderr).toContain("Invalid --port '1@example.com' (expected a number)");
+    });
+  }, SIDECAR_TIMEOUT_MS);
+});

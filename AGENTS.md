@@ -259,6 +259,14 @@ is a bug.
   `lsof` and `ps -o`; without them a healthy port is refused.
 - Port held but unhealthy → it refuses and points at `-Stop` / `--stop`, rather than
   launching into `EADDRINUSE`.
+- Stop, and the idempotence check, treat a process as this profile's sidecar only when its
+  command line runs this profile's entry with `--transport http`. The pid file alone is not
+  trusted: pids are reused, so a stale file can name an unrelated process.
+- The port must be digits only. It is spliced into the loopback health URL, where a value
+  such as `1@host` would name another host.
+- The PowerShell sidecar sets `MCP_ALLOW_UNAUTHENTICATED=true` only around the launch and
+  restores the previous value afterwards. A script shares its caller's environment, so a
+  flag left set would let a later HTTP server in the same session start unauthenticated.
 - Stop kills the process tree, not just the listener. `bun --watch` forks the real
   listener, so killing only the child makes the watcher respawn it and the port looks
   immortal.

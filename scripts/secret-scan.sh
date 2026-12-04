@@ -1,36 +1,12 @@
 #!/usr/bin/env bash
-#
-# Fail-closed scan for hardcoded credentials.
-#
-# Single source of truth: this script was copy-pasted into five places in the
-# GitHub Actions workflows. Extracted here so the pattern and the exclusions are
-# changed in exactly one place.
-#
-# Pattern: a key-shaped name, a separator, then a quoted value of 8+ characters,
-# or a PEM private-key header.
-#
-# `grep -rl` prints FILENAMES ONLY. A matched line is never echoed to the log,
-# so a real credential that lands in the repo cannot be re-published by the scan
-# that catches it.
-#
-# Scope: the CURRENT checkout. A linked git worktree nested inside the target is
-# a separate checkout on its own branch, not part of this working tree; the
-# session working in it runs this same script from its own root. Without this,
-# one branch's in-flight edit to ci.yml turns another branch's gate red on a
-# file that is not its own. The exclusions are verified (a `.git` FILE, i.e. a
-# linked worktree rather than a clone) and always printed, so nothing is skipped
-# silently — and if the worktree list cannot be read, nothing is excluded.
-#
-# Usage: bash scripts/secret-scan.sh [path]   (path defaults to ".")
-# Exits 0 when clean, 1 when a secret is found, 1 when the scan itself breaks.
-
-# No `set -e`: the grep exit code is the control signal and is captured via `||`.
 set -uo pipefail
 
 TARGET="${1:-.}"
 
-# Linked worktrees nested inside TARGET are out of this checkout's scope. Worktree
-# paths come back absolute, so TARGET is resolved before they are compared.
+is_linked_worktree() {
+  [ -f "$1/.git" ]
+}
+
 exclude_flags=()
 excluded=""
 worktrees=$(git -C "$TARGET" worktree list --porcelain 2>/dev/null) || worktrees=""
@@ -44,18 +20,13 @@ if [ -n "$worktrees" ]; then
     [ -n "$wt" ] || continue
     [ "$wt" = "$self_root" ] && continue
     case "$wt" in "$target_abs"/*) ;; *) continue ;; esac
-    # A linked worktree has a .git FILE pointing into .git/worktrees; a clone has
-    # a .git directory. Only the former is another checkout of this repo.
-    [ -f "$wt/.git" ] || continue
+    is_linked_worktree "$wt" || continue
     exclude_flags+=("--exclude-dir=$(basename "$wt")")
     excluded="${excluded}    ${wt}"$'\n'
-    # grep's --exclude-dir matches on the basename anywhere under TARGET, so a
-    # same-named directory that is NOT this worktree would be skipped too. That is
-    # the one way this exclusion can hide a file; say so rather than pass quietly.
-    others=$(find "$target_abs" -type d -name "$(basename "$wt")" -not -path "$wt" -not -path "*/.git/*" -not -path "*/node_modules/*" 2>/dev/null | head -5)
-    if [ -n "$others" ]; then
+    same_named_dirs_also_excluded=$(find "$target_abs" -type d -name "$(basename "$wt")" -not -path "$wt" -not -path "*/.git/*" -not -path "*/node_modules/*" 2>/dev/null | head -5)
+    if [ -n "$same_named_dirs_also_excluded" ]; then
       echo "::warning::Excluded by name, so these are unscanned too (not worktrees):"
-      printf '%s\n' "$others" | sed 's/^/    /'
+      printf '%s\n' "$same_named_dirs_also_excluded" | sed 's/^/    /'
     fi
   done <<<"$worktrees"
 fi

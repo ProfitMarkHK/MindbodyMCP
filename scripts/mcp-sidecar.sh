@@ -1,38 +1,4 @@
 #!/usr/bin/env bash
-#
-# Start a loopback Streamable HTTP MCP sidecar, resolving credentials from
-# 1Password at launch. macOS and Linux.
-#
-# Runs:
-#   op run --env-file <refs> -- bun --watch run <entry> --transport http \
-#       --port <port> --host 127.0.0.1
-#
-# <entry> is scripts/dev-sandbox.ts for sandbox, which pins the site to -99 and refuses a
-# conflicting MINDBODY_SITE_ID; and src/index.ts for prod.
-#
-# Manual use only. Nothing here runs at login, by design: the 1Password unlock
-# needs a human, and the sidecar only needs to exist while you are working against
-# Mindbody.
-#
-# The refs file holds `op://` pointers only, never secret values. It lives outside the
-# repo, in ~/.config/mindbody/, so every worktree shares one copy: the same files that
-# launch:sandbox and launch:prod read. MINDBODY_OP_REF_FILE overrides the path.
-#
-# Why a sidecar instead of stdio: a client that spawns `op run` itself dies 60s
-# after a locked vault with `error initializing client: authorization timeout`,
-# with nothing on screen to explain it. Starting it here moves the failure into a
-# terminal you can see, and decouples the secret-holding process from the client.
-#
-# --background assumes the 1Password app integration is enabled, so the unlock
-# prompt is a GUI dialog. If your CLI falls back to a console password prompt,
-# that prompt would be invisible: use the default foreground mode instead.
-#
-# Usage:
-#   ./scripts/mcp-sidecar.sh                  # sandbox, foreground
-#   ./scripts/mcp-sidecar.sh --profile prod   # LIVE Mindbody site
-#   ./scripts/mcp-sidecar.sh --background     # detach and poll /health
-#   ./scripts/mcp-sidecar.sh --stop                  # add the same --profile/--port you started with
-#
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -42,10 +8,21 @@ PROFILE="sandbox"
 PORT=""
 BACKGROUND="false"
 STOP="false"
+READINESS_TIMEOUT_SECONDS=90
 
 usage() {
   cat <<'EOF'
 Start a loopback Streamable HTTP MCP sidecar, resolving credentials from 1Password.
+Manual use only: nothing runs at login. macOS and Linux.
+
+Runs: op run --env-file <refs> -- bun --watch run <entry> \
+        --transport http --port <port> --host 127.0.0.1
+  <entry>  scripts/dev-sandbox.ts for sandbox (site pinned to -99), src/index.ts for prod
+  <refs>   ~/.config/mindbody/<profile>.env, op:// pointers only (MINDBODY_OP_REF_FILE
+           overrides it)
+
+--background assumes the 1Password app integration, so the unlock prompt is a GUI
+dialog. If your CLI falls back to a console password prompt, run in the foreground.
 
 Options:
   -p, --profile sandbox|prod   Credential profile (default: sandbox)
@@ -77,24 +54,24 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+require_digits_only_port() {
+  case "$1" in
+    *[!0-9]*) echo "Invalid --port '$1' (expected a number)" >&2; exit 2 ;;
+  esac
+}
+
+default_port_for_profile() {
+  case "$1" in prod) echo "3001" ;; *) echo "3000" ;; esac
+}
+
 case "$PROFILE" in
-  # Sandbox goes through dev-sandbox.ts, which sets MINDBODY_SITE_ID=-99 in code and refuses a conflicting value.
   sandbox) ENTRY="$ROOT/scripts/dev-sandbox.ts" ;;
   prod)    ENTRY="$ROOT/src/index.ts" ;;
   *) echo "Invalid --profile '$PROFILE' (expected sandbox or prod)" >&2; exit 2 ;;
 esac
-# Same refs as launch:sandbox and launch:prod (scripts/op-sat.ts profileConfig), so one copy
-# serves every worktree. MINDBODY_OP_REF_FILE overrides it, as it does there.
 REFS="${MINDBODY_OP_REF_FILE:-$HOME/.config/mindbody/$PROFILE.env}"
-# Each profile has its own default port, so both can run at once. --port overrides it.
-if [ -z "$PORT" ]; then
-  case "$PROFILE" in prod) PORT="3001" ;; *) PORT="3000" ;; esac
-fi
-# Digits only: the port is spliced into the health URL, where "1@host" would name another host.
-case "$PORT" in
-  *[!0-9]*) echo "Invalid --port '$PORT' (expected a number)" >&2; exit 2 ;;
-esac
-# Printed hints must name this profile and port, or they stop a different sidecar.
+PORT="${PORT:-$(default_port_for_profile "$PROFILE")}"
+require_digits_only_port "$PORT"
 STOP_CMD="$0 --profile $PROFILE --port $PORT --stop"
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/mindbody-mcp"
@@ -106,8 +83,6 @@ LOG_ERR="$STATE_DIR/sidecar-$PROFILE.err.log"
 HEALTH_URL="http://127.0.0.1:$PORT/health"
 MCP_URL="http://127.0.0.1:$PORT/mcp"
 
-# The loopback URL is written out here, not read from $HEALTH_URL: rule 6 of the gate
-# (docs/quality-gates.md) only accepts this exact line.
 healthy() { curl -fsS --max-time 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; }
 
 port_owner_pid() {
@@ -124,10 +99,7 @@ kill_tree() {
   kill "$pid" 2>/dev/null || true
 }
 
-# A process is ours to stop only when its command line runs this profile's entry with
-# --transport http. A pid file is not proof: pids are reused, so a stale file can name an
-# unrelated process.
-is_sidecar() {
+is_this_profiles_sidecar_by_command_line() {
   local args
   args="$(ps -o args= -p "$1" 2>/dev/null || true)"
   case "$args" in
@@ -136,19 +108,18 @@ is_sidecar() {
   esac
 }
 
-# ------------------------------------------------------------------ --stop
 if [ "$STOP" = "true" ]; then
   targets=""
   if [ -f "$PID_FILE" ]; then
     pid_from_file="$(tr -dc '0-9' <"$PID_FILE")"
-    if [ -n "$pid_from_file" ] && is_sidecar "$pid_from_file"; then
+    if [ -n "$pid_from_file" ] && is_this_profiles_sidecar_by_command_line "$pid_from_file"; then
       targets="$pid_from_file"
     fi
   fi
   rm -f "$PID_FILE"
 
   for owner in $(port_owner_pid); do
-    if ! is_sidecar "$owner"; then
+    if ! is_this_profiles_sidecar_by_command_line "$owner"; then
       echo "Port $PORT is held by pid $owner, which is not a sidecar for profile $PROFILE. Not stopping it." >&2
       exit 1
     fi
@@ -170,13 +141,11 @@ if [ "$STOP" = "true" ]; then
   exit 0
 fi
 
-# ------------------------------------------------------------ pre-flight
 if healthy; then
-  # /health does not say which site answers, so only this profile's own sidecar counts.
   owners="$(port_owner_pid)"
   ours="false"
   for owner in $owners; do
-    if is_sidecar "$owner"; then ours="true"; else ours="false"; break; fi
+    if is_this_profiles_sidecar_by_command_line "$owner"; then ours="true"; else ours="false"; break; fi
   done
   if [ "$ours" != "true" ]; then
     echo "Something answers on 127.0.0.1:$PORT but it cannot be confirmed as a sidecar for profile $PROFILE (pid $(echo ${owners:-unknown}))." >&2
@@ -230,7 +199,6 @@ OP_ARGS=(
   bun --watch run "$ENTRY" --transport http --port "$PORT" --host 127.0.0.1
 )
 
-# ------------------------------------------------------------- foreground
 if [ "$BACKGROUND" != "true" ]; then
   echo "Starting sidecar (foreground). Unlock 1Password when prompted."
   echo "  MCP:    $MCP_URL"
@@ -240,7 +208,6 @@ if [ "$BACKGROUND" != "true" ]; then
   exec op "${OP_ARGS[@]}"
 fi
 
-# ------------------------------------------------------------- background
 echo "Starting sidecar in the background. Unlock 1Password when prompted."
 
 nohup op "${OP_ARGS[@]}" >>"$LOG_OUT" 2>>"$LOG_ERR" &
@@ -248,10 +215,8 @@ PID=$!
 echo "$PID" >"$PID_FILE"
 disown "$PID" 2>/dev/null || true
 
-# 90s: the CLI gives up on a locked vault after 60s, so allow a little beyond it
-# for a human to answer the prompt.
 elapsed=0
-while [ "$elapsed" -lt 90 ]; do
+while [ "$elapsed" -lt "$READINESS_TIMEOUT_SECONDS" ]; do
   if healthy; then break; fi
   if ! kill -0 "$PID" 2>/dev/null; then break; fi
   sleep 1
@@ -260,13 +225,11 @@ done
 
 if ! healthy; then
   echo >&2
-  echo "Sidecar did not become healthy within 90s. The HTTP health probe may be missing from PATH; check the log." >&2
+  echo "Sidecar did not become healthy within ${READINESS_TIMEOUT_SECONDS}s. The HTTP health probe may be missing from PATH; check the log." >&2
   if [ -f "$LOG_ERR" ]; then
     echo '--- last stderr lines ---' >&2
     tail -n 15 "$LOG_ERR" >&2
   fi
-  # Clean up rather than leaving a zombie holding the port, which would then trip
-  # the pre-flight guard on the next run.
   kill_tree "$PID"
   rm -f "$PID_FILE"
   echo "Cleaned up pid $PID." >&2

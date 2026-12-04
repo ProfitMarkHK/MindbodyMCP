@@ -68,6 +68,12 @@ a second entry point would be a second source of truth, and the suite is cheap
 enough that the trade buys nothing. It is the same command as `bun run check`,
 so nothing a commit passes can fail a manual check and vice versa.
 
+If the runner is ever wired into a Claude Code Stop-style hook, set
+`QUALITY_GATES_RESPECT_STOP_HOOK=1` there. Claude Code re-invokes such a hook
+with `STOP_HOOK_ACTIVE=true`; with both set, the runner prints `SKIP` and exits
+0 instead of looping. The guard is off unless explicitly enabled, so the
+pre-commit hook is never affected, and it never reads stdin, so it cannot hang.
+
 **Documentation-only commits skip the hook.** When every staged file is a
 `*.md` file or `LICENSE`, the hook prints a notice and exits 0 without running
 the gates. No automated gate reads those files (the secret scan already

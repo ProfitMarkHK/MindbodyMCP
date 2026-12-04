@@ -63,8 +63,6 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $root) { $root = (Get-Location).Path }
-# Sandbox goes through dev-sandbox.ts, which forces MINDBODY_SITE_ID=-99 in code, so a
-# wrong SITE_ID in the sandbox refs or 1Password item cannot reach a live site.
 if ($Profile -eq 'prod') {
   $entry = Join-Path $root 'src\index.ts'
   $refs = Join-Path $root '.env.op-refs.prod'
@@ -72,8 +70,7 @@ if ($Profile -eq 'prod') {
   $entry = Join-Path $root 'scripts\dev-sandbox.ts'
   $refs = Join-Path $root '.env.op-refs'
 }
-# Each profile has its own default port, so both can run at once. -Port overrides it.
-# This must run before -Stop and the health URL use $Port.
+$readinessTimeoutSeconds = 90
 if ($Port -eq 0) { $Port = if ($Profile -eq 'prod') { 3001 } else { 3000 } }
 
 $stateDir = Join-Path $env:LOCALAPPDATA 'mindbody-mcp'
@@ -84,7 +81,6 @@ $logErr = Join-Path $stateDir "sidecar-$Profile.err.log"
 
 $healthUrl = "http://127.0.0.1:$Port/health"
 $mcpUrl = "http://127.0.0.1:$Port/mcp"
-# Printed hints must name this profile and port, or they stop a different sidecar.
 $stopCmd = "$($MyInvocation.MyCommand.Path) -Profile $Profile -Port $Port -Stop"
 
 function Fail {
@@ -94,8 +90,6 @@ function Fail {
 }
 
 function Test-Health {
-  # The loopback URL is written out because rule 6 of the gate (docs/quality-gates.md) only
-  # accepts this exact line.
   try {
     $r = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/health" -TimeoutSec 2 -UseBasicParsing -ErrorAction Stop
     return ($r.StatusCode -eq 200)
@@ -110,10 +104,7 @@ function Get-PortOwners {
   return @($owners)
 }
 
-function Test-IsSidecar {
-  # A process is ours to stop only when its command line runs this profile's entry with
-  # --transport http. A pid file is not proof: pids are reused, so a stale file can name an
-  # unrelated process.
+function Test-IsThisProfilesSidecarByCommandLine {
   param([int]$ProcessId)
   $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
   if (-not $proc -or -not $proc.CommandLine) { return $false }
@@ -124,21 +115,18 @@ function Test-IsSidecar {
 
 function Stop-Tree {
   param([int]$ProcessId)
-  # /T is required: `bun --watch` forks the real listener, so killing only the
-  # listener makes the watcher start a new one.
   & taskkill.exe /T /F /PID $ProcessId 2>&1 | Out-Null
 }
 
-# ---------------------------------------------------------------- -Stop
 if ($Stop) {
   $targets = New-Object System.Collections.Generic.List[int]
   if (Test-Path $pidFile) {
     $raw = (Get-Content $pidFile -Raw).Trim()
-    if ($raw -match '^\d+$' -and (Test-IsSidecar -ProcessId ([int]$raw))) { $targets.Add([int]$raw) }
+    if ($raw -match '^\d+$' -and (Test-IsThisProfilesSidecarByCommandLine -ProcessId ([int]$raw))) { $targets.Add([int]$raw) }
   }
   Remove-Item $pidFile -ErrorAction SilentlyContinue
   foreach ($owner in Get-PortOwners) {
-    if (-not (Test-IsSidecar -ProcessId $owner)) {
+    if (-not (Test-IsThisProfilesSidecarByCommandLine -ProcessId $owner)) {
       Fail @("Port $Port is held by pid $owner, which is not a sidecar for profile $Profile. Not stopping it.")
     }
     if (-not $targets.Contains($owner)) { $targets.Add($owner) }
@@ -154,11 +142,9 @@ if ($Stop) {
   exit 0
 }
 
-# ---------------------------------------------------------- pre-flight
 if (Test-Health) {
-  # /health does not say which site answers, so only this profile's own sidecar counts.
   $owners = @(Get-PortOwners)
-  $foreign = @($owners | Where-Object { -not (Test-IsSidecar -ProcessId $_) })
+  $foreign = @($owners | Where-Object { -not (Test-IsThisProfilesSidecarByCommandLine -ProcessId $_) })
   if ($owners.Count -eq 0 -or $foreign.Count -gt 0) {
     Fail @(
       "Something answers on 127.0.0.1:$Port but it is not a sidecar for profile $Profile (pid $($owners -join ', ')).",
@@ -201,14 +187,11 @@ if ($Profile -eq 'prod') {
   Write-Host "PROFILE: prod - this connects to the LIVE Mindbody site." -ForegroundColor Yellow
 }
 
-# A script shares its caller's environment, so the flag is put back after each launch.
-# Left set, a later HTTP server in the same session would start unauthenticated.
-$previousAllow = $env:MCP_ALLOW_UNAUTHENTICATED
+$allowUnauthenticatedBeforeLaunch = $env:MCP_ALLOW_UNAUTHENTICATED
 
 $argLine = 'run --env-file "{0}" -- bun --watch run "{1}" --transport http --port {2} --host 127.0.0.1' -f `
   $refs, $entry, $Port
 
-# ------------------------------------------------------------ foreground
 if (-not $Background) {
   Write-Host "Starting sidecar (foreground). Unlock 1Password when prompted."
   Write-Host "  MCP:    $mcpUrl"
@@ -220,12 +203,11 @@ if (-not $Background) {
     & op run --env-file $refs -- bun --watch run $entry --transport http --port $Port --host 127.0.0.1
     $code = $LASTEXITCODE
   } finally {
-    $env:MCP_ALLOW_UNAUTHENTICATED = $previousAllow
+    $env:MCP_ALLOW_UNAUTHENTICATED = $allowUnauthenticatedBeforeLaunch
   }
   exit $code
 }
 
-# ------------------------------------------------------------ background
 Write-Host "Starting sidecar in the background. Unlock 1Password when prompted."
 
 try {
@@ -233,14 +215,12 @@ try {
   $proc = Start-Process -FilePath 'op' -ArgumentList $argLine -WorkingDirectory $root -PassThru `
     -WindowStyle Hidden -RedirectStandardOutput $logOut -RedirectStandardError $logErr
 } finally {
-  $env:MCP_ALLOW_UNAUTHENTICATED = $previousAllow
+  $env:MCP_ALLOW_UNAUTHENTICATED = $allowUnauthenticatedBeforeLaunch
 }
 
 $proc.Id | Set-Content -Path $pidFile -Encoding ascii
 
-# 90s: the CLI gives up on a locked vault after 60s, so allow a little beyond it
-# for a human to answer the prompt.
-$deadline = (Get-Date).AddSeconds(90)
+$deadline = (Get-Date).AddSeconds($readinessTimeoutSeconds)
 $healthy = $false
 while ((Get-Date) -lt $deadline) {
   if ($proc.HasExited) { break }
@@ -250,13 +230,11 @@ while ((Get-Date) -lt $deadline) {
 
 if (-not $healthy) {
   Write-Host ''
-  [Console]::Error.WriteLine('Sidecar did not become healthy within 90s.')
+  [Console]::Error.WriteLine("Sidecar did not become healthy within ${readinessTimeoutSeconds}s.")
   if (Test-Path $logErr) {
     Write-Host '--- last stderr lines ---'
     Get-Content $logErr -Tail 15 | ForEach-Object { [Console]::Error.WriteLine($_) }
   }
-  # Clean up rather than leaving a zombie holding the port, which would then trip
-  # the pre-flight guard on the next run.
   Stop-Tree -ProcessId $proc.Id
   Remove-Item $pidFile -ErrorAction SilentlyContinue
   [Console]::Error.WriteLine("Cleaned up pid $($proc.Id).")

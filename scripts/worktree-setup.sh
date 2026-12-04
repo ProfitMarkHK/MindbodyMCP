@@ -1,21 +1,4 @@
 #!/usr/bin/env bash
-#
-# Prepare a new git worktree of this repo: copy the local, gitignored files it lacks
-# from the main checkout, then install dependencies. Run it from inside the new worktree:
-#
-#   bash scripts/worktree-setup.sh               # copy, then bun install --frozen-lockfile
-#   bash scripts/worktree-setup.sh --no-install  # copy only
-#
-# Copies come from the main checkout (the first entry of `git worktree list`). A file the
-# worktree already has is kept, never overwritten. Only files git ignores are copied: a
-# file that is not ignored is refused, so this cannot put a credential where it could be
-# committed.
-#
-# Copied files:
-#   .env.op-refs, .env.op-refs.prod   op:// pointers for manual `op run --env-file` use.
-#                                     The launchers and mcp-sidecar.sh read
-#                                     ~/.config/mindbody/ instead (docs/SECRETS.md).
-#   .claude/settings.local.json       this machine's Claude Code settings
 set -euo pipefail
 
 INSTALL="true"
@@ -25,18 +8,32 @@ case "${1:-}" in
   -h|--help)
     cat <<'EOF'
 Usage: bash scripts/worktree-setup.sh [--no-install]
-  Copies the local ignored files from the main checkout into this worktree, then runs
+  Run from inside a new worktree of this repo. Copies the local ignored files from the
+  main checkout (the first entry of `git worktree list`) into this worktree, then runs
   bun install --frozen-lockfile. --no-install copies only.
+
+  A file the worktree already has is kept, never overwritten. A file git does not ignore
+  is refused, so no credential is put where it could be committed.
+
+  Copied files:
+    .env.op-refs, .env.op-refs.prod   op:// pointers for manual `op run --env-file` use.
+                                      The launchers and mcp-sidecar.sh read
+                                      ~/.config/mindbody/ instead (docs/SECRETS.md).
+    .claude/settings.local.json       this machine's Claude Code settings
 EOF
     exit 0 ;;
   *) echo "Unknown argument: $1" >&2; exit 2 ;;
 esac
 
+main_checkout_path() {
+  local listing first
+  listing="$(git -C "$1" worktree list --porcelain)"
+  first="${listing%%$'\n'*}"
+  printf '%s' "${first#worktree }"
+}
+
 WORKTREE="$(git rev-parse --show-toplevel)"
-# `git worktree list` names the main checkout first, whichever worktree this runs in.
-LISTING="$(git -C "$WORKTREE" worktree list --porcelain)"
-MAIN="${LISTING%%$'\n'*}"
-MAIN="${MAIN#worktree }"
+MAIN="$(main_checkout_path "$WORKTREE")"
 
 if [ "$MAIN" = "$WORKTREE" ]; then
   echo "This is the main checkout: nothing to copy."
@@ -63,8 +60,6 @@ else
 fi
 
 if [ "$INSTALL" = "true" ]; then
-  # Bun runs lifecycle scripts through an unquoted `cd`, so a backslash in the path makes
-  # `bun install` fail with ENOENT, and `bun test --cwd` fails too. Refuse here, with the reason.
   case "$WORKTREE" in
     *\\*)
       echo "Not installing: the path contains a backslash, which bun cannot handle: $WORKTREE" >&2
