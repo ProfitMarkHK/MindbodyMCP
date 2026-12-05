@@ -53,7 +53,7 @@ import {
   getContractsTool,
   getCustomPaymentMethodsTool,
 } from './tools/salesManagement.js';
-import { getSalesTool } from './tools/salesHistory.js';
+import { getSaleTool, getSalesTool } from './tools/salesHistory.js';
 import {
   getSessionTypePricingOptionsTool,
   setSessionTypeServiceTool,
@@ -593,6 +593,18 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
             clientIds: { type: 'array', items: { type: 'string' }, description: 'Only sales to these client IDs' },
             matchAppointments: { type: 'boolean', description: 'Also attribute product sales to staff on any appointment the same client had that site-local day (default false)' },
           },
+        },
+      },
+      {
+        name: 'getSale',
+        description: 'Read the one sale with this id on this site-local day (GET /sale/sales). SaleId is always sent with the day\'s StartSaleDateTime/EndSaleDateTime, because SaleId alone only searches the API\'s recent window and returns an empty 200 for an older sale (D-15). A wrong id or day is a not-found error, not an empty result. saleDateTime is site-local (no UTC offset); do not convert it.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            saleId: { type: 'number', description: 'Sale ID to read (required)' },
+            date: { type: 'string', description: 'The sale\'s site-local day (YYYY-MM-DD, required). Sent as StartSaleDateTime T00:00:00 and EndSaleDateTime T23:59:59' },
+          },
+          required: ['saleId', 'date'],
         },
       },
       {
@@ -1327,6 +1339,10 @@ const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult
           matchAppointments: args.matchAppointments as boolean | undefined,
         });
         return { content: [{ type: 'text', text: JSON.stringify(salesResult, null, 2) }] };
+
+      case 'getSale':
+        const saleResult = await getSaleTool(args.saleId as number, args.date as string);
+        return { content: [{ type: 'text', text: JSON.stringify(saleResult, null, 2) }] };
 
       case 'checkoutShoppingCart':
         const checkoutResult = await checkoutShoppingCartTool(

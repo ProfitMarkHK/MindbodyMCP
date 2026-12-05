@@ -73,6 +73,7 @@ const EXPECTED_TOOL_NAMES = [
   'getContracts',
   'getCustomPaymentMethods',
   'getSales',
+  'getSale',
   'checkoutShoppingCart',
   'purchaseContract',
   'getSites',
@@ -347,7 +348,7 @@ describe('tools/list', () => {
 
   itE2E('tells callers that sale times are site-local, not UTC (#132)', async () => {
     const { tools } = await client.listTools();
-    for (const name of ['getSales', 'getClientPurchases']) {
+    for (const name of ['getSales', 'getSale', 'getClientPurchases']) {
       const tool = tools.find((entry) => entry.name === name);
       expect(tool, `${name} must be registered`).toBeDefined();
       expect(tool!.description).toContain('site-local');

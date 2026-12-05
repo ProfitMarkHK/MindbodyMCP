@@ -3,7 +3,7 @@ import { readFileSync } from "fs";
 import { resolve } from "path";
 import type { AxiosRequestConfig } from "axios";
 import { SpecValidatingClient } from "./spec-validating-client.js";
-import { getSalesTool, APPOINTMENT_MATCH_NOTE } from "../src/tools/salesHistory.js";
+import { getSaleTool, getSalesTool, APPOINTMENT_MATCH_NOTE } from "../src/tools/salesHistory.js";
 import type { IMindbodyClient } from "../src/api/client.js";
 import { SimpleCache } from "../src/cache/index.js";
 
@@ -284,6 +284,109 @@ describe("getSalesTool", () => {
       const result = await getSalesTool({ startDate: "2026-09-15" }, client, client.cache, new Date("2026-11-11T03:00:00Z"));
       expect([result.startDate, result.endDate]).toEqual(["2026-09-15", "2026-11-11"]);
     });
+  });
+});
+
+describe("getSaleTool", () => {
+  const saleId = REP_7_TWO_PRODUCTS_A_SERVICE_AND_A_RETURNED_PRODUCT;
+  const date = "2026-11-03";
+  const sold = SALES_WITH_UNCONVERTED_STAMPS_NO_Z[0];
+
+  it("D-15: sends SaleId with the full site-local day and returns that exact sale", async () => {
+    const client = salesClient();
+    const result = await getSaleTool(saleId, date, client, client.cache);
+
+    expect(client.calls.find((c) => c.url === "/sale/sales")?.params).toMatchObject({
+      SaleId: saleId,
+      StartSaleDateTime: "2026-11-03T00:00:00",
+      EndSaleDateTime: "2026-11-03T23:59:59",
+    });
+    expect(result.sale).toEqual({
+      id: saleId,
+      saleDateTime: "2026-11-03T10:15:00",
+      salesRepId: 7,
+      clientId: "c1",
+      locationId: 1,
+      purchasedItems: sold.PurchasedItems,
+      payments: sold.Payments,
+    });
+    expect(client.urls(), "explicit date needs no site lookup").not.toContain("/site/sites");
+  });
+
+  it("returns purchased items and payments as the API gives them, tip lines and returned lines included", async () => {
+    const tip = product(10, 5, { Description: "Tip", CategoryId: 21 });
+    const row = {
+      Id: 77, SaleDateTime: "2026-11-04T12:00:00", SalesRepId: 8, ClientId: "c2", LocationId: 1,
+      PurchasedItems: [product(100, 20), tip, product(101, 15, { Returned: true })],
+      Payments: [{ Id: 1, Amount: 25, Method: 1, Type: "Cash" }],
+    };
+    const client = new RoutedClient({ "/sale/sales": page("Sales", [row]) });
+    const result = await getSaleTool(77, "2026-11-04", client, client.cache);
+
+    expect(result.sale.purchasedItems).toEqual(row.PurchasedItems);
+    expect(result.sale.payments).toEqual(row.Payments);
+  });
+
+  it("throws a not-found error naming the id and day instead of returning an empty result", async () => {
+    const client = salesClient();
+
+    await expect(getSaleTool(999999, date, client, client.cache)).rejects.toThrow(
+      "No sale 999999 on 2026-11-03 (site-local sale date)"
+    );
+  });
+
+  it("treats the production empty 200 shape for a wrong id or day as not found", async () => {
+    const client = new RoutedClient({ "/sale/sales": page("Sales", []) });
+
+    await expect(getSaleTool(saleId, date, client, client.cache)).rejects.toThrow("No sale");
+  });
+
+  it("refuses to report a time when the site timezone cannot be resolved", async () => {
+    const row = { Id: 1, SaleDateTime: "2026-11-10T07:25:00Z", SalesRepId: 7, ClientId: "c1", LocationId: 1 };
+    const client = new RoutedClient({ "/sale/sales": page("Sales", [row]) });
+
+    await expect(getSaleTool(1, "2026-11-10", client, client.cache)).rejects.toThrow("timezone");
+  });
+
+  it("converts the UTC time of day to the site zone and keeps the sale date, as getSales does (D-11)", async () => {
+    const row = { Id: 1, SaleDateTime: "2026-11-10T07:25:00Z", SalesRepId: 7, ClientId: "c1", LocationId: 1 };
+    const client = new RoutedClient({
+      "/sale/sales": page("Sales", [row]),
+      "/site/sites": page("Sites", [{ Id: -99, Name: "Stub", TimeZone: "Asia/Hong_Kong" }]),
+    });
+
+    expect((await getSaleTool(1, "2026-11-10", client, client.cache)).sale.saleDateTime).toBe("2026-11-10T15:25:00");
+  });
+
+  it("refuses a row whose recorded sale date differs from the requested day", async () => {
+    const row = { Id: 1, SaleDateTime: "2026-11-04T10:00:00", SalesRepId: 7, ClientId: "c1", LocationId: 1 };
+    const client = new RoutedClient({ "/sale/sales": page("Sales", [row]) });
+
+    await expect(getSaleTool(1, "2026-11-03", client, client.cache)).rejects.toThrow(
+      "dated 2026-11-04 for the requested day 2026-11-03"
+    );
+  });
+
+  it("rejects a date that is not a real site-local YYYY-MM-DD day before reading", async () => {
+    const client = salesClient();
+    for (const bad of ["2026-11-31", "2026-1-03", "11/03/2026", "2026-11-03T00:00:00"]) {
+      await expect(getSaleTool(1, bad, client, client.cache)).rejects.toThrow("YYYY-MM-DD");
+    }
+    expect(client.calls).toHaveLength(0);
+  });
+
+  it("rejects a sale id that is not a positive integer before reading", async () => {
+    const client = salesClient();
+    for (const bad of [0, -1, 1.5, Number.NaN]) {
+      await expect(getSaleTool(bad, date, client, client.cache)).rejects.toThrow("positive integer");
+    }
+    expect(client.calls).toHaveLength(0);
+  });
+
+  it("refuses a response that carries the same SaleId more than once", async () => {
+    const client = new RoutedClient({ "/sale/sales": page("Sales", [sold, sold]) });
+
+    await expect(getSaleTool(saleId, date, client, client.cache)).rejects.toThrow("refusing ambiguous data");
   });
 });
 

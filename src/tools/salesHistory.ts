@@ -73,6 +73,21 @@ function roundToCents(amount: number): number {
   return Math.round(amount * 100) / 100;
 }
 
+const SITE_LOCAL_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function assertSaleId(saleId: number): void {
+  if (!Number.isInteger(saleId) || saleId <= 0) {
+    throw new Error(`saleId must be a positive integer, got ${JSON.stringify(saleId)}`);
+  }
+}
+
+function assertSiteLocalDay(date: string): void {
+  const parsed = SITE_LOCAL_DAY.test(date) ? new Date(`${date}T00:00:00Z`) : undefined;
+  if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
+    throw new Error(`date must be a site-local YYYY-MM-DD day, got ${JSON.stringify(date)}`);
+  }
+}
+
 function clientDayKey(clientId: string, siteLocalDateTime: string): string {
   return `${clientId}|${siteLocalDateTime.slice(0, 10)}`;
 }
@@ -167,5 +182,56 @@ export async function getSalesTool(
     byAppointmentStaff: summarise(productSales, staffFor, names),
     unmatchedProductSales: productSales.filter((s) => staffFor(s).length === 0).length,
     appointmentMatchNote: APPOINTMENT_MATCH_NOTE,
+  };
+}
+
+export async function getSaleTool(
+  saleId: number,
+  date: string,
+  client: IMindbodyClient = mindbodyClient,
+  cache: SimpleCache = classCache
+) {
+  assertSaleId(saleId);
+  assertSiteLocalDay(date);
+
+  const { items } = await fetchAllPages<Sale>(
+    client,
+    '/sale/sales',
+    { SaleId: saleId, StartSaleDateTime: `${date}T00:00:00`, EndSaleDateTime: `${date}T23:59:59` },
+    'Sales',
+    DEFAULT_PAGE_SIZE,
+    { ignoreTotalResults: true }
+  );
+
+  const matches = items.filter((s) => s.Id === saleId);
+  if (matches.length === 0) {
+    throw new Error(
+      `No sale ${saleId} on ${date} (site-local sale date). Check the id and the day.`
+    );
+  }
+  if (matches.length > 1) {
+    throw new Error(
+      `GET /sale/sales returned ${matches.length} rows for SaleId ${saleId} on ${date}; refusing ambiguous data`
+    );
+  }
+
+  const sale = matches[0];
+  const saleDate = sale.SaleDateTime ? sale.SaleDateTime.slice(0, 10) : undefined;
+  if (saleDate !== undefined && saleDate !== date) {
+    throw new Error(
+      `GET /sale/sales returned sale ${saleId} dated ${saleDate} for the requested day ${date}; refusing mismatched data`
+    );
+  }
+  const saleTime = await saleStampConverter([sale.SaleDateTime], client, cache);
+  return {
+    sale: {
+      id: sale.Id,
+      saleDateTime: saleTime(sale.SaleDateTime),
+      salesRepId: sale.SalesRepId,
+      clientId: sale.ClientId,
+      locationId: sale.LocationId,
+      purchasedItems: sale.PurchasedItems ?? [],
+      payments: sale.Payments ?? [],
+    },
   };
 }

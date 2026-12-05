@@ -75,7 +75,7 @@ src/
 │   ├── salesCatalogue.ts     # getServices, getPackages, getProducts
 │   ├── salesContracts.ts     # getContracts, purchaseContract
 │   ├── salesCheckout.ts      # checkoutShoppingCart, getCustomPaymentMethods
-│   ├── salesHistory.ts       # getSales (read-only sales history)
+│   ├── salesHistory.ts       # getSales / getSale (read-only sales history)
 │   └── teacherSchedule.ts
 ├── cache/               # In-memory caching system
 ├── types/               # TypeScript type definitions
@@ -447,6 +447,18 @@ Read-only sales history (`GET /sale/sales`, every page fetched, list key `Sales`
 - `matchAppointments` (default false): also read `GET /appointment/staffappointments` for the same range and credit each product sale to the staff on every appointment the same client had on the same site-local day
 
 **Returns:** `{ startDate, endDate, sales: [{ id, saleDateTime, salesRepId, clientId, locationId, items: [{ id, description, isService, categoryId, unitPrice, quantity, totalAmount, returned }], payments: [{ id, amount, method, type }] }], totalSales, bySalesRep: [{ salesRepId, staffName, saleCount, productItemCount, productTotal }] }`. With `matchAppointments`, also `byAppointmentStaff` (same shape, keyed `staffId`), `unmatchedProductSales` and `appointmentMatchNote`. Tip lines (a non-service item described `Tip`; v6 has no tip flag, and `CategoryId` is site-specific, so the description is the only test) are dropped from `items` and every summary, and a sale that was only a tip is dropped. Gift cards stay. Summaries count product lines only and skip returned lines; `saleCount` counts every sale for the rep. `saleDateTime` is site-local: Mindbody sends the site's date with a UTC time of day and a `Z`, so the time is converted and the date kept, and the call fails if the site zone cannot be resolved. Do not convert it again. The API's date filter matches the sale date only (`docs/mindbody-spec-discrepancies.md` D-11). The endpoint's `TotalResults` counts sale-payment pairs, not sales (D-12), so it is ignored: paging ends on the first short page and `totalSales` counts the sales returned. Staff names come from one cached `GET /staff/staff`. The appointment match is a correlation, not a record: a client seen by two staff that day credits both.
+
+#### `getSale`
+Read exactly one sale by id (`GET /sale/sales`, every page fetched, list key `Sales`). The parameters are required and always sent together:
+
+- `saleId`: the sale ID
+- `date`: the sale's site-local day (YYYY-MM-DD; a real calendar day, not a date-time)
+
+**Why the day is required.** `SaleId` is a documented filter and is honoured, but without `StartSaleDateTime`/`EndSaleDateTime` the API searches only a recent window: a real sale from weeks earlier comes back as an empty `{Sales: [], TotalResults: 0}` with HTTP 200, while the same id with the day's `T00:00:00`–`T23:59:59` bounds returns it (`docs/mindbody-spec-discrepancies.md` D-15). The tool therefore always sends `SaleId` with those bounds, filters the rows to the exact id, and throws a not-found error naming the id and day when the pair matches nothing. It also refuses an ambiguous response carrying that id twice.
+
+**Returns:** `{ sale: { id, saleDateTime, salesRepId, clientId, locationId, purchasedItems, payments } }`. `purchasedItems` and `payments` are the API's arrays unchanged, including tip and returned lines (unlike `getSales`, which drops tips and summarises). `saleDateTime` is site-local: Mindbody sends the site's date with a UTC time of day and a `Z`, so the time is converted and the date kept (D-11); do not convert it again.
+
+The same helper is callable from a script: `op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/get-sale.ts <saleId> <YYYY-MM-DD>`. The script has no sandbox site guard, so use the sandbox references by default and the prod references only for a deliberate read-only production lookup.
 
 #### `purchaseContract`
 Purchase a membership/contract.
@@ -828,7 +840,7 @@ The v6 API does not expose a site's late-cancel windows, so the operator states 
 - With no rules set, behaviour and messages are exactly the single-window ones. Refusals and `cancelClientBooking`'s `decision.windowSource` name the rule that applied. Details: `docs/API.md`, "Per-service windows". Code: `src/utils/lateCancel.ts`.
 
 ### Dates and timezones
-Mindbody takes and returns dates and times as the site's local time with no UTC offset (`2026-10-18T08:00:00`). Pass dates and times the same way; the server does the zone arithmetic. One exception is known: a sale's `SaleDateTime` carries a UTC time of day, which `getSales` and `getClientPurchases` convert (D-11).
+Mindbody takes and returns dates and times as the site's local time with no UTC offset (`2026-10-18T08:00:00`). Pass dates and times the same way; the server does the zone arithmetic. One exception is known: a sale's `SaleDateTime` carries a UTC time of day, which `getSales`, `getSale` and `getClientPurchases` convert (D-11).
 - The site's IANA timezone comes from `GET /site/sites` (cached 60 minutes). `MINDBODY_SITE_TIMEZONE` is used only when that record has no usable zone.
 - Default date ranges are the site's calendar date, not the host's.
 - `cancelAppointments` compares start times in the site zone and refuses to write if the zone cannot be resolved. Read tools fall back to UTC for default ranges, with one warning on stderr.
