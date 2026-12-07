@@ -94,13 +94,13 @@
   "devDependencies": {
     "@types/bun": "^1.4.5",
     "@types/node": "^26.6.11",
-    "oxlint": "^1.95.0",
+    "oxlint": "^1.96.0",
     "playwright-core": "^1.65.2",
-    "railway": "3.19.1",
+    "railway": "3.20.3",
     "rimraf": "^6.1.4",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
-    "wrangler": "^4.168.0"
+    "wrangler": "^4.171.0"
   },
   "engines": {
     "bun": ">=1.0.0",
