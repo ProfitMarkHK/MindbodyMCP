@@ -31,7 +31,9 @@ export function refFilePath(profile: Profile, env: NodeJS.ProcessEnv, home: stri
   return env[REF_FILE_ENV] || config.refFile;
 }
 
-export function parseRefFile(text: string): Record<string, string> {
+export const DEV_RUN_REF_KEYS: ReadonlySet<string> = new Set(["MB_OAUTH_CLIENT_ID", "MB_OAUTH_CLIENT_SECRET"]);
+
+export function parseRefFile(text: string, extraKeys: ReadonlySet<string> = new Set()): Record<string, string> {
   const refs: Record<string, string> = {};
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -42,6 +44,10 @@ export function parseRefFile(text: string): Record<string, string> {
     const rawValue = trimmed.slice(separator + 1).trim();
     const value = rawValue.replace(/^["']/, "").replace(/["']$/, "");
     if (/^MINDBODY_[A-Z0-9_]+$/.test(key)) refs[key] = value;
+    else if (extraKeys.has(key)) {
+      if (!value.startsWith("op://")) throw new Error(`${key} in the reference file must be an op:// pointer, not a value`);
+      refs[key] = value;
+    }
   }
   return refs;
 }
@@ -49,7 +55,8 @@ export function parseRefFile(text: string): Record<string, string> {
 export function readRefFile(
   profile: Profile,
   env: NodeJS.ProcessEnv,
-  home: string = homedir()
+  home: string = homedir(),
+  extraKeys: ReadonlySet<string> = new Set()
 ): Record<string, string> {
   const path = refFilePath(profile, env, home);
   if (!existsSync(path)) {
@@ -57,7 +64,7 @@ export function readRefFile(
       `No 1Password reference file at ${path}; create it from config/op-refs/${profile}.env.example or set ${REF_FILE_ENV}`
     );
   }
-  return parseRefFile(readFileSync(path, "utf8"));
+  return parseRefFile(readFileSync(path, "utf8"), extraKeys);
 }
 
 export function buildInjectSpec(inFilePath: string, sat: string): CommandSpec {
@@ -214,7 +221,7 @@ export async function launch(
   if (run && profile !== "sandbox" && !(run.confirmedProd && PROD_DEV_SCRIPTS.has(run.script))) {
     throw new Error(`--run on prod needs ${CONFIRM_PROD_FLAG}`);
   }
-  const refs = readRefFile(profile, ctx.env, ctx.home);
+  const refs = readRefFile(profile, ctx.env, ctx.home, run ? DEV_RUN_REF_KEYS : undefined);
   const values = await resolveRefs(refs, await readSat(profile, ctx), ctx.runner);
   const readOnlyValue = readOnlyEnvForLaunch(profile, ctx.env, modeOptions);
   return (await ctx.runner.run(buildLaunchPlan(profile, values, ctx.home, run, readOnlyValue))).exitCode;

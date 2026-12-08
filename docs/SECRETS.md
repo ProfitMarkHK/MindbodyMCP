@@ -234,11 +234,28 @@ The probe can keep a signed-in staff member's OAuth access token between runs
 (`--keep-token`, `--stored`, `--forget-token`). It uses the SAT's OS stores
 through `secretStoreCommand` in `scripts/op-sat.ts`, in its own slot per site
 (`mindbody-oauth-token`), and the token never reaches a file in the repo, argv
-or the output. It expires after an hour; there is no refresh token. A new
+or the output. It expires after an hour. A new
 sign-in for the same site replaces the stored token, a token within a minute of
 expiry is refused, and an expired or mismatched one is deleted when it is found.
+When the sign-in returns a refresh token (a Web client granted `offline_access`),
+`--keep-token` also keeps it in a second slot per site
+(`mindbody-oauth-refresh-token`), bound to the OAuth client ID that received it;
+`--refresh-stored` sends it and keeps whatever replaces it, and `--forget-token`
+deletes both. A refresh entry is deleted when it is unreadable or past an expiry
+the token response stated, and kept when it belongs to another client ID.
 The store command's stdout and stderr are never printed, since either could carry
 the token.
+
+A Web OAuth client's secret reaches the probe the same way as the
+credentials: as an `op://` pointer in the ref file,
+`MB_OAUTH_CLIENT_SECRET=op://<vault>/<item>/<field>`. The client ID is public and
+can be set in the shell, or kept beside the secret as
+`MB_OAUTH_CLIENT_ID=op://<vault>/<item>/<field>`; a ref-file value wins over a
+shell one. The launcher reads those two extra keys (`DEV_RUN_REF_KEYS` in
+`scripts/mcp-launch.ts`) only for a `--run` dev script, never for the server, and
+refuses the file if either line holds anything but an `op://` pointer, without
+echoing it. Both are resolved by the same `op inject` and passed in the child's
+environment, so the secret is never in argv, a file in the repo or the output.
 The older `dev`, `dev:sse`, `start:*` and `node:*` scripts remain available; they
 still expect `op://` references exported directly in the shell environment.
 

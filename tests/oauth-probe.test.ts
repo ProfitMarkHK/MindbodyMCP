@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
+  configNeeds,
   contactLogCreator,
   isProductionSite,
+  isAllowedWriteTarget,
   isTestClient,
   loadConfig,
   noteAuthor,
@@ -31,6 +33,24 @@ describe('oauth-probe config', () => {
     expect(() => loadConfig({ MB_OAUTH_CLIENT_ID: 'c' })).toThrow(UsageError);
     expect(() => loadConfig({ ...BASE_ENV, MB_OAUTH_CLIENT_TYPE: 'web' })).toThrow(/CLIENT_SECRET/);
     expect(() => loadConfig({ ...BASE_ENV, MB_OAUTH_CLIENT_TYPE: 'spa' })).toThrow(UsageError);
+  });
+
+  it('defaults a web client to the hybrid response in a fragment and its secret to the form body', () => {
+    const cfg = loadConfig({ ...BASE_ENV, MB_OAUTH_CLIENT_TYPE: 'web', MB_OAUTH_CLIENT_SECRET: 's' });
+    expect(cfg).toMatchObject({ responseType: 'code id_token', responseMode: 'fragment', clientAuth: 'post' });
+    expect(loadConfig(BASE_ENV)).toMatchObject({ responseType: 'code', responseMode: 'query' });
+    expect(loadConfig({ ...BASE_ENV, MB_OAUTH_RESPONSE_TYPE: 'code id_token', MB_OAUTH_RESPONSE_MODE: 'form_post' }).responseMode).toBe('form_post');
+    expect(() => loadConfig({ ...BASE_ENV, MB_OAUTH_RESPONSE_TYPE: 'code id_token', MB_OAUTH_RESPONSE_MODE: 'query' })).toThrow(/cannot carry an id_token/);
+    expect(() => loadConfig({ ...BASE_ENV, MB_OAUTH_RESPONSE_TYPE: 'token' })).toThrow(UsageError);
+    expect(() => loadConfig({ ...BASE_ENV, MB_OAUTH_CLIENT_AUTH: 'jwt' })).toThrow(UsageError);
+  });
+
+  it('needs no client ID for --key-only and nothing for --discovery', () => {
+    expect(configNeeds(parseArgs(['--discovery']))).toEqual({ clientId: false, apiKey: false });
+    expect(configNeeds(parseArgs(['--key-only']))).toEqual({ clientId: false, apiKey: true });
+    expect(configNeeds(parseArgs(['--refresh-stored']))).toEqual({ clientId: true, apiKey: true });
+    expect(loadConfig({}, { clientId: false, apiKey: false }).siteId).toBe('-99');
+    expect(() => loadConfig({ MB_OAUTH_CLIENT_ID: 'c' }, { clientId: false, apiKey: true })).toThrow(/MINDBODY_API_KEY/);
   });
 
   it('does not fall back to the retired MINDBODY_TEST_* names', () => {
@@ -74,6 +94,21 @@ describe('oauth-probe arguments', () => {
     expect(() => parseArgs(['--url', '--stored'])).toThrow(UsageError);
   });
 
+  it('runs --discovery and --refresh-stored alone, and --key-only alone or with --stored', () => {
+    expect(parseArgs(['--discovery'])).toMatchObject({ discovery: true });
+    expect(parseArgs(['--refresh-stored'])).toMatchObject({ refreshStored: true });
+    expect(parseArgs(['--key-only'])).toMatchObject({ keyOnly: true });
+    expect(parseArgs(['--key-only', '--stored'])).toMatchObject({ keyOnly: true, stored: true });
+    expect(() => parseArgs(['--discovery', '--key-only'])).toThrow(UsageError);
+    expect(() => parseArgs(['--discovery', '--stored'])).toThrow(UsageError);
+    expect(() => parseArgs(['--refresh-stored', '--stored'])).toThrow(UsageError);
+    expect(() => parseArgs(['--refresh-stored', '--note-client', '42'])).toThrow(/needs --code, --stored or --control/);
+    expect(() => parseArgs(['--key-only', '--stored', '--note-client', '42'])).toThrow(/takes no target/);
+    expect(() => parseArgs(['--key-only', '--keep-token'])).toThrow(/needs --code/);
+    expect(parseArgs(['--code', 'abc', '--keep-token', '--no-reuse'])).toMatchObject({ keepToken: true, noReuse: true });
+    expect(() => parseArgs(['--stored', '--no-reuse'])).toThrow(/--no-reuse needs --code/);
+  });
+
   it('takes --note-appointment only with --note-client, and only a positive ID', () => {
     expect(parseArgs(['--control', '--note-client', '42', '--note-appointment', '7'])).toMatchObject({ noteClientId: '42', noteAppointmentId: '7' });
     expect(() => parseArgs(['--code', 'abc', '--note-appointment', '7'])).toThrow(/needs --note-client/);
@@ -108,6 +143,9 @@ describe('oauth-probe note test guards', () => {
     expect(isTestClient({ FirstName: 'Testa', LastName: 'Contest' })).toBe(false);
     expect(isTestClient({ FirstName: 'Pat', LastName: 'Lee' })).toBe(false);
     expect(isTestClient({})).toBe(false);
+    expect(isAllowedWriteTarget('-99', { FirstName: 'Pat', LastName: 'Lee' })).toBe(true);
+    expect(isAllowedWriteTarget('12345', { FirstName: 'Pat', LastName: 'Lee' })).toBe(false);
+    expect(isAllowedWriteTarget('12345', { FirstName: 'MCP', LastName: 'Test' })).toBe(true);
   });
 
   it('keeps the author fields of a note and drops its text', () => {
@@ -142,11 +180,14 @@ describe('oauth-probe authorize URL', () => {
     expect(url.searchParams.get('subscriberId')).toBe('-99');
   });
 
-  it('never puts the web client secret in the URL', () => {
+  it('never puts the web client secret in the URL, and still sends a PKCE challenge', () => {
     const cfg = loadConfig({ ...BASE_ENV, MB_OAUTH_CLIENT_TYPE: 'web', MB_OAUTH_CLIENT_SECRET: 'sec-xyz' });
     const url = makeAuthorizeUrl(cfg, 'v', 's', 'n');
     expect(url).not.toContain('sec-xyz');
-    expect(new URL(url).searchParams.get('code_challenge')).toBeNull();
+    const params = new URL(url).searchParams;
+    expect(params.get('code_challenge')).toBe(pkceChallenge('v'));
+    expect(params.get('response_type')).toBe('code id_token');
+    expect(params.get('response_mode')).toBe('fragment');
   });
 });
 

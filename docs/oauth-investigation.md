@@ -1,4 +1,4 @@
-# Mindbody OAuth 2.0 investigation (2026-11-18, updated 2026-12-02)
+# Mindbody OAuth 2.0 investigation (2026-11-18, updated 2026-12-08)
 
 ## Verdict
 
@@ -17,6 +17,15 @@ it as the only user credential: `/client/clients` returned `TotalResults` 4,478,
 rather than the empty 200 a missing token gets. No `/usertoken/issue` call was needed. Still open:
 attribution of writes to the signed-in person, and renewal (no refresh token on a Native client).
 See "Staff flow (verified 2026-12-02)".
+
+**Update 2026-12-08.** Two findings and a waiting list. The identity provider lists a revocation
+endpoint and accepts a client secret by form or HTTP Basic. On the sandbox, the API key alone reads
+a known client's purchases, visits, schedule, contracts and balances with the same answer a token
+gets, so a hosted server cannot leave per-user access control to Mindbody. A Web client then
+answered the rest the same day: it receives a refresh token, the refresh rotates and keeps the
+staff and site claims, the email is in userinfo only and is not marked verified, and no access-token
+claim carries the v6 staff ID. Still open: whether the refresh token lasts 24 hours (Q5) and what a
+reused one does (Q3). See "Web client, refresh and key-only reads (2026-12-08)".
 
 This investigation gathers the evidence that
 the [beta deployment model](beta-smoke.md#beta-deployment-model) names as the condition for a hosted,
@@ -149,7 +158,8 @@ and re-reads to confirm it is gone. `--control --note-client <id>` does the same
 usual source-user token from `/usertoken/issue`, as the baseline. Formula notes were chosen because
 the v6 record names its author, clients never see them, and the API can delete them.
 
-Guards, all before the write: the client's first or last name must contain the word "test"; an
+Guards, all before the write: on a production site the client's first or last name must contain
+the word "test" (the sandbox holds only fixtures, so any client there will do); an
 OAuth token's `SubscriberId` claim must equal the `SiteId` the note is written to; the `SiteId`
 header must be sent. The note text starts `MCP OAuth attribution probe`, so one left behind by a
 failed delete can be found and removed in the web app. Output prints the author fields only, never
@@ -204,8 +214,9 @@ not used.
 reads the service account token from the OS store, resolves `~/.config/mindbody/sandbox.env` with
 one `op inject`, and starts the probe with the resolved values and without the token
 ([`docs/SECRETS.md`](SECRETS.md)). `--run` takes only scripts on the launcher's `DEV_SCRIPTS`
-list, and on prod also needs `--confirm-prod`. The launcher resolves only `MINDBODY_*` pointers, so a Web client's secret
-needs that filter widened before the probe can read it. Unlike `op run`, the launcher does not mask
+list, and on prod also needs `--confirm-prod`. The launcher resolves `MINDBODY_*` pointers and, for a
+`--run` dev script only, `MB_OAUTH_CLIENT_ID` and `MB_OAUTH_CLIENT_SECRET` pointers, which must be `op://` references
+([`docs/SECRETS.md`](SECRETS.md)). Unlike `op run`, the launcher does not mask
 secret values in output, so the probe's own redaction is the only guard.
 
 - `--url` saves the PKCE verifier and state to a mode-0600 temp file; `--code` reuses it and deletes
@@ -225,8 +236,257 @@ secret values in output, so the probe's own redaction is the only guard.
 - `/client/clients` answers an empty 200 when a token does not unlock client data, so its
   `TotalResults` (4,478 on the sandbox with the OAuth staff token, 2026-12-02) is the signal, not its status.
 - Gate 13 rule 4 exempts the probe, like `scripts/mb-auth-check.ts`: the server's client cannot
-  carry an OAuth bearer token, and the probe pages no list
+  carry an OAuth bearer token, and the probe reads at most one small page of a list (`--key-only`)
   ([`docs/quality-gates.md`](quality-gates.md)).
+
+## Web client, refresh and key-only reads (2026-12-08)
+
+Issue #162 needs a refresh token and a known identity before a hosted server can hold one Mindbody
+sign-in per user. This spike lists the questions that decide it. Two need nothing from the
+operator and were measured on 2026-12-08 (Q8, Q9). The other seven need a Web OAuth client and a
+browser sign-in, which only the operator can do. The operator created the client and signed in on
+2026-12-08, which answered five of them; Q5 needs 24 hours and Q3 is held until after it. The
+probe answers each with one command (see "Operator steps").
+
+| # | Question | Status |
+|---|---|---|
+| Q1 | Does a Web client's token response contain a `refresh_token` when `offline_access` is requested? | **yes** (sandbox, 2026-12-08) |
+| Q2 | Does a `refresh_token` grant return a new access token, and a new refresh token (rotation)? | **yes to both: it rotates** (2026-12-08) |
+| Q3 | After a refresh, is the old refresh token accepted or refused on a second use? | not yet measured; held until after Q5, because a reuse may revoke the kept token |
+| Q4 | Do the refreshed token's `UserType` and `SubscriberId` equal the original's? | **yes** (2026-12-08) |
+| Q5 | Is the refresh token still accepted 24 hours later? What lifetime does the response state? | not yet measured; no lifetime is stated beyond `expires_in=3600` for the access token. Due after 2026-12-09T09:15Z |
+| Q6 | Do the access token, id_token or `/connect/userinfo` carry `email` and `email_verified`? Is the email the login name inside `UniqueSubscriberClaim`? | **`email` in userinfo only; no `email_verified` anywhere; the email equals the login name** (2026-12-08) |
+| Q7 | Is the ID inside `UniqueSubscriberClaim` the staff ID in `CreatedBy` of a contact log written with the same token? | **no, and no other access-token claim holds it** (2026-12-08) |
+| Q8 | Does discovery list a revocation endpoint, and which token-endpoint auth methods and grants? | measured, below |
+| Q9 | Which GET endpoints the server calls answer with data to the API key alone? | measured on the sandbox, below |
+
+### Q1 to Q7: Web client sign-in (sandbox, measured 2026-12-08)
+
+The operator created a Web client in the developer portal. **The portal offers a Web client the
+same fixed, non-editable scope list as a Native one, with no `offline_access`:** `email`, `openid`,
+`profile`, `Platform.Contacts.Api.Read/Write`, `Platform.Accounts.Api.Read`,
+`Mindbody.Api.Public.v6`, `Platform.ProductInventory.Api.Read/Write`. The authorize request asked
+for `offline_access` anyway and was not refused: the staff sign-in form for site `-99` appeared,
+and the token came back with the scope. So the portal's list is not the whole entitlement of a Web
+client. Whether a Native client would also be granted the scope if it asked was not re-tested.
+
+Signed in as the sandbox source user (the demo owner), `code id_token` in the fragment, secret sent
+by `client_secret_post`, then `bun run oauth:probe --code <code> --keep-token --no-reuse`:
+
+| Probe | Result | Reading |
+|---|---|---|
+| Code exchange | 200, `expires_in: 3600`, `refresh_token` present (length 66) | Q1: a Web client gets a refresh token |
+| Access-token `scope` | `openid email profile Mindbody.Api.Public.v6 offline_access` | the scope was granted, not just requested |
+| Access-token claims | `UserType: MindbodyAccountStaff`, `SubscriberId: -99`, the same roles as the Native run | |
+| Lifetime stated | only `expires_in=3600`; nothing for the refresh token | Q5 has to be measured |
+| `/connect/introspect` with the secret | 200, the same claims and `scope` | a Web client can introspect; the Native one got 401 |
+| `refresh_token` grant | 200, new access token, new refresh token | Q2: the refresh token rotates |
+| Refreshed token's `UserType`, `SubscriberId` | unchanged | Q4 |
+| `GET /client/clients?limit=5` with the refreshed token | 200, `TotalResults` 4,494 | the refreshed token unlocks client data |
+| Old refresh token sent again | not sent (`--no-reuse`) | Q3 held: a reuse may revoke the chain, and the kept token is needed for Q5 |
+| `email` claim | absent from the access token and the id_token; present in `/connect/userinfo` | Q6: reading the email costs one userinfo call |
+| `email_verified` claim | absent everywhere | the email cannot be treated as verified |
+| Email against the login name in `UniqueSubscriberClaim` | equal | on this login the email is the login name |
+
+Q7, with the kept token and `--stored --note-client <id> --contact-log --commit`: the dry run gave
+`Id` 0 and no `CreatedBy`; the real log read back with `CreatedBy.Id` 100000333 ("Site Owner"),
+and was deleted (HTTP 200; a re-read no longer listed it). The ID inside `UniqueSubscriberClaim`
+is not that staff ID. Each ID-like claim of the same access token (`sub`, `nameid`,
+`legacy_identifier`, `unique_name`, `CustomerAccountId`, `UserGroup`, `UniqueSubscriberClaim`) was
+then compared with it: none equals or contains it. The userinfo answer was not compared.
+
+Readings for #162:
+
+- Renewal is possible with a Web client, subject to Q5. Because the refresh token rotates, a store
+  must save the new one before it uses the new access token.
+- **The token does not name the v6 staff member.** A cache or a token record keyed on "the staff
+  ID from the token" has nothing to read; `sub` identifies the login and is the available key.
+  Whether `sub` is stable across a refresh was not compared. Learning the staff ID needs a lookup,
+  for example the login's email against the staff list, which is untested.
+- Binding a caller to a login by email is possible only through userinfo, and the email is
+  unverified. The sandbox's one known staff login is shared, so its email matches no real caller.
+- One sample, one login (the demo owner), sandbox only.
+
+### Q8: OIDC discovery (measured 2026-12-08)
+
+`bun run scripts/oauth-probe.ts --discovery` reads the public document
+`https://signin.mindbodyonline.com/.well-known/openid-configuration`. No credentials are sent.
+
+| Field | Value |
+|---|---|
+| `revocation_endpoint` | `https://signin.mindbodyonline.com/connect/revocation` (listed) |
+| `token_endpoint_auth_methods_supported` | `client_secret_basic`, `client_secret_post` |
+| `revocation_endpoint_auth_methods_supported` | `client_secret_basic`, `client_secret_post` |
+| `grant_types_supported` | `authorization_code`, `client_credentials`, `refresh_token`, `implicit`, `password`, `urn:openid:params:grant-type:ciba`, `delegation`, `otp_token`, `urn:ietf:params:oauth:grant-type:token-exchange` |
+| `response_types_supported` | `code`, `token`, `id_token`, `id_token token`, `code id_token`, `code token`, `code id_token token` |
+| `response_modes_supported` | `form_post`, `query`, `fragment` |
+| `code_challenge_methods_supported` | `plain`, `S256` |
+| `claims_supported` | `openid`, `email`, `profile` |
+| `scopes_supported` | 359 scopes, including `offline_access` and `Mindbody.Api.Public.v6` |
+| `dpop_signing_alg_values_supported` | listed |
+
+Readings:
+
+- A Web client can send its secret in the form body or as HTTP Basic. The probe sends it in the
+  body by default; `MB_OAUTH_CLIENT_AUTH=basic` switches. No `private_key_jwt`, so the secret is a
+  shared secret the hosted server must hold.
+- Tokens can be revoked at sign-out (`/connect/revocation`), with the same client authentication.
+- `claims_supported` names scopes, not claims, and does not list `email_verified`. Whether a staff
+  token carries it is Q6, which only a sign-in can answer.
+- As noted under Caveats, discovery lists what the identity provider can do, not what a client is
+  allowed. `offline_access` is listed here, but the Native client was refused it.
+
+### Q9: API key alone against a user token (sandbox, measured 2026-12-08)
+
+`bun run oauth:probe --key-only` takes every GET path the server calls (the paths in
+`src/api/specPaths.ts` that appear as string literals under `src/`, 32 today) and sends each one
+twice to the sandbox (`SiteId: -99`): once with `Api-Key` and `SiteId` only, once with a user
+token as well. Paged paths send `Limit=5&Offset=0`. Required IDs come from earlier answers in the
+same run: a location from `/site/locations`, a class from `/class/classes`, and a client and an
+appointment session type from `/appointment/staffappointments`. The probe prints only the status,
+the Mindbody error code, `TotalResults`, list lengths, the number of filled top-level keys, and
+whether the two bodies are byte-identical. No record content, IDs or names are printed.
+
+**Token state: known.** The comparison token was the source user's, from `POST /usertoken/issue`,
+which answered HTTP 200 on every run that day. That is the owner login, so the token column is the
+most a token can see on this site. A staff OAuth token with a narrower role was not measured.
+
+| Path | Key only | User token | Counts match | Same body |
+|---|---|---|---|---|
+| `/site/sites` | 200, TotalResults 1, `Sites[1]` | 200, TotalResults 1, `Sites[1]` | yes | yes |
+| `/site/locations` | 200, TotalResults 3, `Locations[3]` | 200, TotalResults 3, `Locations[3]` | yes | yes |
+| `/site/programs` | 200, TotalResults 8, `Programs[5]` | 200, TotalResults 8, `Programs[5]` | yes | yes |
+| `/site/sessiontypes` | 200, TotalResults 95, `SessionTypes[5]` | 200, TotalResults 95, `SessionTypes[5]` | yes | yes |
+| `/site/resources` | 200, TotalResults 8, `Resources[5]` | 200, TotalResults 8, `Resources[5]` | yes | yes |
+| `/site/activationcode` | 200, 2 filled keys | 200, 2 filled keys | yes | yes |
+| `/staff/staff` | 200, TotalResults 141, `StaffMembers[5]` | 200, TotalResults 141, `StaffMembers[5]` | yes | **no** |
+| `/class/classdescriptions` | 200, TotalResults 271, `ClassDescriptions[5]` | 200, TotalResults 271, `ClassDescriptions[5]` | yes | yes |
+| `/class/classes` | 200, TotalResults 82, `Classes[5]` | 200, TotalResults 82, `Classes[5]` | yes | yes |
+| `/class/classschedules` | 200, TotalResults 22, `ClassSchedules[5]` | 200, TotalResults 22, `ClassSchedules[5]` | yes | yes |
+| `/class/classvisits` | 200, `Class.Visits[2]` | 200, `Class.Visits[2]` | yes | yes |
+| `/class/waitlistentries` | **400 `InvalidPermissionConfiguration`** | 200, TotalResults 0 | no | no |
+| `/enrollment/enrollments` | 200, TotalResults 3, `Enrollments[3]` | 200, TotalResults 3, `Enrollments[3]` | yes | **no** |
+| `/appointment/staffappointments` | **200, TotalResults 0** | 200, TotalResults 568, `Appointments[5]` | no | no |
+| `/appointment/scheduleitems` | **403 `DeniedAccess`** | 200, TotalResults 1, `StaffMembers[1]` | no | no |
+| `/appointment/activesessiontimes` | 200, TotalResults 216, `ActiveSessionTimes[5]` | 200, TotalResults 216, `ActiveSessionTimes[5]` | yes | yes |
+| `/appointment/bookableitems` | 200, **TotalResults 56** | 200, TotalResults 68 | no | no |
+| `/sale/sales` | 200, TotalResults 2756, `Sales[5]` | 200, TotalResults 2756, `Sales[5]` | yes | yes |
+| `/sale/services` | 200, **TotalResults 7** | 200, TotalResults 21 | no | no |
+| `/sale/packages` | 200, TotalResults 1, `Packages[1]` | 200, TotalResults 1, `Packages[1]` | yes | yes |
+| `/sale/products` | 200, **TotalResults 12** | 200, TotalResults 41 | no | no |
+| `/sale/contracts` | **400 `InvalidParameter`** | 200, TotalResults 0 | no | no |
+| `/sale/custompaymentmethods` | 200, TotalResults 0, `PaymentMethods[2]` | 200, TotalResults 0, `PaymentMethods[2]` | yes | yes |
+| `/client/clients` | **200, TotalResults 0** | 200, TotalResults 4490, `Clients[5]` | no | no |
+| `/client/clientcompleteinfo` | 200, client, `ClientServices[9]`, `ClientContracts[3]`, `ClientArrivals[1]` | the same | yes | yes |
+| `/client/activeclientmemberships` | 200, TotalResults 0 | 200, TotalResults 0 | yes | yes |
+| `/client/clientaccountbalances` | 200, TotalResults 1, `Clients[1]` | 200, TotalResults 1, `Clients[1]` | yes | yes |
+| `/client/clientcontracts` | 200, TotalResults 3, `Contracts[3]` | 200, TotalResults 3, `Contracts[3]` | yes | yes |
+| `/client/clientformulanotes` | **403 `DeniedAccess`** | 200, TotalResults 0 | no | no |
+| `/client/clientpurchases` | 200, TotalResults 12, `Purchases[5]` | 200, TotalResults 12, `Purchases[5]` | yes | yes |
+| `/client/clientschedule` | 200, TotalResults 1, `Visits[1]` | 200, TotalResults 1, `Visits[1]` | yes | yes |
+| `/client/clientvisits` | 200, TotalResults 4, `Visits[4]` | 200, TotalResults 4, `Visits[4]` | yes | yes |
+
+Readings:
+
+- **The API key alone reads a known client's records.** `clientcompleteinfo`, `clientpurchases`,
+  `clientvisits`, `clientschedule`, `clientcontracts` and `clientaccountbalances` returned
+  byte-identical bodies with and without the token. Of the reads about clients, only the client
+  search (`/client/clients`) and formula notes are held back. So on this site the user token does
+  not protect client data from anyone who holds the API key and a client ID, and a hosted
+  per-user design cannot rely on Mindbody to refuse those reads: the server must check the caller
+  itself. Whether a narrower staff role sees less with its token is a separate question.
+- **The two empty 200s are the trap AGENTS.md defect class 4 describes.** `/client/clients` and
+  `/appointment/staffappointments` answer 200 with `TotalResults` 0 to the key alone, while the
+  token gets 4,490 and 568 rows.
+- **Four paths refuse the key alone outright:** waitlist entries (400
+  `InvalidPermissionConfiguration`), schedule items and formula notes (403 `DeniedAccess`), and
+  contracts (400 `InvalidParameter`, an error code that does not name the missing token).
+- **Three paths return a subset:** services (7 of 21), products (12 of 41) and bookable items
+  (56 of 68). The likeliest reading is that the key alone sees only what is sold or bookable
+  online; this was not checked field by field.
+- **Two paths return the same rows with different content:** `/staff/staff` (the spec says a
+  request without a sufficient token gets a reduced set of staff fields) and
+  `/enrollment/enrollments`.
+- Everything else, site configuration, classes, sales and class visits, is the same with or
+  without the token.
+
+One sandbox site, one sample of each ID (a client with appointments, the first class this week,
+the first location), owner token. Production was not measured.
+
+### Operator steps
+
+Everything below runs on the sandbox only. Steps 1 and 3 need the operator; the rest are commands.
+The probe prints a `Qn` line for each answer.
+
+1. **Create the Web client.** In the Mindbody developer portal, open Credentials
+   (`/Account/Credentials`) and create an OAuth client:
+   - Application type: **Web**.
+   - Nickname: `MindbodyMCP Sandbox OAuth Web Probe`.
+   - Redirect URI: `https://oauth.pstmn.io/v1/callback`. The portal accepts only HTTPS, and the
+     probe reads the code from the browser's address bar, so no hosted callback is needed.
+   - Allowed scopes: the portal's list is fixed and has no `offline_access` (2026-12-08). Leave it
+     as it is and request `offline_access` in the authorize call (step 2): the sandbox granted it.
+   - Copy the client ID (public) and the client secret.
+2. **Store the secret.** Put the secret in a field of the sandbox 1Password item the service
+   account can read. Add one line to `~/.config/mindbody/sandbox.env`, a pointer and never the
+   value: `MB_OAUTH_CLIENT_SECRET=op://<vault>/<sandbox-item>/<field>`. The launcher resolves it
+   for the probe only. The client ID can go in the same file as
+   `MB_OAUTH_CLIENT_ID=op://<vault>/<sandbox-item>/<field>`, in which case it wins over the shell
+   value and the `export MB_OAUTH_CLIENT_ID` line below is not needed. Then set the non-secret
+   settings in the shell:
+
+   ```bash
+   export MB_OAUTH_CLIENT_ID=<web client ID>
+   export MB_OAUTH_CLIENT_TYPE=web
+   export MB_OAUTH_REDIRECT_URI=https://oauth.pstmn.io/v1/callback
+   export MB_OAUTH_SUBSCRIBER_ID=-99 MB_OAUTH_STAFF=true
+   export MB_OAUTH_SCOPE="openid email profile Mindbody.Api.Public.v6 offline_access"
+   bun run oauth:probe --forget-token
+   ```
+
+3. **Sign in.** Run `bun run oauth:probe --url`, open the printed URL and sign in through the staff
+   form with a sandbox staff login. A Web client asks for `code id_token` by default, so the
+   browser lands on `https://oauth.pstmn.io/v1/callback#code=…&id_token=…&state=…`. Copy only the
+   `code` value. If the sign-in page refuses the request (`unsupported_response_type` or
+   `invalid_request`), set `MB_OAUTH_RESPONSE_TYPE=code`, run `--url` again, and take the code
+   from `?code=…` instead.
+4. **Q1, Q2, Q3, Q4 and Q6.** At once, since a code is short-lived and single use:
+
+   ```bash
+   bun run oauth:probe --code <code> --keep-token
+   ```
+
+   Read the `Q1` line (refresh token present, lifetimes stated), `Q2` (new access token, rotated
+   or not), `Q3` (second use of the old refresh token; if refused and the token rotated, whether
+   the newer one survived), `Q4` (`UserType` and `SubscriberId` before and after) and the three
+   `Q6` lines (access token, id_token, userinfo; yes/no only). The run keeps the newest access and
+   refresh tokens in the OS secret store. If the token exchange answers `invalid_client`, set
+   `MB_OAUTH_CLIENT_AUTH=basic` and start again at step 3.
+   If the `Q3` line ends "the reuse revoked the newer token too", nothing usable was kept for Q5:
+   sign in again (step 3) and run `bun run oauth:probe --code <code> --keep-token --no-reuse`.
+5. **Q7.** Within the hour the kept access token lasts, with any sandbox client:
+
+   ```bash
+   bun run oauth:probe --stored --note-client <sandbox client ID> --contact-log --commit
+   ```
+
+   This is a real write on the sandbox: it adds one contact log, reads it back and deletes it. The
+   `Q7` line says whether the staff ID in `UniqueSubscriberClaim` equals `CreatedBy.Id`. If the
+   access token has expired, run `bun run oauth:probe --refresh-stored` first. That rotates the
+   kept refresh token, so the 24-hour clock in step 6 restarts from that run.
+6. **Q5, 24 hours later.** At least 24 hours after the last run that kept a refresh token, with no
+   refresh in between:
+
+   ```bash
+   bun run oauth:probe --refresh-stored
+   ```
+
+   The `Q5` line gives the refresh token's age in hours and whether it was accepted, with the
+   error code if not, and any lifetime the response states. It also repeats the `Q4` comparison
+   against the sign-in.
+7. **Clean up.** `bun run oauth:probe --forget-token` deletes both kept tokens.
+
+Record each answer in the table at the top of this section, with the date.
 
 ## Remaining blockers / next steps
 
@@ -234,9 +494,10 @@ secret values in output, so the probe's own redaction is the only guard.
    whether OAuth sign-in keeps working while `/usertoken/issue` answers `403 StaffMemberNotFound`.
 2. ~~**Prove attribution.**~~ Done on production 2026-12-04 with contact logs (see "Attribution
    test"). Formula notes cannot show it: they name the appointment's staff member.
-3. **Create a Web OAuth client with a real HTTPS callback** for hosted use. Native clients cannot get
-   `offline_access` on this account, so tokens expire after 1 hour with no renewal. A hosted
-   callback is an infrastructure change, which the beta deployment model rules out until an operator approves a hosted channel.
+3. **Give the Web OAuth client a real HTTPS callback** for hosted use. The client exists and gets a
+   refresh token on the sandbox (2026-12-08, above); it still redirects to a public test page. Open:
+   Q5 (24-hour lifetime), Q3 (reuse), and the same flow on production. A hosted callback is an
+   infrastructure change, which the beta deployment model rules out until an operator approves a hosted channel.
 4. Decide the token-store design (encrypted, per-user, refresh under a per-user lock). Refresh tokens
    belong in a secret store, never in this repo.
 5. Add the user identity to cache keys — otherwise one user can read another user's cached client
@@ -262,7 +523,9 @@ secret values in output, so the probe's own redaction is the only guard.
 - Mindbody's `docs/openapi.json` is Swagger 2.0 and does **not** describe the OAuth endpoints; it
   only marks `authorization` as an optional header. Do not infer OAuth details from it.
 - The OIDC discovery document advertises `offline_access`, but this Native client's allowed scopes do
-  not include it — the discovery document is capability, not entitlement.
+  not include it — the discovery document is capability, not entitlement. The portal's scope list
+  is not entitlement either: it omits `offline_access` for a Web client too, yet the Web client was
+  granted it when it asked (2026-12-08).
 - The `PG.ConsumerActivity.Api.*` scopes target a separate Consumer Activity API at
   `/partnergateway/consumeractivity`; they are not a workaround for Public API v6.
 - Client ID is a public identifier; client secret (when a Web client is created) and all tokens must

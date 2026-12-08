@@ -791,7 +791,9 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
      `scripts/mb-auth-check.ts` (a read-only diagnostic that sends each
      credential on its own with raw axios) and `scripts/oauth-probe.ts` (the
      dev-only OAuth investigation probe: it sends an OAuth bearer token, which the
-     server's client cannot carry, and pages no list). `scripts/mb-web-login.ts` uses neither
+     server's client cannot carry; it reads at most one small page of a list,
+     with `--key-only`). Its pure helpers live in `scripts/oauth-probe-checks.ts`,
+     which sends nothing and so needs no exemption. `scripts/mb-web-login.ts` uses neither
      `axios` nor `fetch(` — it drives a browser for the dev-only sign-in recovery —
      so this rule does not reach it. Allowed
      anywhere: a type-only import

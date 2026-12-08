@@ -11,6 +11,7 @@ import {
   type SatContext,
 } from "../scripts/op-sat.js";
 import {
+  DEV_RUN_REF_KEYS,
   REF_FILE_ENV,
   buildInjectSpec,
   buildLaunchPlan,
@@ -71,6 +72,93 @@ describe("reference files", () => {
     expect(parsed.MINDBODY_API_KEY).toBe("op://v/i/f");
     const quoteHiddenFromSecretScan = String.fromCharCode(34);
     expect(parseRefFile(`MINDBODY_API_KEY=${quoteHiddenFromSecretScan}op://v/i/f${quoteHiddenFromSecretScan}`).MINDBODY_API_KEY).toBe("op://v/i/f");
+  });
+});
+
+describe("dev-run secret pointers", () => {
+  const withSecret = `${SANDBOX_REFS}\nMB_OAUTH_CLIENT_SECRET=op://v/oauth/secret\n`;
+
+  it("reads MB_OAUTH_CLIENT_SECRET only when asked, and only as an op:// pointer", () => {
+    expect(parseRefFile(withSecret).MB_OAUTH_CLIENT_SECRET).toBeUndefined();
+    expect(parseRefFile(withSecret, DEV_RUN_REF_KEYS).MB_OAUTH_CLIENT_SECRET).toBe("op://v/oauth/secret");
+    expect(parseRefFile("MB_OAUTH_SCOPE=op://v/i/f", DEV_RUN_REF_KEYS).MB_OAUTH_SCOPE).toBeUndefined();
+    const literal = ["MB_OAUTH_CLIENT_SECRET", "=", "plain", "text"].join("");
+    expect(() => parseRefFile(literal, DEV_RUN_REF_KEYS)).toThrow(/must be an op:\/\/ pointer/);
+    expect(() => parseRefFile(literal, DEV_RUN_REF_KEYS)).not.toThrow(/plaintext/);
+  });
+
+  it("reads MB_OAUTH_CLIENT_ID only when asked, and only as an op:// pointer", () => {
+    const withClientId = `${SANDBOX_REFS}\nMB_OAUTH_CLIENT_ID=op://v/oauth/client-id\n`;
+    expect(parseRefFile(withClientId).MB_OAUTH_CLIENT_ID).toBeUndefined();
+    expect(parseRefFile(withClientId, DEV_RUN_REF_KEYS).MB_OAUTH_CLIENT_ID).toBe("op://v/oauth/client-id");
+    expect(() => parseRefFile("MB_OAUTH_CLIENT_ID=client-123", DEV_RUN_REF_KEYS)).toThrow(
+      /MB_OAUTH_CLIENT_ID in the reference file must be an op:\/\/ pointer/
+    );
+  });
+
+  it("resolves the client ID pointer for a --run dev script, over a shell value, and never for the server", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-launch-client-id-"));
+    try {
+      writeRefFile(home, "sandbox", `${SANDBOX_REFS}\nMB_OAUTH_CLIENT_ID=op://v/oauth/client-id\n`);
+      const devRunner = recordingRunner([
+        { exitCode: 0, stdout: SAT, stderr: "" },
+        { exitCode: 0, stdout: `${SANDBOX_VALUES}MB_OAUTH_CLIENT_ID=from-ref-file\n`, stderr: "" },
+      ]);
+      await launch("sandbox", context(home, { runner: devRunner }), { script: "scripts/oauth-probe.ts", args: ["--url"] });
+      expect(devRunner.calls[2].env?.MB_OAUTH_CLIENT_ID).toBe("from-ref-file");
+
+      const serverRunner = recordingRunner([
+        { exitCode: 0, stdout: SAT, stderr: "" },
+        { exitCode: 0, stdout: SANDBOX_VALUES, stderr: "" },
+      ]);
+      await launch("sandbox", context(home, { runner: serverRunner }));
+      expect(serverRunner.calls[2].env?.MB_OAUTH_CLIENT_ID).toBeUndefined();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves the secret pointer for a --run dev script and never for the server", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-launch-secret-"));
+    try {
+      writeRefFile(home, "sandbox", withSecret);
+      const resolved = `${SANDBOX_VALUES}MB_OAUTH_CLIENT_SECRET=resolved-secret\n`;
+      const devRunner = recordingRunner([
+        { exitCode: 0, stdout: SAT, stderr: "" },
+        { exitCode: 0, stdout: resolved, stderr: "" },
+      ]);
+      let template = "";
+      const capturing = {
+        calls: devRunner.calls,
+        run(spec: CommandSpec): CommandResult {
+          if (spec.command === "op") template = readFileSync(spec.args[2], "utf8");
+          return devRunner.run(spec);
+        },
+      };
+      await launch("sandbox", context(home, { runner: capturing }), { script: "scripts/oauth-probe.ts", args: ["--url"] });
+      expect(template).toContain("MB_OAUTH_CLIENT_SECRET={{ op://v/oauth/secret }}");
+      const child = devRunner.calls[2];
+      expect(child.env?.MB_OAUTH_CLIENT_SECRET).toBe("resolved-secret");
+      expect(child.args.join(" ")).not.toContain("resolved-secret");
+
+      const serverRunner = recordingRunner([
+        { exitCode: 0, stdout: SAT, stderr: "" },
+        { exitCode: 0, stdout: SANDBOX_VALUES, stderr: "" },
+      ]);
+      let serverTemplate = "";
+      await launch("sandbox", context(home, {
+        runner: {
+          run(spec: CommandSpec): CommandResult {
+            if (spec.command === "op") serverTemplate = readFileSync(spec.args[2], "utf8");
+            return serverRunner.run(spec);
+          },
+        },
+      }));
+      expect(serverTemplate).not.toContain("MB_OAUTH_CLIENT_SECRET");
+      expect(serverRunner.calls[2].env?.MB_OAUTH_CLIENT_SECRET).toBeUndefined();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 
