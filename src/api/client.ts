@@ -29,6 +29,11 @@ export function assertPagedGet(method: string | undefined, url: string | undefin
 
 const REPLAYABLE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+function bearerToken(header: unknown): string | undefined {
+  if (typeof header !== 'string') return undefined;
+  return /^Bearer\s+(.+)$/i.exec(header.trim())?.[1];
+}
+
 const isReplayable = (config: AxiosRequestConfig | undefined): boolean =>
   REPLAYABLE_METHODS.has((config?.method ?? 'GET').toUpperCase());
 
@@ -73,8 +78,15 @@ export class MindbodyApiClient implements IMindbodyClient {
   private async retryOnceWithFreshTokenAfter401(error: any): Promise<unknown> {
     if (error.response?.status !== 401 || error.config._retried) throw error;
     error.config._retried = true;
-    if (!isPerUserAuthMode()) mindbodyAuth.resetTokenState();
-    Object.assign(error.config.headers, await mindbodyAuth.getAuthHeaders());
+    if (isPerUserAuthMode()) {
+      Object.assign(
+        error.config.headers,
+        await mindbodyAuth.getAuthHeaders({ rejectedAccessToken: bearerToken(error.config.headers?.Authorization) })
+      );
+    } else {
+      mindbodyAuth.resetTokenState();
+      Object.assign(error.config.headers, await mindbodyAuth.getAuthHeaders());
+    }
     return this.client.request(error.config);
   }
 

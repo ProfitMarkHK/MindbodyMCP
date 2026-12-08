@@ -218,6 +218,40 @@ describe('OAuth sign-in routes', () => {
     }
   });
 
+  it('renews an expired stored token through the identity provider before a tool call', async () => {
+    const freshAccess = accessTokenWith(staffClaims('staff-sub-1'));
+    const idp = await startIdentityProvider(() => ({
+      status: 200,
+      body: tokenBody(staffClaims('staff-sub-1'), { access_token: freshAccess, refresh_token: 'rotated-refresh' }),
+    }));
+    const svc = await listen({
+      verifyAccessJwt: accessVerifier,
+      createServer: createTokenEchoServer,
+      tokenStore: store,
+      signIn: { siteId: SITE, clientId: 'web-client', clientSecret: webClientSecret, identityBaseUrl: idp.url },
+    });
+    try {
+      store.set(ALICE, { ...storedToken('stale-access'), expiresAt: new Date(Date.now() - 1_000).toISOString() });
+
+      const client = new Client({ name: 't', version: '0' });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(`${svc.base}/mcp`), {
+          requestInit: { headers: { [ACCESS_HEADER]: ALICE_JWT } },
+        })
+      );
+      const result = await client.callTool({ name: 'token', arguments: {} });
+      await client.close();
+
+      expect((result.content as Array<{ text: string }>)[0].text).toBe(`Bearer ${freshAccess}`);
+      expect(idp.requests.map((request) => request.path)).toEqual(['/connect/token']);
+      expect(idp.requests[0].params.get('refresh_token')).toBe('earlier-refresh');
+      expect(store.get(ALICE)?.refreshToken).toBe('rotated-refresh');
+    } finally {
+      svc.stop();
+      await idp.stop();
+    }
+  });
+
   it('replaces the record when the caller signs in again with a different staff login', async () => {
     let subject = 'staff-sub-1';
     const idp = await startIdentityProvider(() => ({ status: 200, body: tokenBody(staffClaims(subject)) }));

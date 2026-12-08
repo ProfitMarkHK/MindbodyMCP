@@ -42,7 +42,7 @@ export function guardedFetch(realFetch: typeof fetch): typeof fetch {
 
 export function installReadOnlyAxiosGuard(instance: AxiosInstance): void {
   instance.interceptors.request.use((config) => {
-    assertMethodAllowed(config.method, config.url);
+    if (targetsMindbody(config.url)) assertMethodAllowed(config.method, config.url);
     return config;
   });
 }

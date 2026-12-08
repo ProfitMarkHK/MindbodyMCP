@@ -498,8 +498,11 @@ Record each answer in the table at the top of this section, with the date.
    refresh token on the sandbox (2026-12-08, above); it still redirects to a public test page. Open:
    Q5 (24-hour lifetime), Q3 (reuse), and the same flow on production. A hosted callback is an
    infrastructure change, which the beta deployment model rules out until an operator approves a hosted channel.
-4. Decide the token-store design (encrypted, per-user, refresh under a per-user lock). Refresh tokens
-   belong in a secret store, never in this repo.
+4. ~~Decide the token-store design (encrypted, per-user, refresh under a per-user lock).~~ Decided:
+   the encrypted file store holds each caller's access and refresh token, and the server refreshes
+   under a per-caller lock, saving a rotated refresh token before it uses the new access token
+   (`src/api/tokenRefresh.ts`, #166). Refresh tokens belong in a secret store, never in this repo.
+   Q5 and Q3 still bound how long a refresh token lives and what a reuse does (#163).
 5. Add the user identity to cache keys — otherwise one user can read another user's cached client
    records. This is the highest-risk part of the change.
 

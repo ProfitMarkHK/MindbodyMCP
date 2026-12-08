@@ -233,6 +233,7 @@ describe("outbound method guard", () => {
       await expect(axios.patch("/client/updateclient", {})).rejects.toThrow(ReadOnlyModeError);
       await expect(axios.delete("/class/removeclientfromclass")).rejects.toThrow(ReadOnlyModeError);
       await axios.post("/usertoken/issue", {});
+      await axios.post("https://signin.mindbodyonline.com/connect/token");
       await globalThis.fetch("https://team.cloudflareaccess.com/cdn-cgi/access/certs");
       await globalThis.fetch("https://api.mindbodyonline.com/public/v6/class/classes");
       await expect(
@@ -240,6 +241,7 @@ describe("outbound method guard", () => {
       ).rejects.toThrow(ReadOnlyModeError);
       expect(sent).toEqual([
         "axios POST /usertoken/issue",
+        "axios POST https://signin.mindbodyonline.com/connect/token",
         "fetch https://team.cloudflareaccess.com/cdn-cgi/access/certs GET",
         "fetch https://api.mindbodyonline.com/public/v6/class/classes GET",
       ]);

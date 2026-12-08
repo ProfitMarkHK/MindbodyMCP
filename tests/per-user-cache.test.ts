@@ -133,7 +133,7 @@ function cacheToolServer(deps: ToolDeps): Server {
   }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     try {
-      assertCallerCredential();
+      await assertCallerCredential();
       deps.scopes.push(currentCacheScope().principal);
       switch (request.params.name) {
         case 'clients':

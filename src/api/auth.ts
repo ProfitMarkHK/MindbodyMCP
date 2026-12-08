@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { errorMessage } from '../utils/errors.js';
 import { isPerUserAuthMode, SIGN_IN_PATH } from './authMode.js';
-import { callerAccessToken, currentCaller } from './callerContext.js';
+import { currentCaller } from './callerContext.js';
 
 type IsoInstant = string;
 
@@ -33,20 +33,31 @@ function siteIdHeader(): Record<string, string> {
   return siteId ? { SiteId: siteId } : {};
 }
 
-function perUserAccessToken(): string {
-  const token = callerAccessToken();
-  if (!token) {
-    const caller = currentCaller()?.caller;
-    throw new MindbodyAuthError(
-      `No Mindbody credential is stored for ${caller ?? 'this caller'}; sign in at ${SIGN_IN_PATH}`
-    );
-  }
-  return token;
+function signInRequired(caller: string | undefined): MindbodyAuthError {
+  return new MindbodyAuthError(
+    `No Mindbody credential is stored for ${caller ?? 'this caller'}; sign in at ${SIGN_IN_PATH}`
+  );
 }
 
-export function assertCallerCredential(): void {
+async function perUserAccessToken(rejectedAccessToken?: string): Promise<string> {
+  const context = currentCaller();
+  const stored = context ? context.tokens.get(context.caller) : undefined;
+  if (!context || !stored) throw signInRequired(context?.caller);
+  if (!context.refresh) return stored.accessToken;
+
+  const result =
+    rejectedAccessToken === undefined
+      ? await context.refresh.currentAccessToken(context.caller, context.tokens)
+      : await context.refresh.accessTokenAfterUnauthorized(context.caller, context.tokens, rejectedAccessToken);
+
+  if (result.status === 'ok') return result.accessToken;
+  if (result.status === 'sign-in-required') throw signInRequired(context.caller);
+  throw new MindbodyAuthError(`Mindbody token refresh failed for ${context.caller}: ${result.message}`);
+}
+
+export async function assertCallerCredential(): Promise<void> {
   if (!isPerUserAuthMode()) return;
-  perUserAccessToken();
+  await perUserAccessToken();
 }
 
 class MindbodyAuth {
@@ -62,8 +73,8 @@ class MindbodyAuth {
     return !!(process.env.MINDBODY_SOURCE_NAME && process.env.MINDBODY_SOURCE_PASSWORD);
   }
 
-  async getUserToken(): Promise<string> {
-    if (isPerUserAuthMode()) return perUserAccessToken();
+  async getUserToken(options: { rejectedAccessToken?: string } = {}): Promise<string> {
+    if (isPerUserAuthMode()) return perUserAccessToken(options.rejectedAccessToken);
 
     if (!this.hasSourceCredentials()) {
       throw new MindbodyAuthError(
@@ -132,9 +143,9 @@ class MindbodyAuth {
     return headers;
   }
 
-  async getAuthHeaders(): Promise<Record<string, string>> {
+  async getAuthHeaders(options: { rejectedAccessToken?: string } = {}): Promise<Record<string, string>> {
     const headers = this.getHeaders();
-    headers['Authorization'] = `Bearer ${await this.getUserToken()}`;
+    headers['Authorization'] = `Bearer ${await this.getUserToken(options)}`;
     return headers;
   }
 }

@@ -1,9 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { TokenStore } from './tokenStore.js';
+import type { CallerTokenRefresher } from './tokenRefresh.js';
 
 export interface CallerContext {
   caller: string;
   tokens: TokenStore;
+  refresh?: CallerTokenRefresher;
 }
 
 const callerStorage = new AsyncLocalStorage<CallerContext>();

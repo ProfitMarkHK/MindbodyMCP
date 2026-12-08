@@ -1115,7 +1115,7 @@ export const callToolHandler = async (request: CallToolRequest): Promise<CallToo
 
   try {
     assertToolAllowed(name);
-    assertCallerCredential();
+    await assertCallerCredential();
     switch (name) {
       case 'getTeacherSchedule':
         const teacherResult = await getTeacherScheduleTool(
