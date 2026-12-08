@@ -28,7 +28,7 @@ import {
 } from './readOnly.js';
 import { installReadOnlyGuards } from './api/readOnlyTransport.js';
 import { assertCallerCredential } from './api/auth.js';
-import { assertAuthModeCombinations, currentAuthMode, isPerUserAuthMode, type AuthMode } from './api/authMode.js';
+import { assertAuthModeCombinations, currentAuthMode, isPerUserAuthMode, AUTH_MODE_ENV, type AuthMode } from './api/authMode.js';
 import { resolveSseAuthToken } from './sseAuth.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings } from './sseServer.js';
 import { startHttpServer, createAccessJwtVerifier } from './httpServer.js';
@@ -1772,11 +1772,24 @@ async function startHttp(config: { port?: number, host?: string }) {
       allowUnauthenticated,
       allowedHosts: parseList(env.MCP_ALLOWED_HOSTS),
       version: env.MCP_SERVER_VERSION || '2.0.0',
+      signIn: isPerUserAuthMode()
+        ? {
+            siteId: env.MINDBODY_SITE_ID!,
+            clientId: requiredPlatformValue(env, 'MINDBODY_OAUTH_CLIENT_ID'),
+            clientSecret: requiredPlatformValue(env, 'MINDBODY_OAUTH_CLIENT_SECRET'),
+          }
+        : undefined,
     });
   } catch (error) {
     console.error(errorMessage(error));
     process.exit(1);
   }
+}
+
+function requiredPlatformValue(env: NodeJS.ProcessEnv, name: string): string {
+  const value = env[name];
+  if (!value?.trim()) throw new Error(`${name} is required when ${AUTH_MODE_ENV}=per-user`);
+  return value;
 }
 
 function exitUnlessCloudflareAccessIsFullyConfiguredOrAbsent(env: NodeJS.ProcessEnv): void {

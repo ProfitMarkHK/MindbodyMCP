@@ -323,6 +323,12 @@ describe('startup refuses invalid auth mode combinations', () => {
       omit: ['MINDBODY_SOURCE_NAME', 'MINDBODY_SOURCE_PASSWORD'],
       expected: 'MINDBODY_AUTH_MODE=per-user requires the http transport',
     },
+    {
+      title: 'per-user over http without the Web OAuth client',
+      args: ['--transport', 'http'],
+      env: { [AUTH_MODE_ENV]: 'per-user' },
+      expected: 'MINDBODY_OAUTH_CLIENT_ID is required when MINDBODY_AUTH_MODE=per-user',
+    },
   ];
 
   for (const testCase of cases) {
