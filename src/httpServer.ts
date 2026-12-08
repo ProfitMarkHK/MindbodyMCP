@@ -6,6 +6,7 @@ import { runWithCacheScope, sharedLoginScope, type CacheScope } from './cache/sc
 import { runWithCaller } from './api/callerContext.js';
 import { callerTokenStore, type TokenStore } from './api/tokenStore.js';
 import { SIGN_IN_PATH } from './api/authMode.js';
+import { CALLBACK_PATH, SignInFlow, type SignInOptions, type TokenCheck } from './api/signIn.js';
 
 export interface AccessRefusal {
   refuse: string;
@@ -54,6 +55,7 @@ export interface HttpServerOptions {
   version?: string;
   cacheScopeFor?: (caller: string) => CacheScope;
   tokenStore?: TokenStore;
+  signIn?: SignInOptions;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -66,6 +68,97 @@ const json = (res: http.ServerResponse, status: number, body: unknown, headers: 
   res.end(JSON.stringify(body));
 };
 
+const page = (res: http.ServerResponse, status: number, title: string, detail: string) => {
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(
+    `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1><p>${detail}</p></body></html>`
+  );
+};
+
+const publicOrigin = (req: http.IncomingMessage): string => {
+  const host = req.headers.host ?? '';
+  const scheme = LOOPBACK_HOSTS.has(hostnameOf(host)) ? 'http' : 'https';
+  return `${scheme}://${host}`;
+};
+
+interface SignInRequest {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  path: string;
+  flow: SignInFlow;
+  verifyAccessJwt?: AccessJwtVerifier;
+  tokens: TokenStore;
+}
+
+async function handleSignIn(input: SignInRequest): Promise<void> {
+  const { req, res, flow, verifyAccessJwt, tokens } = input;
+  if (!verifyAccessJwt) return json(res, 401, { error: 'Unauthorized' });
+  const header = req.headers['cf-access-jwt-assertion'];
+  const verified = await verifyAccessJwt(Array.isArray(header) ? header[0] : header);
+  if (verified === undefined) return json(res, 401, { error: 'Unauthorized' });
+  if (typeof verified !== 'string') return json(res, 403, { error: verified.refuse });
+  if (req.method !== 'GET') return json(res, 405, { error: 'Method Not Allowed' }, { Allow: 'GET' });
+  if (input.path === SIGN_IN_PATH) return startSignIn(req, res, flow, verified);
+  return finishSignIn(req, res, flow, tokens, verified);
+}
+
+function startSignIn(req: http.IncomingMessage, res: http.ServerResponse, flow: SignInFlow, caller: string): void {
+  const location = flow.start({ caller, redirectUri: `${publicOrigin(req)}${CALLBACK_PATH}` });
+  console.error(`[mcp] OAuth sign-in started caller=${caller}`);
+  res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
+  res.end();
+}
+
+function tokenRefusalDetail(failedChecks: TokenCheck[]): string {
+  const reasons = failedChecks.map((check) =>
+    check === 'user-type'
+      ? 'the user type check failed: this is not a Mindbody staff login'
+      : 'the site check failed: this login belongs to a different Mindbody site'
+  );
+  return `The Mindbody sign-in was refused because ${reasons.join(' and ')}. Start again at ${SIGN_IN_PATH}.`;
+}
+
+async function finishSignIn(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  flow: SignInFlow,
+  tokens: TokenStore,
+  caller: string
+): Promise<void> {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  const state = url.searchParams.get('state') ?? '';
+  const code = url.searchParams.get('code') ?? '';
+  if (url.searchParams.has('error')) {
+    console.error(`[mcp] OAuth sign-in refused caller=${caller} reason=mindbody-error`);
+    return page(res, 400, 'Sign-in failed', `Mindbody refused the sign-in. Start again at ${SIGN_IN_PATH}.`);
+  }
+  if (!state || !code) {
+    console.error(`[mcp] OAuth sign-in refused caller=${caller} reason=incomplete-callback`);
+    return page(res, 400, 'Sign-in failed', `The sign-in response is incomplete. Start again at ${SIGN_IN_PATH}.`);
+  }
+  const outcome = await flow.complete({ caller, state, code });
+  if (outcome.status === 'signed-in') {
+    tokens.set(caller, outcome.token);
+    console.error(`[mcp] OAuth sign-in completed caller=${caller}`);
+    return page(res, 200, 'Signed in', 'Your Mindbody staff sign-in is stored. You can close this window and return to your MCP client.');
+  }
+  if (outcome.status === 'wrong-caller') {
+    console.error(`[mcp] OAuth sign-in refused caller=${caller} reason=caller-mismatch`);
+    return page(res, 403, 'Sign-in refused', `This sign-in was started by a different Access identity. Start again at ${SIGN_IN_PATH}.`);
+  }
+  if (outcome.status === 'bad-request') {
+    console.error(`[mcp] OAuth sign-in refused caller=${caller} reason=${outcome.reason}`);
+    return page(res, 400, 'Sign-in failed', `This sign-in link is invalid, expired or already used. Start again at ${SIGN_IN_PATH}.`);
+  }
+  if (outcome.status === 'token-refused') {
+    tokens.delete(caller);
+    console.error(`[mcp] OAuth sign-in refused caller=${caller} reason=token-check:${outcome.failedChecks.join(',')}`);
+    return page(res, 403, 'Sign-in refused', tokenRefusalDetail(outcome.failedChecks));
+  }
+  console.error(`[mcp] OAuth sign-in failed caller=${caller} reason=token-exchange:${outcome.providerStatus ?? 'no-response'}`);
+  return page(res, 502, 'Sign-in failed', `Mindbody did not complete the sign-in. Try again at ${SIGN_IN_PATH}.`);
+}
+
 export function createHttpServer(opts: HttpServerOptions): http.Server {
   const { verifyAccessJwt, allowUnauthenticated } = opts;
   if (verifyAccessJwt && allowUnauthenticated) {
@@ -77,6 +170,8 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
   if (allowUnauthenticated && !LOOPBACK_HOSTS.has(opts.host)) {
     throw new Error(`MCP_ALLOW_UNAUTHENTICATED requires binding to a loopback host (got ${opts.host}); it would expose the studio's Mindbody login`);
   }
+  const tokens = opts.tokenStore ?? callerTokenStore;
+  const signIn = opts.signIn ? new SignInFlow(opts.signIn) : undefined;
 
   return trackConnections(http.createServer(async (req, res) => {
     const path = (req.url ?? '').split('?')[0];
@@ -91,6 +186,10 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
     }
     if (opts.allowedHosts?.length && !opts.allowedHosts.includes(hostHeader)) {
       return json(res, 403, { error: 'Invalid Host header' });
+    }
+
+    if (signIn && (path === SIGN_IN_PATH || path === CALLBACK_PATH)) {
+      return handleSignIn({ req, res, path, flow: signIn, verifyAccessJwt, tokens });
     }
 
     if (path !== '/mcp') return json(res, 404, { error: 'Not Found' });
@@ -117,7 +216,6 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
     });
     try {
       const scope = (opts.cacheScopeFor ?? sharedLoginScope)(who);
-      const tokens = opts.tokenStore ?? callerTokenStore;
       server = opts.createServer();
       transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       const connected = { server, transport };
