@@ -59,6 +59,28 @@ only the HTTP transport and Railway.
 4. Pricing map: attach a volume at e.g. `/data`, set `MINDBODY_PRICING_MAP_DIR=/data`,
    and set `RAILWAY_RUN_UID=0` (the image runs as non-root). Run one replica.
    Whether a volume works with Serverless is not confirmed; test a sleep/wake cycle.
+5. Per-user token store (only with `MINDBODY_AUTH_MODE=per-user`): on the same
+   volume, set `MINDBODY_TOKEN_STORE_DIR` to a directory there (for example
+   `/data/tokens`) and
+   `MINDBODY_TOKEN_STORE_KEY` (base64, 32 bytes; generate it once with
+   `openssl rand -base64 32` and keep it in 1Password). One replica, as for the
+   pricing map: the store assumes a single writer. A new key signs everyone out.
+
+## Per-user token store and App Sleeping
+
+`MINDBODY_AUTH_MODE=per-user` keeps each signed-in caller's Mindbody token in
+one AES-256-GCM-encrypted file under `MINDBODY_TOKEN_STORE_DIR` (the file name
+is a hash of the caller's email; the email and expiry stay inside the encrypted
+payload). The volume is what makes a sign-in survive App Sleeping, a restart or
+a deploy; without it every caller signs in again after each one. An unreadable
+record (a rotated key, a truncated file) is removed and read as absent, so the
+caller gets the sign-in message instead of a crashed server.
+
+**Manual check owed (#167): not yet run.** On a real Railway service with the
+volume attached and App Sleeping on, a record written before a sleep must still
+be read after the wake. Whether volumes and sleeping work together is exactly
+what this check decides; until it is recorded here with its date and result,
+treat the persistence as unverified on Railway.
 
 ## Cloudflare Access with Google Workspace
 
