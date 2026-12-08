@@ -276,8 +276,8 @@ exit `0` is a pass or `SKIP_LIVE_E2E`, and any other code came from the tier.
 Hosted deployments must contain **zero secret-fetch logic**. Railway service
 variables or Azure Key Vault references inject plain `MINDBODY_*` variables;
 `src/index.ts` reads `process.env` and never branches on platform. The Docker
-image copies only `src` and `tsconfig.json`, so neither `op` nor these scripts
-are shipped.
+image copies only `src`, `tsconfig.json` and the operator token-removal script
+`scripts/remove-token.ts`, so neither `op` nor the local secret tooling is shipped.
 
 ```bash
 MCP_TRANSPORT=http MCP_PORT=3000 bun run start:platform

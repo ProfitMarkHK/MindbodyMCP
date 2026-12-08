@@ -82,6 +82,35 @@ be read after the wake. Whether volumes and sleeping work together is exactly
 what this check decides; until it is recorded here with its date and result,
 treat the persistence as unverified on Railway.
 
+### Removing a person
+
+Revoking someone in Cloudflare Access stops them reaching the server, but their
+Mindbody token stays on the volume: a record is only deleted automatically when
+Mindbody refuses a refresh, which never happens for someone who stopped calling.
+Do these in order.
+
+1. **Cloudflare Access first.** Remove the person from the Access application's
+   policy, or revoke their Access session. Until this is done they can still
+   reach the server, whatever the token store says.
+2. **Then remove the stored token.** Open a shell in the running service
+   (`railway ssh` with the Railway CLI) and run, from `/app`:
+
+   ```bash
+   bun run scripts/remove-token.ts --list
+   bun run scripts/remove-token.ts alice@example.com
+   ```
+
+   The service environment already holds `MINDBODY_TOKEN_STORE_DIR` and
+   `MINDBODY_TOKEN_STORE_KEY`, and the volume is mounted, so the script reads the
+   same store as the server. `--list` prints one line per caller,
+   `email<TAB>expiry`, and never a token or refresh token. Removing a caller
+   prints that one record was removed, or that nothing was found (still exit 0),
+   and leaves every other record alone. A wrong key exits non-zero and removes
+   nothing. From a checkout with the same two variables in the environment, the
+   same commands are `bun run token:list` and `bun run token:remove <email>`.
+3. Confirm with `--list` that the caller is gone. The next request from them is
+   refused as unsigned.
+
 ## Cloudflare Access with Google Workspace
 
 Cloudflare does sign-in and the MCP OAuth flow; the server only verifies the
