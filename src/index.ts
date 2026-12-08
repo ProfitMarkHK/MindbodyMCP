@@ -32,7 +32,7 @@ import { assertAuthModeCombinations, currentAuthMode, isPerUserAuthMode, AUTH_MO
 import { EncryptedFileTokenStore, tokenStoreSettingsForAuthMode } from './api/fileTokenStore.js';
 import { resolveSseAuthToken } from './sseAuth.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings } from './sseServer.js';
-import { startHttpServer, createAccessJwtVerifier } from './httpServer.js';
+import { startHttpServer, createAccessJwtVerifier, cacheScopeForAuthMode } from './httpServer.js';
 import {
   getClassesTool,
   getClassDescriptionsTool,
@@ -1783,6 +1783,7 @@ async function startHttp(config: { port?: number, host?: string }) {
       allowedHosts: parseList(env.MCP_ALLOWED_HOSTS),
       version: env.MCP_SERVER_VERSION || '2.0.0',
       tokenStore,
+      cacheScopeFor: cacheScopeForAuthMode(tokenStore),
       signIn: isPerUserAuthMode()
         ? {
             siteId: env.MINDBODY_SITE_ID!,
