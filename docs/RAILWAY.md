@@ -109,18 +109,38 @@ on a shared machine.
 
 ## Read-only mode
 
-Every deployment on a production site starts read-only: write tools are hidden
-and rejected, and only `GET`, `HEAD` and `OPTIONS` reach Mindbody, plus the
-internal `POST /usertoken/issue` and `/usertoken/renew`. This is the default for
-Railway and for `launch:prod`, and it is off only on the sandbox (`-99`).
-`MCP_READ_ONLY=true|1|false|0` overrides the default; any other value refuses
-startup. For a deliberately approved production write test, use
-`bun run launch:prod --allow-writes --confirm-prod-writes` (both flags are
-required). Do not set `MCP_READ_ONLY=false` for the read-only beta.
+The server starts read-only unless told otherwise: write tools are hidden and
+rejected, and only `GET`, `HEAD` and `OPTIONS` reach Mindbody, plus the internal
+`POST /usertoken/issue` and `/usertoken/renew`. Unset or empty `MCP_READ_ONLY`
+means read-only for every site, so a Railway deployment is read-only with no
+setting. `MCP_READ_ONLY=true|1|false|0` overrides the default; any other value
+refuses startup. Inbound `POST /mcp` still works; only write tool calls are
+refused.
+
+For a read-only production beta, do not set `MCP_READ_ONLY=false`, and do not
+use `--allow-writes`, `--confirm-prod-writes` or any production write test.
+A production write test is a separate, explicitly approved step with safe test
+records, run as `bun run launch:prod --allow-writes --confirm-prod-writes` (each
+flag requires the other).
+
+Read-only production access is not approved by this setting alone. Before it is
+offered, it needs:
+
+- inbound caller restrictions (the Cloudflare Access policy above) naming only
+  the intended testers;
+- least-privilege production read access; a Mindbody staff login that cannot
+  write is recommended where one is available, since the server's guard does
+  not reduce what the credential itself may do elsewhere;
+- a production credential policy: who holds the values, where they are
+  injected, and when they are rotated;
+- explicit approval of the deployment;
+- a production verification run that exercises reads only.
 
 ## Limits
 
-- Everyone has the same Mindbody permissions, including checkout and cancel, and
-  Mindbody records show the one shared login, not the person. Per-user identity
-  and attribution is a separate investigation.
+- Everyone acts as one shared Mindbody login, and Mindbody records show that
+  login, not the person; there is no per-person attribution. In read-only mode
+  the server blocks its own writes, so callers can only read. In read-write mode
+  any caller Cloudflare Access admits can check out and cancel. Per-user
+  identity and attribution is a separate investigation.
 - Revoke a person's access in Cloudflare Access (policy or session).

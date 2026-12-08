@@ -24,6 +24,7 @@ export function sandboxEnv(source: Record<string, string | undefined>): Record<s
     MINDBODY_SOURCE_PASSWORD: source.MINDBODY_SOURCE_PASSWORD!,
     MINDBODY_API_URL: source.MINDBODY_API_URL || DEFAULT_API_URL,
     MINDBODY_RESTRICT_TO_CONFIGURED_SITE: 'true',
+    MCP_READ_ONLY: source.MCP_READ_ONLY?.trim() ? source.MCP_READ_ONLY : 'false',
   };
 }
 

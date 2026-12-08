@@ -122,7 +122,15 @@ What the beta does not give:
   and `purchaseContract` commit.
 
 Production credentials (`launch:prod`, the sidecar `prod` profile, `dev`,
-`start:*`) are not used in the beta. When a participant leaves, revoke their
+`start:*`) are not used in this sandbox beta. Read-only production access is a
+separate channel with its own approval: the read-only production configuration
+in [`docs/RAILWAY.md`](RAILWAY.md#read-only-mode), which still needs caller
+restrictions, least-privilege production read access, a credential policy,
+explicit approval and a production verification run before anyone uses it.
+
+The server is read-only by default; `launch:sandbox`, `dev:sandbox` and the
+sandbox sidecar set `MCP_READ_ONLY=false` unless it is already set, so sandbox
+writes keep working. Set `MCP_READ_ONLY=true` to run the sandbox read-only. When a participant leaves, revoke their
 service account token and rotate the Mindbody fields.
 
 The beta becomes hosted only when a hosted channel can name the actor in

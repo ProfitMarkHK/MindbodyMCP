@@ -211,7 +211,10 @@ describe("--run dev scripts", () => {
 describe("read-only launch defaults", () => {
   it("is off for sandbox and on for prod unless a flag says otherwise", () => {
     expect(readOnlyEnvForLaunch("sandbox", {})).toBe("false");
-    expect(readOnlyEnvForLaunch("sandbox", { MCP_READ_ONLY: "true" })).toBe("true");
+    expect(readOnlyEnvForLaunch("sandbox", { MCP_READ_ONLY: "" })).toBe("false");
+    for (const value of ["true", "TRUE", "1", "false", "0", "yes"]) {
+      expect(readOnlyEnvForLaunch("sandbox", { MCP_READ_ONLY: value })).toBe(value);
+    }
     expect(readOnlyEnvForLaunch("prod", {})).toBe("true");
     expect(readOnlyEnvForLaunch("prod", { MCP_READ_ONLY: "false" })).toBe("true");
     expect(readOnlyEnvForLaunch("prod", {}, { readOnly: true })).toBe("true");
@@ -275,6 +278,28 @@ describe("launch", () => {
       expect(await launch("prod", context(home, { runner }))).toBe(0);
       expect(runner.calls.map((spec) => spec.command)).toEqual(["security", "op", process.execPath]);
       expect(runner.calls[2].args).toEqual(["run", "src/index.ts"]);
+      expect(runner.calls[2].env?.MCP_READ_ONLY).toBe("true");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps prod read-only when the shell sets MCP_READ_ONLY=false, and allows writes only with the confirmed flags", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-launch-prod-mode-"));
+    try {
+      writeRefFile(home, "prod", SANDBOX_REFS);
+      const runLaunch = async (modeOptions: { allowWrites?: boolean }) => {
+        const runner = recordingRunner([
+          { exitCode: 0, stdout: `${SAT}\n`, stderr: "" },
+          { exitCode: 0, stdout: SANDBOX_VALUES, stderr: "" },
+        ]);
+        const ctx = context(home, { runner });
+        ctx.env = { HOME: home, MCP_READ_ONLY: "false" };
+        await launch("prod", ctx, undefined, modeOptions);
+        return runner.calls[2].env?.MCP_READ_ONLY;
+      };
+      expect(await runLaunch({})).toBe("true");
+      expect(await runLaunch(parseLaunchArgs(["prod", "--allow-writes", "--confirm-prod-writes"]))).toBe("false");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

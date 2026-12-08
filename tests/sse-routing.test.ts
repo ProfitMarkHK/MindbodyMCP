@@ -12,6 +12,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings, type SseRequestHandler } from '../src/sseServer.js';
 import { MindbodyStub, buildStubEnv } from './support/mindbody-stub.js';
+import { WRITE_TOOL_NAMES } from '../src/readOnly.js';
 
 const SERVER_ENTRY = resolve(__dirname, '../src/index.ts');
 const BUN_BINARY = process.execPath;
@@ -414,4 +415,39 @@ describe('SSE round trip (issue #42) against the real server and the Mindbody st
       }
     }, 30_000);
   }
+  it('read-only mode keeps SSE message POSTs working: reads answer, write tools are absent and refused', async () => {
+    const port = await freePort();
+    const proc = Bun.spawn(
+      [BUN_BINARY, 'run', SERVER_ENTRY, '--transport', 'sse', '--host', '127.0.0.1', '--port', String(port)],
+      { cwd: scratchDir, env: { ...env, MCP_READ_ONLY: 'true' }, stdout: 'ignore', stderr: 'pipe' },
+    );
+    let stderr = '';
+    void (async () => {
+      const decoder = new TextDecoder();
+      for await (const chunk of proc.stderr as ReadableStream<Uint8Array>) stderr += decoder.decode(chunk, { stream: true });
+    })();
+    try {
+      const deadline = Date.now() + 10_000;
+      while (!stderr.includes('listening on')) {
+        if (Date.now() > deadline || proc.exitCode !== null) throw new Error(`server did not start; stderr:\n${stderr}`);
+        await Bun.sleep(25);
+      }
+      const { client, transport } = sseClient(port, undefined);
+      await client.connect(transport);
+      try {
+        const names = (await client.listTools()).tools.map((tool) => tool.name);
+        expect(names).toEqual(stdioToolNames.filter((name) => !WRITE_TOOL_NAMES.has(name)));
+        const read = await client.callTool({ name: 'getLocations', arguments: {} });
+        expect(read.isError).toBeFalsy();
+        const refused = await client.callTool({ name: 'addClient', arguments: { firstName: 'A', lastName: 'B' } });
+        expect(refused.isError).toBe(true);
+        expect(JSON.stringify(refused.content)).toContain('MCP_READ_ONLY');
+      } finally {
+        await client.close();
+      }
+    } finally {
+      proc.kill();
+      await proc.exited;
+    }
+  }, 30_000);
 });

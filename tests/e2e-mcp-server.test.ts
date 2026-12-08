@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -258,6 +258,7 @@ describe('hermeticity', () => {
       'HOME',
       'HTTPS_PROXY',
       'HTTP_PROXY',
+      'MCP_READ_ONLY',
       'MINDBODY_API_KEY',
       'MINDBODY_API_URL',
       'MINDBODY_SITE_ID',
@@ -273,6 +274,7 @@ describe('hermeticity', () => {
     expect(childEnv.MINDBODY_SITE_ID).toBe(STUB_FIXTURES.siteId);
     expect(childEnv.MINDBODY_SOURCE_NAME).toBe(STUB_FIXTURES.sourceName);
     expect(childEnv.MINDBODY_SOURCE_PASSWORD).toBe(STUB_FIXTURES.sourcePassword);
+    expect(childEnv.MCP_READ_ONLY).toBe('false');
 
     for (const key of Object.keys(process.env).filter((k) => k.startsWith('MINDBODY_'))) {
       const childValue = childEnv[key];
@@ -2593,26 +2595,215 @@ describe('tools/call — error handling', () => {
   });
 });
 
+const WRITE_TOOL_CALLS: Record<string, Record<string, unknown>> = {
+  addClientToClass: { clientId: STUB_FIXTURES.clientId, classId: 1, test: true },
+  removeClientFromClass: { clientId: STUB_FIXTURES.clientId, classId: 1 },
+  substituteClassTeacher: { classId: 1, substituteTeacherId: 2 },
+  addClient: { firstName: 'Read', lastName: 'Only' },
+  updateClient: { clientId: STUB_FIXTURES.clientId, updates: { FirstName: 'Changed' } },
+  addClientArrival: { clientId: STUB_FIXTURES.clientId, locationId: 1 },
+  checkoutShoppingCart: {
+    clientId: STUB_FIXTURES.clientId,
+    items: [{ item: { type: 'Service', metadata: { id: 1 } }, quantity: 1 }],
+    payments: [{ type: 'Comp', metadata: { amount: 0 } }],
+    test: true,
+  },
+  purchaseContract: { clientId: STUB_FIXTURES.clientId, contractId: 801, startDate: '2026-04-01', useAccountCredit: true },
+  addAppointment: {
+    clientId: STUB_FIXTURES.clientId,
+    staffId: 1,
+    locationId: 1,
+    sessionTypeId: 1,
+    startDateTime: '2099-01-01T10:00:00',
+    test: true,
+  },
+  updateAppointment: { clientId: STUB_FIXTURES.clientId, appointmentId: 1, notes: 'x', test: true },
+  cancelAppointments: { clientId: STUB_FIXTURES.clientId, appointmentIds: [1], test: true },
+  cancelClientBooking: { clientId: STUB_FIXTURES.clientId, appointmentId: 1 },
+  addClientToEnrollment: { clientId: STUB_FIXTURES.clientId, classScheduleId: 1, test: true },
+  cancelEnrollmentVisits: { clientId: STUB_FIXTURES.clientId, visitIds: [1] },
+  setStylistTier: { staffId: 1, tier: 'senior' },
+  setSessionTypeService: { sessionTypeId: 1, tier: 'senior', serviceId: 2 },
+};
+
+function snapshotDir(dir: string): Record<string, string> {
+  return Object.fromEntries(readdirSync(dir).sort().map((name) => [name, readFileSync(join(dir, name), 'base64')]));
+}
+
 describe('read-only mode', () => {
-  itE2E('hides every write tool, rejects a direct call, and sends no Mindbody request', async () => {
-    const scoped = await startScopedServer({ ...childEnv, MCP_READ_ONLY: 'true' }, scratchDir);
+  itE2E('is on by default on the sandbox site: hides every write tool and lists exactly the annotated read tools', async () => {
+    const unsetEnv = { ...childEnv };
+    delete unsetEnv.MCP_READ_ONLY;
+    expect(unsetEnv.MINDBODY_SITE_ID).toBe('-99');
+    const scoped = await startScopedServer(unsetEnv, scratchDir);
     try {
       const { tools } = await scoped.client.listTools();
       const names = tools.map((tool) => tool.name);
       expect(names.sort()).toEqual(EXPECTED_TOOL_NAMES.filter((name) => !WRITE_TOOL_NAMES.has(name)).sort());
       for (const name of WRITE_TOOL_NAMES) expect(names).not.toContain(name);
       expect([...WRITE_TOOL_NAMES].filter((name) => !(EXPECTED_TOOL_NAMES as readonly string[]).includes(name))).toEqual([]);
-
-      const before = apiRequestsOf(stub).length;
-      const result = await scoped.client.callTool({ name: 'addClient', arguments: {} });
-      expect(result.isError).toBe(true);
-      expect(JSON.stringify(result.content)).toContain('MCP_READ_ONLY');
-      expect(apiRequestsOf(stub).length).toBe(before);
-
-      expect(scoped.stderrText()).toContain('MCP_READ_ONLY');
-      expect(scoped.stderrText()).toContain('ON (writes blocked)');
+      expect(Object.keys(WRITE_TOOL_CALLS).sort()).toEqual([...WRITE_TOOL_NAMES].sort());
+      for (const tool of tools) expect(tool.annotations).toEqual({ readOnlyHint: true, destructiveHint: false });
+      expect(scoped.stderrText()).toContain('ON (writes blocked) by default');
     } finally {
       await scoped.stop();
+    }
+  }, 30_000);
+
+  itE2E('rejects a direct call to every write tool, dry runs included, with no request, cache change or file change', async () => {
+    const pricingDir = mkdtempSync(join(scratchDir, 'pricing-'));
+    writeFileSync(
+      join(pricingDir, `pricing.${STUB_FIXTURES.siteId}.json`),
+      JSON.stringify({ siteId: STUB_FIXTURES.siteId, staff: { '1': 'stylist' }, sessionTypeServices: {} })
+    );
+    const scoped = await startScopedServer(
+      { ...childEnv, MCP_READ_ONLY: 'true', MINDBODY_PRICING_MAP_DIR: pricingDir },
+      scratchDir
+    );
+    try {
+      const firstRead = resultJson(await scoped.client.callTool({ name: 'getLocations', arguments: {} }));
+      const requestsBefore = stub.requests.length;
+      const filesBefore = snapshotDir(pricingDir);
+
+      for (const [name, args] of Object.entries(WRITE_TOOL_CALLS)) {
+        const result = await scoped.client.callTool({ name, arguments: args });
+        expect(result.isError, name).toBe(true);
+        const text = JSON.stringify(result.content);
+        expect(text, name).toContain('MCP_READ_ONLY');
+        expect(text, name).toContain(name);
+      }
+
+      expect(stub.requests.length).toBe(requestsBefore);
+      expect(snapshotDir(pricingDir)).toEqual(filesBefore);
+
+      const secondRead = resultJson(await scoped.client.callTool({ name: 'getLocations', arguments: {} }));
+      expect(secondRead).toEqual(firstRead);
+      expect(stub.requests.length).toBe(requestsBefore);
+    } finally {
+      await scoped.stop();
+      rmSync(pricingDir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  itE2E('returns the same read result with the same outbound requests as read-write mode', async () => {
+    const readCalls = [
+      { name: 'getLocations', arguments: {} },
+      { name: 'getClients', arguments: { searchText: 'Hopper' } },
+      { name: 'getClasses', arguments: { startDate: '2026-04-01', endDate: '2026-04-07' } },
+    ];
+    const run = async (readOnly: string) => {
+      const scoped = await startScopedServer({ ...childEnv, MCP_READ_ONLY: readOnly }, scratchDir);
+      try {
+        const from = stub.requests.length;
+        const results = [];
+        for (const call of readCalls) {
+          const result = await scoped.client.callTool(call);
+          expect(result.isError, call.name).toBeFalsy();
+          results.push(resultJson(result));
+        }
+        const requests = stub.requests.slice(from).map((request) => ({
+          method: request.method,
+          path: request.path,
+          query: request.queryAll,
+        }));
+        return { results, requests };
+      } finally {
+        await scoped.stop();
+      }
+    };
+
+    const readWrite = await run('false');
+    const readOnly = await run('true');
+    expect(readOnly.results).toEqual(readWrite.results);
+    expect(readOnly.requests).toEqual(readWrite.requests);
+    expect(readOnly.requests.filter((request) => request.method !== 'GET').map((request) => request.path)).toEqual([
+      OAUTH_ISSUE_PATH,
+    ]);
+  }, 60_000);
+
+  itE2E('re-issues the user token and replays a read once after a 401', async () => {
+    const scoped = await startScopedServer({ ...childEnv, MCP_READ_ONLY: 'true' }, scratchDir);
+    const clientsPath = '/public/v6/client/clients';
+    const issuedBefore = stub.tokenRequests.length;
+    stub.setFault('GET', clientsPath, { status: 401, body: {} });
+    stub.setTokenResponder((attempt) => {
+      if (attempt > issuedBefore + 1) stub.setFault('GET', clientsPath, null);
+      return {
+        status: 200,
+        body: { TokenType: 'Bearer', AccessToken: STUB_FIXTURES.accessToken, Expires: STUB_FIXTURES.accessTokenExpiry },
+      };
+    });
+    try {
+      const from = stub.requests.length;
+      const result = await scoped.client.callTool({ name: 'getClients', arguments: { searchText: 'Hopper' } });
+      expect(result.isError).toBeFalsy();
+      expect(resultJson(result).totalClients).toBe(1);
+      expect(stub.tokenRequests.length - issuedBefore).toBe(2);
+      const sent = stub.requests.slice(from).map((request) => `${request.method} ${request.path}`);
+      expect(sent.filter((line) => line === `GET ${clientsPath}`)).toHaveLength(2);
+      expect(sent.filter((line) => !line.startsWith('GET '))).toEqual([
+        `POST ${OAUTH_ISSUE_PATH}`,
+        `POST ${OAUTH_ISSUE_PATH}`,
+      ]);
+    } finally {
+      stub.setTokenResponder(null);
+      stub.clearFaults();
+      await scoped.stop();
+    }
+  }, 30_000);
+
+  itE2E('logs a flag override of MCP_READ_ONLY to stderr only, without credentials', async () => {
+    const proc = Bun.spawn([BUN_BINARY, 'run', SERVER_ENTRY, '--allow-writes'], {
+      cwd: scratchDir,
+      env: { ...childEnv, MCP_READ_ONLY: 'true' },
+      stdin: 'pipe',
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const stderrChunks: string[] = [];
+    const decoder = new TextDecoder();
+    const reading = (async () => {
+      for await (const chunk of proc.stderr as ReadableStream<Uint8Array>) stderrChunks.push(decoder.decode(chunk));
+    })();
+    try {
+      const deadline = Date.now() + 10_000;
+      while (!stderrChunks.join('').includes('started (STDIO)')) {
+        if (Date.now() > deadline || proc.exitCode !== null) throw new Error(`no startup line; stderr:\n${stderrChunks.join('')}`);
+        await Bun.sleep(25);
+      }
+    } finally {
+      proc.kill();
+      await proc.exited;
+      await reading;
+    }
+    const stderr = stderrChunks.join('');
+    expect(stderr).toContain(
+      'MCP_READ_ONLY: read-only OFF (writes allowed) via --allow-writes (incoming MCP_READ_ONLY=true; site -99)'
+    );
+    expect(stderr).not.toContain(STUB_FIXTURES.apiKey);
+    expect(stderr).not.toContain(STUB_FIXTURES.sourcePassword);
+    expect(await new Response(proc.stdout).text()).toBe('');
+  }, 30_000);
+
+  itE2E('refuses to start on an invalid MCP_READ_ONLY or conflicting flags, naming the problem', async () => {
+    for (const [args, env, expected] of [
+      [[], { MCP_READ_ONLY: 'yes' }, 'MCP_READ_ONLY must be true, 1, false or 0 (case-insensitive); got "yes"'],
+      [['--read-only', '--allow-writes'], {}, 'cannot be used together'],
+    ] as const) {
+      const proc = Bun.spawn([BUN_BINARY, 'run', SERVER_ENTRY, ...args], {
+        cwd: scratchDir,
+        env: { ...childEnv, ...env },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const [exitCode, stderr, stdout] = await Promise.all([
+        proc.exited,
+        new Response(proc.stderr).text(),
+        new Response(proc.stdout).text(),
+      ]);
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain(expected);
+      expect(stdout).toBe('');
     }
   }, 30_000);
 });

@@ -830,11 +830,11 @@ MCP_SERVER_VERSION=2.0.0
 # MCP_ALLOWED_ORIGINS=https://app.example.com  # SSE only: Origin values accepted; unset = not checked
 # MCP_CORS_ORIGIN=*  # SSE only: Access-Control-Allow-Origin, one origin or *; no Allow-Credentials is sent
 # MCP_DNS_REBINDING_PROTECTION=false  # SSE only: opt out of the Host/Origin check
-MCP_READ_ONLY=  # true/1/false/0; unset = off on sandbox -99, on for production; --read-only/--no-writes and --allow-writes override
+MCP_READ_ONLY=  # true/1/false/0; unset = read-only for every site; sandbox launchers set false; --read-only/--no-writes and --allow-writes override
 ```
 
 ### Read-only mode
-Write tools are hidden and rejected, and only `GET`, `HEAD` and `OPTIONS` reach Mindbody (plus the internal `POST /usertoken/issue` and `/usertoken/renew`), when read-only mode is active. It defaults off on the sandbox (`-99`) and on for production. `MCP_READ_ONLY` accepts `true`/`1`/`false`/`0` case-insensitively; any other value refuses startup. `--read-only` (alias `--no-writes`) and `--allow-writes` override it. `launch:prod` writes need `--allow-writes --confirm-prod-writes`.
+Write tools are hidden and rejected, and only `GET`, `HEAD` and `OPTIONS` reach Mindbody (plus the internal `POST /usertoken/issue` and `/usertoken/renew`), when read-only mode is active. It is on by default for every site, sandbox included; the sandbox launchers (`dev:sandbox`, `launch:sandbox`, sandbox sidecar) set `MCP_READ_ONLY=false` unless it is already set. A direct `tools/call` to a write tool returns an error naming `MCP_READ_ONLY` and the tool before any tool code, request, cache change or pricing-map write, `test` dry runs included. Reads are unchanged. `MCP_READ_ONLY` accepts `true`/`1`/`false`/`0` case-insensitively; any other value refuses startup. `--read-only` (alias `--no-writes`) and `--allow-writes` override it. A flag override logs one stderr line naming the flag, the incoming value and the result. `launch:prod` is read-only even with `MCP_READ_ONLY=false` in the shell; writes need `--allow-writes --confirm-prod-writes`.
 
 ### Late-cancel windows
 The v6 API does not expose a site's late-cancel windows, so the operator states them. `MINDBODY_LATE_CANCEL_WINDOW_HOURS` is the default. `MINDBODY_LATE_CANCEL_WINDOW_RULES` is an optional JSON array checked first, in order; first match wins.

@@ -1,5 +1,4 @@
 export const READ_ONLY_ENV = 'MCP_READ_ONLY';
-export const SANDBOX_SITE_ID = '-99';
 export const READ_ONLY_FLAGS: ReadonlySet<string> = new Set(['--read-only', '--no-writes']);
 export const ALLOW_WRITES_FLAG = '--allow-writes';
 export const CONFIRM_PROD_WRITES_FLAG = '--confirm-prod-writes';
@@ -27,7 +26,7 @@ export const AUTH_WRITE_PATHS: ReadonlySet<string> = new Set(['/usertoken/issue'
 
 const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-export type ReadOnlySource = 'cli' | 'environment' | 'site-default';
+export type ReadOnlySource = 'cli' | 'environment' | 'default';
 
 export interface ReadOnlyDecision {
   readOnly: boolean;
@@ -60,10 +59,6 @@ export function parseReadOnlyValue(raw: string | undefined): boolean | undefined
   throw new Error(`${READ_ONLY_ENV} must be true, 1, false or 0 (case-insensitive); got "${raw}"`);
 }
 
-export function defaultReadOnlyForSite(siteId: string): boolean {
-  return siteId.trim() !== SANDBOX_SITE_ID;
-}
-
 export function readOnlyFlag(argv: readonly string[]): string | undefined {
   const readOnly = argv.find((arg) => READ_ONLY_FLAGS.has(arg));
   const allowWrites = argv.find((arg) => arg === ALLOW_WRITES_FLAG);
@@ -88,7 +83,7 @@ export function resolveReadOnlyMode(input: {
   if (envReadOnly !== undefined) {
     return { readOnly: envReadOnly, source: 'environment', siteId, envValue };
   }
-  return { readOnly: defaultReadOnlyForSite(siteId), source: 'site-default', siteId, envValue };
+  return { readOnly: true, source: 'default', siteId, envValue };
 }
 
 export function describeReadOnlyMode(decision: ReadOnlyDecision): string {
@@ -100,11 +95,7 @@ export function describeReadOnlyMode(decision: ReadOnlyDecision): string {
   if (decision.source === 'environment') {
     return `${READ_ONLY_ENV}: read-only ${mode} from ${READ_ONLY_ENV}=${decision.envValue} (site ${decision.siteId})`;
   }
-  return `${READ_ONLY_ENV}: read-only ${mode} by default for ${decision.siteId === SANDBOX_SITE_ID ? 'the sandbox' : 'production'} site ${decision.siteId}; ${
-    decision.siteId === SANDBOX_SITE_ID
-      ? 'pass --read-only to block writes'
-      : `writes need ${ALLOW_WRITES_FLAG} (through launch:prod: ${ALLOW_WRITES_FLAG} ${CONFIRM_PROD_WRITES_FLAG})`
-  }`;
+  return `${READ_ONLY_ENV}: read-only ${mode} by default (site ${decision.siteId}); writes need ${READ_ONLY_ENV}=false or ${ALLOW_WRITES_FLAG} (through launch:prod: ${ALLOW_WRITES_FLAG} ${CONFIRM_PROD_WRITES_FLAG})`;
 }
 
 export function toolAnnotations(name: string): ToolAnnotations {

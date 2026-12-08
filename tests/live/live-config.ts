@@ -113,6 +113,7 @@ export function buildLiveChildEnv(
     MINDBODY_SITE_ID: config.siteId,
     MINDBODY_SOURCE_NAME: config.sourceName,
     MINDBODY_SOURCE_PASSWORD: config.sourcePassword,
+    MCP_READ_ONLY: 'false',
   };
 
   for (const key of PROXY_VARIABLES_INHERITED_FOR_REAL_EGRESS) {

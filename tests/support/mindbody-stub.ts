@@ -1459,6 +1459,7 @@ export function buildStubEnv(options: StubEnvOptions): Record<string, string> {
     MINDBODY_SITE_ID: STUB_FIXTURES.siteId,
     MINDBODY_SOURCE_NAME: STUB_FIXTURES.sourceName,
     MINDBODY_SOURCE_PASSWORD: STUB_FIXTURES.sourcePassword,
+    MCP_READ_ONLY: 'false',
   };
 
   if (options.omitRequired) {

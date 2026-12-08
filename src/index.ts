@@ -116,8 +116,10 @@ Options:
   -h, --help                   Show this help and exit
 
 Read-only mode:
-  Off by default on the sandbox (MINDBODY_SITE_ID=-99), on by default for production.
-  MCP_READ_ONLY=true|1|false|0 overrides the default; any other value refuses startup.
+  On by default for every site, sandbox included. The sandbox launchers
+  (dev:sandbox, launch:sandbox, the sandbox sidecar) set MCP_READ_ONLY=false
+  unless it is already set. MCP_READ_ONLY=true|1|false|0 overrides the default;
+  any other value refuses startup. A flag overrides MCP_READ_ONLY.
   In read-only mode only GET, HEAD and OPTIONS reach Mindbody, plus the internal
   POST /usertoken/issue and POST /usertoken/renew used for authentication.
 

@@ -210,6 +210,14 @@ that ignore `cwd` still work.
 
 Equivalent shell commands: `bun run launch:sandbox` and `bun run launch:prod`.
 
+The launcher sets `MCP_READ_ONLY` for the server it starts. The sandbox profile
+passes the shell's value through and uses `false` when it is unset or empty, so
+sandbox writes work by default. The prod profile always sets `true`, even when
+the shell holds `MCP_READ_ONLY=false`; it sets `false` only for
+`--allow-writes --confirm-prod-writes`, and each of those flags requires the
+other. `--read-only` (alias `--no-writes`) forces `true` on either profile and
+cannot be combined with `--allow-writes`.
+
 The sandbox profile can also start an allowlisted dev script in place of the
 server, with the same resolved values and no SAT: `bun run scripts/mcp-launch.ts
 sandbox --run <script> [args…]`. The allowlist is `DEV_SCRIPTS` in

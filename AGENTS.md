@@ -202,7 +202,7 @@ export async function getClassesTool(
 **Optional:**
 - `MINDBODY_API_URL` - API base URL (default: `https://api.mindbodyonline.com/public/v6`)
 - `CACHE_TTL_MINUTES` - Cache TTL override
-- `MCP_READ_ONLY` - `true`/`1`/`false`/`0` (case-insensitive) blocks every write tool and non-GET Mindbody request. Unset: off on the sandbox (`-99`), on for production. `--read-only`/`--no-writes` and `--allow-writes` override it; any other value refuses startup. `launch:prod` writes also need `--confirm-prod-writes`.
+- `MCP_READ_ONLY` - `true`/`1`/`false`/`0` (case-insensitive) blocks every write tool and non-GET Mindbody request. Unset or empty: on, for every site. The sandbox launchers (`dev:sandbox`, `launch:sandbox`, sandbox sidecar) set `false` unless it is already set; the Gate 2 and live-tier harnesses set `false` for their child servers. `--read-only`/`--no-writes` and `--allow-writes` override it; any other value refuses startup. `launch:prod` is read-only unless given `--allow-writes --confirm-prod-writes`.
 
 ### Local sidecar (dev-only)
 

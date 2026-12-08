@@ -51,6 +51,7 @@ describe("buildLiveChildEnv", () => {
     expect(env.MINDBODY_SOURCE_NAME).toBe(CONFIG.sourceName);
     expect(env.MINDBODY_SOURCE_PASSWORD).toBe(CONFIG.sourcePassword);
     expect(env.HOME).toBe("/scratch");
+    expect(env.MCP_READ_ONLY).toBe("false");
     expect(env).not.toHaveProperty("UNRELATED");
   });
 

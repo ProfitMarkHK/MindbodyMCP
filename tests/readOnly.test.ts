@@ -9,7 +9,6 @@ import {
   assertToolAllowed,
   configureReadOnlyMode,
   decorateTools,
-  defaultReadOnlyForSite,
   describeReadOnlyMode,
   isAllowedInReadOnly,
   parseReadOnlyValue,
@@ -47,25 +46,21 @@ describe("MCP_READ_ONLY parsing", () => {
   });
 });
 
-describe("site default", () => {
-  it("is off for the sandbox and on for every other site", () => {
-    expect(defaultReadOnlyForSite("-99")).toBe(false);
-    expect(defaultReadOnlyForSite("  -99 ")).toBe(false);
-    expect(defaultReadOnlyForSite("12345")).toBe(true);
-    expect(defaultReadOnlyForSite("")).toBe(true);
-  });
-});
-
 describe("mode resolution", () => {
   const resolve = (argv: string[], env: Record<string, string>, siteId = "-99") =>
     resolveReadOnlyMode({ argv, env, siteId });
 
-  it("uses the site default when neither the environment nor a flag is set", () => {
-    expect(resolve([], {}).readOnly).toBe(false);
-    expect(resolve(["--transport", "stdio"], {}, "12345").readOnly).toBe(true);
+  it("is read-only by default on the sandbox and on production when neither the environment nor a flag is set", () => {
+    for (const siteId of ["-99", "12345", ""]) {
+      expect(resolve([], {}, siteId)).toMatchObject({ readOnly: true, source: "default" });
+      expect(resolve(["--transport", "stdio"], { [READ_ONLY_ENV]: "" }, siteId)).toMatchObject({ readOnly: true, source: "default" });
+      expect(resolve([], { [READ_ONLY_ENV]: "  " }, siteId).readOnly).toBe(true);
+    }
   });
 
-  it("lets the environment override the site default", () => {
+  it("lets the environment override the default, in any case", () => {
+    for (const value of ["false", "FALSE", "0"]) expect(resolve([], { [READ_ONLY_ENV]: value }).readOnly).toBe(false);
+    for (const value of ["true", "True", "1"]) expect(resolve([], { [READ_ONLY_ENV]: value }).readOnly).toBe(true);
     expect(resolve([], { [READ_ONLY_ENV]: "true" }).readOnly).toBe(true);
     expect(resolve([], { [READ_ONLY_ENV]: "false" }, "12345").readOnly).toBe(false);
   });
@@ -78,22 +73,51 @@ describe("mode resolution", () => {
 
   it("refuses conflicting flags and invalid values", () => {
     expect(() => readOnlyFlag(["--read-only", ALLOW_WRITES_FLAG])).toThrow(/cannot be used together/);
+    expect(() => readOnlyFlag(["--no-writes", ALLOW_WRITES_FLAG])).toThrow(/cannot be used together/);
     expect(() => resolve([], { [READ_ONLY_ENV]: "yes" })).toThrow(READ_ONLY_ENV);
+    expect(() => resolve([], { [READ_ONLY_ENV]: "yes" })).toThrow("yes");
   });
 
   it("describes the effective mode without credentials", () => {
-    expect(resolve([], {}).readOnly).toBe(false);
     const text = describeReadOnlyMode(resolve([], {}, "12345"));
     expect(text).toContain(READ_ONLY_ENV);
     expect(text).toContain("12345");
-    expect(text).toContain("ON");
+    expect(text).toContain("ON (writes blocked) by default");
     expect(text).toContain(ALLOW_WRITES_FLAG);
+  });
+
+  it("names the applied flag, the incoming MCP_READ_ONLY and the resulting mode when a flag overrides it", () => {
+    expect(describeReadOnlyMode(resolve([ALLOW_WRITES_FLAG], { [READ_ONLY_ENV]: "true" }))).toBe(
+      `${READ_ONLY_ENV}: read-only OFF (writes allowed) via ${ALLOW_WRITES_FLAG} (incoming ${READ_ONLY_ENV}=true; site -99)`
+    );
+    expect(describeReadOnlyMode(resolve(["--read-only"], {}))).toBe(
+      `${READ_ONLY_ENV}: read-only ON (writes blocked) via --read-only (incoming unset; site -99)`
+    );
   });
 });
 
 describe("tool classification", () => {
   it("classifies exactly the 16 write tools", () => {
-    expect(WRITE_TOOL_NAMES.size).toBe(16);
+    expect([...WRITE_TOOL_NAMES].sort()).toEqual(
+      [
+        "addClientToClass",
+        "removeClientFromClass",
+        "substituteClassTeacher",
+        "addClient",
+        "updateClient",
+        "addClientArrival",
+        "checkoutShoppingCart",
+        "purchaseContract",
+        "addAppointment",
+        "updateAppointment",
+        "cancelAppointments",
+        "cancelClientBooking",
+        "addClientToEnrollment",
+        "cancelEnrollmentVisits",
+        "setStylistTier",
+        "setSessionTypeService",
+      ].sort()
+    );
     expect(toolAnnotations("checkoutShoppingCart")).toEqual({ readOnlyHint: false, destructiveHint: true });
     expect(toolAnnotations("getClasses")).toEqual({ readOnlyHint: true, destructiveHint: false });
   });
@@ -126,6 +150,9 @@ describe("outbound method guard", () => {
     expect(isAllowedInReadOnly("PUT", "/client/updateclient")).toBe(false);
     expect(isAllowedInReadOnly("PATCH", "/client/updateclient")).toBe(false);
     expect(isAllowedInReadOnly("DELETE", "/class/removeclientfromclass")).toBe(false);
+    expect(isAllowedInReadOnly("TRACE", "/class/classes")).toBe(false);
+    expect(isAllowedInReadOnly("PUT", "/usertoken/issue")).toBe(false);
+    expect(isAllowedInReadOnly("POST", "/usertoken/issued")).toBe(false);
   });
 
   it("normalises case, trailing slashes and query strings", () => {
@@ -154,9 +181,23 @@ describe("outbound method guard", () => {
     await expect(instance.post("/sale/checkoutshoppingcart", {})).rejects.toThrow(ReadOnlyModeError);
     expect(sent).toEqual([]);
 
+    for (const method of ["put", "patch", "delete", "trace"]) {
+      await expect(instance.request({ method, url: "/client/updateclient" })).rejects.toThrow(ReadOnlyModeError);
+    }
+    expect(sent).toEqual([]);
+
     await instance.post("/usertoken/issue", {});
+    await instance.post("/usertoken/renew", {});
     await instance.get("/class/classes");
-    expect(sent).toEqual(["POST /usertoken/issue", "GET /class/classes"]);
+    await instance.head("/class/classes");
+    await instance.options("/class/classes");
+    expect(sent).toEqual([
+      "POST /usertoken/issue",
+      "POST /usertoken/renew",
+      "GET /class/classes",
+      "HEAD /class/classes",
+      "OPTIONS /class/classes",
+    ]);
   });
 
   it("refuses a client write before the socket, and lets a client read reach the transport", async () => {
@@ -188,6 +229,9 @@ describe("outbound method guard", () => {
     try {
       installReadOnlyGuards();
       await expect(axios.post("/sale/checkoutshoppingcart", {})).rejects.toThrow(ReadOnlyModeError);
+      await expect(axios.put("/client/updateclient", {})).rejects.toThrow(ReadOnlyModeError);
+      await expect(axios.patch("/client/updateclient", {})).rejects.toThrow(ReadOnlyModeError);
+      await expect(axios.delete("/class/removeclientfromclass")).rejects.toThrow(ReadOnlyModeError);
       await axios.post("/usertoken/issue", {});
       await globalThis.fetch("https://team.cloudflareaccess.com/cdn-cgi/access/certs");
       await globalThis.fetch("https://api.mindbodyonline.com/public/v6/class/classes");

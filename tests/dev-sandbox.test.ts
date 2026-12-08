@@ -18,7 +18,17 @@ describe("sandboxEnv", () => {
       MINDBODY_SOURCE_PASSWORD: STUB_FIXTURES.sourcePassword,
       MINDBODY_API_URL: "https://api.mindbodyonline.com/public/v6",
       MINDBODY_RESTRICT_TO_CONFIGURED_SITE: "true",
+      MCP_READ_ONLY: "false",
     });
+  });
+
+  it("allows writes on the sandbox unless the caller set MCP_READ_ONLY, and passes a caller's value through unchanged", () => {
+    expect(sandboxEnv(CREDENTIALS).MCP_READ_ONLY).toBe("false");
+    expect(sandboxEnv({ ...CREDENTIALS, MCP_READ_ONLY: "" }).MCP_READ_ONLY).toBe("false");
+    expect(sandboxEnv({ ...CREDENTIALS, MCP_READ_ONLY: "  " }).MCP_READ_ONLY).toBe("false");
+    for (const value of ["true", "TRUE", "1", "false", "0", "yes"]) {
+      expect(sandboxEnv({ ...CREDENTIALS, MCP_READ_ONLY: value }).MCP_READ_ONLY).toBe(value);
+    }
   });
 
   it("the restriction flag name matches the server-side guard", () => {
