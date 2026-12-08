@@ -2,10 +2,19 @@
 
 set -uo pipefail
 
+# A documentation-only commit skips the quality gates. Every staged path must be
+# *.md, LICENSE or an image asset (.png .jpg .jpeg .gif .svg .webp .ico .avif).
+# The rule is by extension, not by directory: docs/openapi.json is read by
+# Gates 13 and 16, so it still runs the full suite. CI uses the same matcher in
+# scripts/docs-only-change.sh; see docs/quality-gates.md.
+
+repo_root=$(git rev-parse --show-toplevel)
+source "$repo_root/scripts/docs-only-change.sh"
+
 staged=$(git diff --cached --name-only)
-if [ -n "$staged" ] && ! printf '%s\n' "$staged" | grep -qvE '(\.md|^LICENSE)$'; then
+if [ -n "$staged" ] && printf '%s\n' "$staged" | is_docs_only_change; then
   echo "pre-commit: documentation-only commit, quality gates skipped (see docs/quality-gates.md)."
   exit 0
 fi
 
-exec bash "$(git rev-parse --show-toplevel)/scripts/check-gates.sh"
+exec bash "$repo_root/scripts/check-gates.sh"
