@@ -12,6 +12,7 @@ import dotenv from 'dotenv';
 import http from 'http';
 import https from 'https';
 import fs from 'fs';
+import { fileURLToPath } from 'node:url';
 
 dotenv.config();
 
@@ -26,6 +27,8 @@ import {
   resolveReadOnlyMode,
 } from './readOnly.js';
 import { installReadOnlyGuards } from './api/readOnlyTransport.js';
+import { assertCallerCredential } from './api/auth.js';
+import { assertAuthModeCombinations, currentAuthMode, isPerUserAuthMode, type AuthMode } from './api/authMode.js';
 import { resolveSseAuthToken } from './sseAuth.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings } from './sseServer.js';
 import { startHttpServer, createAccessJwtVerifier } from './httpServer.js';
@@ -140,12 +143,22 @@ if (isHelpRequested()) {
   process.exit(0);
 }
 
+let authMode: AuthMode;
+try {
+  authMode = currentAuthMode();
+} catch (error) {
+  console.error(errorMessage(error));
+  process.exit(1);
+}
+
 const requiredEnvVars = [
   'MINDBODY_API_KEY',
   'MINDBODY_SITE_ID',
-  'MINDBODY_SOURCE_NAME',
-  'MINDBODY_SOURCE_PASSWORD'
 ];
+
+if (authMode === 'shared') {
+  requiredEnvVars.push('MINDBODY_SOURCE_NAME', 'MINDBODY_SOURCE_PASSWORD');
+}
 
 for (const envVar of requiredEnvVars) {
   if (!process.env[envVar]) {
@@ -170,7 +183,7 @@ configureReadOnlyMode(readOnlyDecision);
 installReadOnlyGuards();
 console.error(describeReadOnlyMode(readOnlyDecision));
 
-const listToolsHandler = async (): Promise<ListToolsResult> => {
+export const listToolsHandler = async (): Promise<ListToolsResult> => {
   return {
     tools: decorateTools([
       {
@@ -1096,11 +1109,12 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
   };
 };
 
-const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult> => {
+export const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult> => {
   const { name, arguments: args } = request.params;
 
   try {
     assertToolAllowed(name);
+    assertCallerCredential();
     switch (name) {
       case 'getTeacherSchedule':
         const teacherResult = await getTeacherScheduleTool(
@@ -1753,7 +1767,7 @@ async function startHttp(config: { port?: number, host?: string }) {
       port: config.port || 3000,
       host: config.host || (allowUnauthenticated ? '127.0.0.1' : '0.0.0.0'),
       verifyAccessJwt: env.CF_ACCESS_TEAM_DOMAIN && env.CF_ACCESS_AUD
-        ? createAccessJwtVerifier({ teamDomain: env.CF_ACCESS_TEAM_DOMAIN, aud: env.CF_ACCESS_AUD })
+        ? createAccessJwtVerifier({ teamDomain: env.CF_ACCESS_TEAM_DOMAIN, aud: env.CF_ACCESS_AUD, perUser: isPerUserAuthMode() })
         : undefined,
       allowUnauthenticated,
       allowedHosts: parseList(env.MCP_ALLOWED_HOSTS),
@@ -1781,7 +1795,18 @@ async function startStdioServer() {
 
 async function main() {
   const config = parseArgs();
-  
+
+  try {
+    assertAuthModeCombinations({
+      mode: currentAuthMode(),
+      transport: config.transport,
+      allowUnauthenticated: process.env.MCP_ALLOW_UNAUTHENTICATED?.toLowerCase() === 'true',
+    });
+  } catch (error) {
+    console.error(errorMessage(error));
+    process.exit(1);
+  }
+
   console.error('Starting Mindbody MCP Server v2.0');
   console.error(`Transport: ${config.transport.toUpperCase()}`);
   
@@ -1794,7 +1819,13 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error('Fatal error:', error);
-  process.exit(1);
-});
+const isMainEntry =
+  (import.meta as ImportMeta & { main?: boolean }).main ??
+  process.argv[1] === fileURLToPath(import.meta.url);
+
+if (isMainEntry) {
+  main().catch((error) => {
+    console.error('Fatal error:', error);
+    process.exit(1);
+  });
+}

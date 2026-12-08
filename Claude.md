@@ -831,10 +831,14 @@ MCP_SERVER_VERSION=2.0.0
 # MCP_CORS_ORIGIN=*  # SSE only: Access-Control-Allow-Origin, one origin or *; no Allow-Credentials is sent
 # MCP_DNS_REBINDING_PROTECTION=false  # SSE only: opt out of the Host/Origin check
 MCP_READ_ONLY=  # true/1/false/0; unset = read-only for every site; sandbox launchers set false; --read-only/--no-writes and --allow-writes override
+# MINDBODY_AUTH_MODE=shared  # shared (default) or per-user; per-user needs http + Cloudflare Access and refuses stdio, sse, MCP_ALLOW_UNAUTHENTICATED and headless callers
 ```
 
 ### Read-only mode
 Write tools are hidden and rejected, and only `GET`, `HEAD` and `OPTIONS` reach Mindbody (plus the internal `POST /usertoken/issue` and `/usertoken/renew`), when read-only mode is active. It is on by default for every site, sandbox included; the sandbox launchers (`dev:sandbox`, `launch:sandbox`, sandbox sidecar) set `MCP_READ_ONLY=false` unless it is already set. A direct `tools/call` to a write tool returns an error naming `MCP_READ_ONLY` and the tool before any tool code, request, cache change or pricing-map write, `test` dry runs included. Reads are unchanged. `MCP_READ_ONLY` accepts `true`/`1`/`false`/`0` case-insensitively; any other value refuses startup. `--read-only` (alias `--no-writes`) and `--allow-writes` override it. A flag override logs one stderr line naming the flag, the incoming value and the result. `launch:prod` is read-only even with `MCP_READ_ONLY=false` in the shell; writes need `--allow-writes --confirm-prod-writes`.
+
+### Auth mode
+`MINDBODY_AUTH_MODE=shared` (default) keeps the one source login for the process; `MINDBODY_SOURCE_NAME` and `MINDBODY_SOURCE_PASSWORD` are required. `per-user` resolves the Mindbody credential per request from a token store keyed by the verified caller (`src/api/callerContext.ts`, `src/api/tokenStore.ts`), so those source credentials are not required or read and `/usertoken/issue` is never called. It requires the `http` transport behind Cloudflare Access and refuses `stdio`, `sse`, `MCP_ALLOW_UNAUTHENTICATED`, and headless callers (Access service tokens, identified by `common_name` with no email). This slice has the in-memory store but no sign-in (`/oauth/start`, `/oauth/callback`), so every tool refuses in `per-user` mode; do not deploy it before cache keying. Any other value refuses startup.
 
 ### Late-cancel windows
 The v6 API does not expose a site's late-cancel windows, so the operator states them. `MINDBODY_LATE_CANCEL_WINDOW_HOURS` is the default. `MINDBODY_LATE_CANCEL_WINDOW_RULES` is an optional JSON array checked first, in order; first match wins.

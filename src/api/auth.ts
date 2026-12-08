@@ -1,5 +1,7 @@
 import axios from 'axios';
 import { errorMessage } from '../utils/errors.js';
+import { isPerUserAuthMode, SIGN_IN_PATH } from './authMode.js';
+import { callerAccessToken, currentCaller } from './callerContext.js';
 
 type IsoInstant = string;
 
@@ -31,6 +33,22 @@ function siteIdHeader(): Record<string, string> {
   return siteId ? { SiteId: siteId } : {};
 }
 
+function perUserAccessToken(): string {
+  const token = callerAccessToken();
+  if (!token) {
+    const caller = currentCaller()?.caller;
+    throw new MindbodyAuthError(
+      `No Mindbody credential is stored for ${caller ?? 'this caller'}; sign in at ${SIGN_IN_PATH}`
+    );
+  }
+  return token;
+}
+
+export function assertCallerCredential(): void {
+  if (!isPerUserAuthMode()) return;
+  perUserAccessToken();
+}
+
 class MindbodyAuth {
   private userToken: UserToken | null = null;
   private issueSharedByConcurrentCallers: Promise<string> | null = null;
@@ -45,6 +63,8 @@ class MindbodyAuth {
   }
 
   async getUserToken(): Promise<string> {
+    if (isPerUserAuthMode()) return perUserAccessToken();
+
     if (!this.hasSourceCredentials()) {
       throw new MindbodyAuthError(
         'MINDBODY_SOURCE_NAME and MINDBODY_SOURCE_PASSWORD must be set; refusing to call Mindbody without a user token'

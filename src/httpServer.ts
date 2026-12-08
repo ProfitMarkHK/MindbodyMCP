@@ -3,10 +3,22 @@ import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { runWithCacheScope, sharedLoginScope, type CacheScope } from './cache/scope.js';
+import { runWithCaller } from './api/callerContext.js';
+import { callerTokenStore, type TokenStore } from './api/tokenStore.js';
+import { SIGN_IN_PATH } from './api/authMode.js';
 
-export type AccessJwtVerifier = (jwt: string | undefined) => Promise<string | undefined>;
+export interface AccessRefusal {
+  refuse: string;
+}
 
-export function createAccessJwtVerifier(opts: { teamDomain: string; aud: string; keys?: JWTVerifyGetKey }): AccessJwtVerifier {
+export type AccessJwtVerifier = (jwt: string | undefined) => Promise<string | AccessRefusal | undefined>;
+
+export function createAccessJwtVerifier(opts: {
+  teamDomain: string;
+  aud: string;
+  keys?: JWTVerifyGetKey;
+  perUser?: boolean;
+}): AccessJwtVerifier {
   const issuer = `https://${opts.teamDomain}`;
   const keys = opts.keys ?? createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`));
   return async (jwt) => {
@@ -18,6 +30,12 @@ export function createAccessJwtVerifier(opts: { teamDomain: string; aud: string;
         algorithms: ['RS256'],
         requiredClaims: ['exp'],
       });
+      const email = typeof payload.email === 'string' && payload.email.trim() !== '' ? payload.email : undefined;
+      if (opts.perUser && !email) {
+        return {
+          refuse: `Service tokens and other headless callers are not supported in per-user mode; sign in from a browser at ${SIGN_IN_PATH}`,
+        };
+      }
       return String(payload.email || payload.common_name || payload.sub || 'cloudflare-access');
     } catch (error) {
       console.error(`[mcp] Access JWT rejected: ${(error as { code?: string }).code ?? (error as Error).name}`);
@@ -35,6 +53,7 @@ export interface HttpServerOptions {
   allowedHosts?: string[];
   version?: string;
   cacheScopeFor?: (caller: string) => CacheScope;
+  tokenStore?: TokenStore;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -81,6 +100,7 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
       const header = req.headers['cf-access-jwt-assertion'];
       const verified = await verifyAccessJwt(Array.isArray(header) ? header[0] : header);
       if (verified === undefined) return json(res, 401, { error: 'Unauthorized' });
+      if (typeof verified !== 'string') return json(res, 403, { error: verified.refuse });
       who = verified;
     }
 
@@ -97,13 +117,16 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
     });
     try {
       const scope = (opts.cacheScopeFor ?? sharedLoginScope)(who);
+      const tokens = opts.tokenStore ?? callerTokenStore;
       server = opts.createServer();
       transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       const connected = { server, transport };
-      await runWithCacheScope(scope, async () => {
-        await connected.server.connect(connected.transport);
-        await connected.transport.handleRequest(req, res);
-      });
+      await runWithCaller({ caller: who, tokens }, () =>
+        runWithCacheScope(scope, async () => {
+          await connected.server.connect(connected.transport);
+          await connected.transport.handleRequest(req, res);
+        })
+      );
     } catch (error) {
       console.error('[mcp] request failed:', error);
       if (!res.headersSent) {

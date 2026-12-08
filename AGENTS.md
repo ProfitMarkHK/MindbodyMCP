@@ -196,11 +196,12 @@ export async function getClassesTool(
 **Required environment variables (as `op://` references in the shell):**
 - `MINDBODY_API_KEY` - API key
 - `MINDBODY_SITE_ID` - Production site ID. Read by the production scripts; `dev:sandbox` pins `-99` and refuses any other value.
-- `MINDBODY_SOURCE_NAME` - OAuth source name
-- `MINDBODY_SOURCE_PASSWORD` - OAuth source password
+- `MINDBODY_SOURCE_NAME` - OAuth source name (shared auth mode only)
+- `MINDBODY_SOURCE_PASSWORD` - OAuth source password (shared auth mode only)
 
 **Optional:**
 - `MINDBODY_API_URL` - API base URL (default: `https://api.mindbodyonline.com/public/v6`)
+- `MINDBODY_AUTH_MODE` - `shared` (default) or `per-user`. `shared` keeps today's behaviour: one source login for the process, and the source credentials above are required. `per-user` resolves the Mindbody credential per request from a token store keyed by the verified caller: the source credentials are neither required nor read, and `/usertoken/issue` is never called. It requires the `http` transport behind Cloudflare Access, and refuses `stdio`, `sse`, `MCP_ALLOW_UNAUTHENTICATED` and headless callers (Cloudflare Access service tokens, identified by `common_name` with no email). This slice ships only the in-memory store and no sign-in, so every tool refuses in `per-user` mode until the sign-in slice lands (`/oauth/start` and `/oauth/callback`); it must not be deployed before cache keying. Any other value refuses startup.
 - `CACHE_TTL_MINUTES` - Cache TTL override
 - `MCP_READ_ONLY` - `true`/`1`/`false`/`0` (case-insensitive) blocks every write tool and non-GET Mindbody request. Unset or empty: on, for every site. The sandbox launchers (`dev:sandbox`, `launch:sandbox`, sandbox sidecar) set `false` unless it is already set; the Gate 2 and live-tier harnesses set `false` for their child servers. `--read-only`/`--no-writes` and `--allow-writes` override it; any other value refuses startup. `launch:prod` is read-only unless given `--allow-writes --confirm-prod-writes`.
 
