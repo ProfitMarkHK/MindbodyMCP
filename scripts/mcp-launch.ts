@@ -12,6 +12,7 @@ import {
   type Profile,
   type SatContext,
 } from "./op-sat.js";
+import { ALLOW_WRITES_FLAG, CONFIRM_PROD_WRITES_FLAG, READ_ONLY_FLAGS } from "../src/readOnly.js";
 
 export const REF_FILE_ENV = "MINDBODY_OP_REF_FILE";
 
@@ -106,8 +107,10 @@ export const DEV_SCRIPTS: ReadonlySet<string> = new Set(["scripts/oauth-probe.ts
 export const PROD_DEV_SCRIPTS: ReadonlySet<string> = new Set(["scripts/oauth-probe.ts"]);
 
 export const CONFIRM_PROD_FLAG = "--confirm-prod";
+export { ALLOW_WRITES_FLAG, CONFIRM_PROD_WRITES_FLAG, READ_ONLY_FLAGS };
 
-export const LAUNCH_USAGE = "usage: mcp-launch <sandbox|prod> [--confirm-prod] [--run <dev script> [args…]]";
+export const LAUNCH_USAGE =
+  "usage: mcp-launch <sandbox|prod> [--read-only|--no-writes|--allow-writes --confirm-prod-writes] [--confirm-prod] [--run <dev script> [args…]]";
 
 export interface DevRun {
   script: string;
@@ -115,13 +118,45 @@ export interface DevRun {
   confirmedProd?: boolean;
 }
 
-export function parseLaunchArgs(argv: string[]): { profile: Profile; run?: DevRun } {
-  const [profile, ...rest] = argv;
+export interface LaunchModeOptions {
+  readOnly?: boolean;
+  allowWrites?: boolean;
+}
+
+export interface LaunchArgs extends LaunchModeOptions {
+  profile: Profile;
+  run?: DevRun;
+}
+
+export function parseLaunchArgs(argv: string[]): LaunchArgs {
+  const runIndex = argv.indexOf("--run");
+  const head = runIndex === -1 ? argv : argv.slice(0, runIndex);
+  const tail = runIndex === -1 ? [] : argv.slice(runIndex);
+  const readOnly = head.some((arg) => READ_ONLY_FLAGS.has(arg));
+  const allowWrites = head.includes(ALLOW_WRITES_FLAG);
+  const confirmProdWrites = head.includes(CONFIRM_PROD_WRITES_FLAG);
+  if (readOnly && allowWrites) {
+    throw new Error(`${ALLOW_WRITES_FLAG} cannot be combined with --read-only/--no-writes`);
+  }
+  if (confirmProdWrites && !allowWrites) {
+    throw new Error(`${CONFIRM_PROD_WRITES_FLAG} requires ${ALLOW_WRITES_FLAG}`);
+  }
+
+  const [profile, ...rest] = [
+    ...head.filter((arg) => !READ_ONLY_FLAGS.has(arg) && arg !== ALLOW_WRITES_FLAG && arg !== CONFIRM_PROD_WRITES_FLAG),
+    ...tail,
+  ];
+  if (profile === "prod" && allowWrites && !confirmProdWrites) {
+    throw new Error(`${ALLOW_WRITES_FLAG} requires ${CONFIRM_PROD_WRITES_FLAG}`);
+  }
   const confirmProd = rest[0] === CONFIRM_PROD_FLAG;
   const [flag, script, ...args] = confirmProd ? rest.slice(1) : rest;
+  const parsed: LaunchArgs = { profile: profile as Profile };
+  if (readOnly) parsed.readOnly = true;
+  if (allowWrites) parsed.allowWrites = true;
   if (flag === undefined) {
     if (confirmProd) throw new Error(LAUNCH_USAGE);
-    return { profile: profile as Profile };
+    return parsed;
   }
   if (flag !== "--run" || script === undefined) throw new Error(LAUNCH_USAGE);
   const normalised = script.replaceAll("\\", "/").replace(/^\.\//, "");
@@ -130,37 +165,65 @@ export function parseLaunchArgs(argv: string[]): { profile: Profile; run?: DevRu
   }
   if (profile === "sandbox") {
     if (confirmProd) throw new Error(`${CONFIRM_PROD_FLAG} is for prod only`);
-    return { profile, run: { script: normalised, args } };
+    return { ...parsed, run: { script: normalised, args } };
   }
   if (profile !== "prod") throw new Error(LAUNCH_USAGE);
   if (!confirmProd) throw new Error(`--run on prod needs ${CONFIRM_PROD_FLAG} before --run`);
   if (!PROD_DEV_SCRIPTS.has(normalised)) throw new Error(`${normalised} is not allowed on prod`);
-  return { profile, run: { script: normalised, args, confirmedProd: true } };
+  return { ...parsed, run: { script: normalised, args, confirmedProd: true } };
 }
 
-export function buildLaunchPlan(profile: Profile, values: Record<string, string>, home?: string, run?: DevRun): CommandSpec {
+export function readOnlyEnvForLaunch(
+  profile: Profile,
+  env: NodeJS.ProcessEnv,
+  options: LaunchModeOptions = {}
+): string {
+  if (options.readOnly) return "true";
+  if (options.allowWrites) return "false";
+  if (profile === "prod") return "true";
+  const incoming = env.MCP_READ_ONLY?.trim();
+  return incoming ? incoming : "false";
+}
+
+export function buildLaunchPlan(
+  profile: Profile,
+  values: Record<string, string>,
+  home?: string,
+  run?: DevRun,
+  readOnlyValue?: string
+): CommandSpec {
   return {
     command: process.execPath,
     args: run ? ["run", run.script, ...run.args] : ["run", profileConfig(profile, home).entry],
-    env: { ...values, [SAT_ENV_VAR]: undefined },
+    env: {
+      ...values,
+      [SAT_ENV_VAR]: undefined,
+      ...(readOnlyValue === undefined ? {} : { MCP_READ_ONLY: readOnlyValue }),
+    },
     stdio: "inherit",
     cwd: REPO_ROOT,
   };
 }
 
-export async function launch(profile: Profile, ctx: LaunchContext = defaultLaunchContext(), run?: DevRun): Promise<number> {
+export async function launch(
+  profile: Profile,
+  ctx: LaunchContext = defaultLaunchContext(),
+  run?: DevRun,
+  modeOptions: LaunchModeOptions = {}
+): Promise<number> {
   if (run && profile !== "sandbox" && !(run.confirmedProd && PROD_DEV_SCRIPTS.has(run.script))) {
     throw new Error(`--run on prod needs ${CONFIRM_PROD_FLAG}`);
   }
   const refs = readRefFile(profile, ctx.env, ctx.home);
   const values = await resolveRefs(refs, await readSat(profile, ctx), ctx.runner);
-  return (await ctx.runner.run(buildLaunchPlan(profile, values, ctx.home, run))).exitCode;
+  const readOnlyValue = readOnlyEnvForLaunch(profile, ctx.env, modeOptions);
+  return (await ctx.runner.run(buildLaunchPlan(profile, values, ctx.home, run, readOnlyValue))).exitCode;
 }
 
 if (import.meta.main) {
   try {
-    const { profile, run } = parseLaunchArgs(process.argv.slice(2));
-    process.exitCode = await launch(profile, defaultLaunchContext(), run);
+    const parsed = parseLaunchArgs(process.argv.slice(2));
+    process.exitCode = await launch(parsed.profile, defaultLaunchContext(), parsed.run, parsed);
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

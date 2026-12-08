@@ -52,7 +52,7 @@ async function droppingServer() {
 }
 
 const json = (status: number, body: unknown) => Response.json(body, { status });
-const client = (apiUrl: string) => new MindbodyApiClient({ apiUrl, retryDelayMs: 1 });
+const client = (apiUrl: string) => new MindbodyApiClient({ apiUrl, retryDelayMs: 1, readOnly: false });
 
 describe("MindbodyApiClient.request — GET retry is unchanged", () => {
   it("retries a 5xx and returns the first good answer", async () => {

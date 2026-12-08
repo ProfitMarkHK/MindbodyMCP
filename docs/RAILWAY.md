@@ -107,6 +107,17 @@ cannot be combined with the Cloudflare variables. It acts as whatever Mindbody
 credentials are in the environment, so do not use it with production credentials
 on a shared machine.
 
+## Read-only mode
+
+Every deployment on a production site starts read-only: write tools are hidden
+and rejected, and only `GET`, `HEAD` and `OPTIONS` reach Mindbody, plus the
+internal `POST /usertoken/issue` and `/usertoken/renew`. This is the default for
+Railway and for `launch:prod`, and it is off only on the sandbox (`-99`).
+`MCP_READ_ONLY=true|1|false|0` overrides the default; any other value refuses
+startup. For a deliberately approved production write test, use
+`bun run launch:prod --allow-writes --confirm-prod-writes` (both flags are
+required). Do not set `MCP_READ_ONLY=false` for the read-only beta.
+
 ## Limits
 
 - Everyone has the same Mindbody permissions, including checkout and cancel, and

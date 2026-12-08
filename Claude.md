@@ -732,7 +732,7 @@ All-or-nothing: if any ID fails a guard, nothing is cancelled and `rejected` giv
 ### Pagination
 Every Mindbody GET that accepts `Limit`/`Offset` in `docs/openapi.json` is read through `fetchAllPages` (`src/api/client.ts`). It asks for 200 rows per page (`DEFAULT_PAGE_SIZE`; callers may pass another page size), advances `Offset` by the rows actually received, and, when the server reports `TotalResults`, keeps going until that many rows are collected. It never returns a silently truncated list: it throws after `MAX_PAGES` (100) pages, or when the server ignores `Offset` and repeats a page.
 
-Gate 13 enforces this with the type checker. `src/api/specPaths.ts`, generated from the spec (`bun run spec:paths`), types the client's paths: a paged path compiles only through `fetchAllPages`, and a path the spec does not define, or one typed `string`, does not compile. A runtime guard in `MindbodyApiClient` also throws on a paged GET sent without `Limit`/`Offset`, and no `axios` or `fetch(` may appear outside `src/api/`. `tests/pagination-gate.test.ts` (run by `bun run check`) checks all of this is in place. There is no allowlist, so fix a violation by paging the call, never by exempting it. When you add an endpoint that the spec paginates, call it through `fetchAllPages`. See [docs/quality-gates.md](docs/quality-gates.md).
+Gate 13 enforces this with the type checker. `src/api/specPaths.ts`, generated from the spec (`bun run spec:paths`), types the client's paths: a paged path compiles only through `fetchAllPages`, and a path the spec does not define, or one typed `string`, does not compile. A runtime guard in `MindbodyApiClient` also throws on a paged GET sent without `Limit`/`Offset`, and no `axios` or `fetch(` may appear outside `src/api/`; oxlint also restricts `fetch`, `node:http(s)` and `undici` to sanctioned files, with the inbound transport files exempted. `tests/pagination-gate.test.ts` (run by `bun run check`) checks all of this is in place. There is no allowlist, so fix a violation by paging the call, never by exempting it. When you add an endpoint that the spec paginates, call it through `fetchAllPages`. See [docs/quality-gates.md](docs/quality-gates.md).
 
 ### Authentication
 - OAuth 2.0 with automatic token refresh
@@ -830,7 +830,11 @@ MCP_SERVER_VERSION=2.0.0
 # MCP_ALLOWED_ORIGINS=https://app.example.com  # SSE only: Origin values accepted; unset = not checked
 # MCP_CORS_ORIGIN=*  # SSE only: Access-Control-Allow-Origin, one origin or *; no Allow-Credentials is sent
 # MCP_DNS_REBINDING_PROTECTION=false  # SSE only: opt out of the Host/Origin check
+MCP_READ_ONLY=  # true/1/false/0; unset = off on sandbox -99, on for production; --read-only/--no-writes and --allow-writes override
 ```
+
+### Read-only mode
+Write tools are hidden and rejected, and only `GET`, `HEAD` and `OPTIONS` reach Mindbody (plus the internal `POST /usertoken/issue` and `/usertoken/renew`), when read-only mode is active. It defaults off on the sandbox (`-99`) and on for production. `MCP_READ_ONLY` accepts `true`/`1`/`false`/`0` case-insensitively; any other value refuses startup. `--read-only` (alias `--no-writes`) and `--allow-writes` override it. `launch:prod` writes need `--allow-writes --confirm-prod-writes`.
 
 ### Late-cancel windows
 The v6 API does not expose a site's late-cancel windows, so the operator states them. `MINDBODY_LATE_CANCEL_WINDOW_HOURS` is the default. `MINDBODY_LATE_CANCEL_WINDOW_RULES` is an optional JSON array checked first, in order; first match wins.
@@ -984,3 +988,15 @@ Rules when a gate fails:
   gate is green.
 - Never commit or push secrets, even transiently.
 <!-- END QUALITY GATES (managed) -->
+
+<!-- BEGIN TEST-DESIGN GUIDANCE (managed) -->
+## Test design: construction before a test
+
+Before adding a test whose only assertion is that an invalid state cannot occur,
+prefer a constructor, sum type, or parse boundary that makes the state
+unrepresentable, and keep a boundary test that valid input is accepted and
+invalid input rejected. Keep the test when the invariant is external, the
+language cannot express it, or a cast or escape hatch bypasses the construction.
+Never use this to skip coverage of valid behaviour: the test gates still require
+tests.
+<!-- END TEST-DESIGN GUIDANCE (managed) -->

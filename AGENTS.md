@@ -202,6 +202,7 @@ export async function getClassesTool(
 **Optional:**
 - `MINDBODY_API_URL` - API base URL (default: `https://api.mindbodyonline.com/public/v6`)
 - `CACHE_TTL_MINUTES` - Cache TTL override
+- `MCP_READ_ONLY` - `true`/`1`/`false`/`0` (case-insensitive) blocks every write tool and non-GET Mindbody request. Unset: off on the sandbox (`-99`), on for production. `--read-only`/`--no-writes` and `--allow-writes` override it; any other value refuses startup. `launch:prod` writes also need `--confirm-prod-writes`.
 
 ### Local sidecar (dev-only)
 
@@ -647,3 +648,15 @@ frontmatter pin; the role definitions inherit the parent model. To pin a specifi
 deliberately, add `model:` to the relevant agent under `.claude/agents/` or
 `.opencode/agents/`, then update the table above in the same change. Out-of-sync routing docs
 are a bug (Gate 5).
+
+<!-- BEGIN TEST-DESIGN GUIDANCE (managed) -->
+## Test design: construction before a test
+
+Before adding a test whose only assertion is that an invalid state cannot occur,
+prefer a constructor, sum type, or parse boundary that makes the state
+unrepresentable, and keep a boundary test that valid input is accepted and
+invalid input rejected. Keep the test when the invariant is external, the
+language cannot express it, or a cast or escape hatch bypasses the construction.
+Never use this to skip coverage of valid behaviour: the test gates still require
+tests.
+<!-- END TEST-DESIGN GUIDANCE (managed) -->

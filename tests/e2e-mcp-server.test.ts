@@ -18,6 +18,7 @@ import {
 } from './support/mindbody-stub.js';
 import { addDays } from '../src/utils/dates.js';
 import { siteDateString } from '../src/utils/siteTime.js';
+import { WRITE_TOOL_NAMES } from '../src/readOnly.js';
 
 const SERVER_ENTRY = resolve(__dirname, '../src/index.ts');
 const AUTH_HARNESS_ENTRY = resolve(__dirname, './support/auth-harness.ts');
@@ -2592,6 +2593,30 @@ describe('tools/call — error handling', () => {
   });
 });
 
+describe('read-only mode', () => {
+  itE2E('hides every write tool, rejects a direct call, and sends no Mindbody request', async () => {
+    const scoped = await startScopedServer({ ...childEnv, MCP_READ_ONLY: 'true' }, scratchDir);
+    try {
+      const { tools } = await scoped.client.listTools();
+      const names = tools.map((tool) => tool.name);
+      expect(names.sort()).toEqual(EXPECTED_TOOL_NAMES.filter((name) => !WRITE_TOOL_NAMES.has(name)).sort());
+      for (const name of WRITE_TOOL_NAMES) expect(names).not.toContain(name);
+      expect([...WRITE_TOOL_NAMES].filter((name) => !(EXPECTED_TOOL_NAMES as readonly string[]).includes(name))).toEqual([]);
+
+      const before = apiRequestsOf(stub).length;
+      const result = await scoped.client.callTool({ name: 'addClient', arguments: {} });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain('MCP_READ_ONLY');
+      expect(apiRequestsOf(stub).length).toBe(before);
+
+      expect(scoped.stderrText()).toContain('MCP_READ_ONLY');
+      expect(scoped.stderrText()).toContain('ON (writes blocked)');
+    } finally {
+      await scoped.stop();
+    }
+  }, 30_000);
+});
+
 describe('process health', () => {
   itE2E("tears a server down well inside the SDK's close wait, because it signals first (the server does not exit on stdin EOF)", async () => {
     const scoped = await startScopedServer(childEnv, scratchDir);
@@ -2608,6 +2633,14 @@ describe('process health', () => {
 
     const { tools } = await client.listTools();
     expect(tools).toHaveLength(EXPECTED_TOOL_NAMES.length);
+    expect(tools.find((tool) => tool.name === 'addClient')?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: true,
+    });
+    expect(tools.find((tool) => tool.name === 'getClasses')?.annotations).toEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+    });
 
     const result = await client.callTool({
       name: 'getClients',

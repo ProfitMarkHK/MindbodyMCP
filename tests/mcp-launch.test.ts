@@ -18,6 +18,7 @@ import {
   launch,
   parseLaunchArgs,
   parseRefFile,
+  readOnlyEnvForLaunch,
   refFilePath,
   resolveRefs,
   type LaunchContext,
@@ -204,6 +205,41 @@ describe("--run dev scripts", () => {
       launch("prod", context("/fake/home", { runner }), { script: "scripts/other.ts", args: [], confirmedProd: true })
     ).rejects.toThrow(/--confirm-prod/);
     expect(runner.calls).toHaveLength(0);
+  });
+});
+
+describe("read-only launch defaults", () => {
+  it("is off for sandbox and on for prod unless a flag says otherwise", () => {
+    expect(readOnlyEnvForLaunch("sandbox", {})).toBe("false");
+    expect(readOnlyEnvForLaunch("sandbox", { MCP_READ_ONLY: "true" })).toBe("true");
+    expect(readOnlyEnvForLaunch("prod", {})).toBe("true");
+    expect(readOnlyEnvForLaunch("prod", { MCP_READ_ONLY: "false" })).toBe("true");
+    expect(readOnlyEnvForLaunch("prod", {}, { readOnly: true })).toBe("true");
+    expect(readOnlyEnvForLaunch("prod", {}, { allowWrites: true })).toBe("false");
+  });
+
+  it("parses the mode flags and refuses conflicting or unpaired ones", () => {
+    expect(parseLaunchArgs(["prod", "--read-only"])).toEqual({ profile: "prod", readOnly: true });
+    expect(parseLaunchArgs(["prod", "--no-writes"])).toEqual({ profile: "prod", readOnly: true });
+    expect(parseLaunchArgs(["prod", "--allow-writes", "--confirm-prod-writes"])).toEqual({
+      profile: "prod",
+      allowWrites: true,
+    });
+    expect(() => parseLaunchArgs(["prod", "--allow-writes"])).toThrow(/--confirm-prod-writes/);
+    expect(() => parseLaunchArgs(["prod", "--confirm-prod-writes"])).toThrow(/--allow-writes/);
+    expect(() => parseLaunchArgs(["prod", "--read-only", "--allow-writes", "--confirm-prod-writes"])).toThrow(
+      /cannot be combined/
+    );
+    expect(parseLaunchArgs(["sandbox", "--allow-writes"])).toEqual({ profile: "sandbox", allowWrites: true });
+    expect(parseLaunchArgs(["sandbox", "--run", "scripts/oauth-probe.ts", "--read-only"]).run?.args).toEqual([
+      "--read-only",
+    ]);
+  });
+
+  it("passes the resolved mode into the child environment", () => {
+    expect(buildLaunchPlan("prod", {}, undefined, undefined, "true").env?.MCP_READ_ONLY).toBe("true");
+    expect(buildLaunchPlan("sandbox", {}, undefined, undefined, "false").env?.MCP_READ_ONLY).toBe("false");
+    expect(buildLaunchPlan("prod", {}).env?.MCP_READ_ONLY).toBeUndefined();
   });
 });
 

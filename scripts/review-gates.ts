@@ -357,9 +357,24 @@ const g12: CheckDef = {
     }
     const text = repo.read(OXLINT_CONFIG);
     if (text === null) throw new Error(`${OXLINT_CONFIG} is binary, so its rules cannot be read`);
-    const cfg = JSON.parse(text) as { rules?: Record<string, unknown>; categories?: unknown; overrides?: unknown };
-    if (cfg.categories !== undefined || cfg.overrides !== undefined) {
-      throw new Error(`${OXLINT_CONFIG} sets categories or overrides, which turn on rules the fixture check does not list`);
+    const cfg = JSON.parse(text) as {
+      rules?: Record<string, unknown>;
+      categories?: unknown;
+      overrides?: Array<{ rules?: Record<string, unknown> }>;
+    };
+    if (cfg.categories !== undefined) {
+      throw new Error(`${OXLINT_CONFIG} sets categories, which turn on rules the fixture check does not list`);
+    }
+    const baseRules = new Set(Object.keys(cfg.rules ?? {}));
+    const overrideOnly = [
+      ...new Set(
+        (cfg.overrides ?? []).flatMap((override) => Object.keys(override.rules ?? {})).filter((rule) => !baseRules.has(rule))
+      ),
+    ].sort();
+    if (overrideOnly.length > 0) {
+      throw new Error(
+        `${OXLINT_CONFIG} overrides enable rules the fixture check does not list: ${overrideOnly.join(", ")}`
+      );
     }
     const rules = Object.entries(cfg.rules ?? {})
       .filter(([, v]) => !RULE_OFF.includes(Array.isArray(v) ? v[0] : v))

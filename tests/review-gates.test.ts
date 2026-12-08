@@ -195,6 +195,36 @@ describe("G12 lint-rule coverage", () => {
     const cyclic = { ...fixtures, [`${CYCLE}/good/b.ts`]: 'import { a } from "./a";\nexport const b = a + 1;\n' };
     expect(run(lintRepo(cyclic), "G12")).toEqual([expect.objectContaining({ file: `${CYCLE}/good`, key: "fixture-good|import/no-cycle" })]);
   });
+
+  test("allows an override that only relaxes a base rule", () => {
+    const config = JSON.stringify({
+      plugins: ["import"],
+      ignorePatterns: ["tests/fixtures/lint/**"],
+      rules: { "import/no-cycle": "error" },
+      overrides: [{ files: ["src/api/**"], rules: { "import/no-cycle": "off" } }],
+    });
+    const dir = sandbox({
+      ".oxlintrc.json": config,
+      "package.json": JSON.stringify({ scripts: { lint: "oxlint src" } }),
+      ...fixtures,
+    });
+    expect(run(dir, "G12")).toEqual([]);
+  });
+
+  test("fails when an override enables a rule that has no fixture", () => {
+    const config = JSON.stringify({
+      plugins: ["import"],
+      ignorePatterns: ["tests/fixtures/lint/**"],
+      rules: { "import/no-cycle": "error" },
+      overrides: [{ files: ["src/**"], rules: { "no-restricted-globals": "error" } }],
+    });
+    const dir = sandbox({
+      ".oxlintrc.json": config,
+      "package.json": JSON.stringify({ scripts: { lint: "oxlint src" } }),
+      ...fixtures,
+    });
+    expect(() => CHECKS.G12.run(openRepo(dir))).toThrow(/overrides enable rules/);
+  });
 });
 
 describe("G14 ignored-result lint", () => {

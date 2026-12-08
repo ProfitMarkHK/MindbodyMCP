@@ -122,7 +122,7 @@ describe("auth failures through the API client", () => {
   });
 
   it("does not retry a GET after an auth failure, and surfaces the auth error unwrapped", async () => {
-    const client = new MindbodyApiClient({ apiUrl: "http://127.0.0.1:1", retryDelayMs: 1 });
+    const client = new MindbodyApiClient({ apiUrl: "http://127.0.0.1:1", retryDelayMs: 1, readOnly: false });
 
     const error = await client.get("/client/clients", { params: { Limit: 1, Offset: 0 } }).catch((e: unknown) => e);
 
@@ -133,7 +133,7 @@ describe("auth failures through the API client", () => {
   });
 
   it("does not claim a POST may have been applied when no request was sent", async () => {
-    const client = new MindbodyApiClient({ apiUrl: "http://127.0.0.1:1", retryDelayMs: 1 });
+    const client = new MindbodyApiClient({ apiUrl: "http://127.0.0.1:1", retryDelayMs: 1, readOnly: false });
 
     const error = await client.post("/appointment/addappointment", {}).catch((e: unknown) => e);
 

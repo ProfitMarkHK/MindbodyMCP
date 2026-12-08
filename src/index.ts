@@ -17,6 +17,15 @@ dotenv.config();
 
 import { getTeacherScheduleTool } from './tools/teacherSchedule.js';
 import { errorMessage } from './utils/errors.js';
+import {
+  assertToolAllowed,
+  configureReadOnlyMode,
+  decorateTools,
+  describeReadOnlyMode,
+  isReadOnlyMode,
+  resolveReadOnlyMode,
+} from './readOnly.js';
+import { installReadOnlyGuards } from './api/readOnlyTransport.js';
 import { resolveSseAuthToken } from './sseAuth.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings } from './sseServer.js';
 import { startHttpServer, createAccessJwtVerifier } from './httpServer.js';
@@ -101,7 +110,16 @@ Options:
       --host <hostname>        Host to bind for sse/http (default: 0.0.0.0)
       --ssl-cert <path>        TLS certificate (sse only); requires --ssl-key
       --ssl-key <path>         TLS private key (sse only); requires --ssl-cert
+      --read-only             Block every write tool and non-GET Mindbody request
+      --no-writes             Alias for --read-only
+      --allow-writes          Allow writes (overrides MCP_READ_ONLY)
   -h, --help                   Show this help and exit
+
+Read-only mode:
+  Off by default on the sandbox (MINDBODY_SITE_ID=-99), on by default for production.
+  MCP_READ_ONLY=true|1|false|0 overrides the default; any other value refuses startup.
+  In read-only mode only GET, HEAD and OPTIONS reach Mindbody, plus the internal
+  POST /usertoken/issue and POST /usertoken/renew used for authentication.
 
 Transports:
   stdio  Local MCP clients over stdin/stdout (default).
@@ -135,9 +153,24 @@ for (const envVar of requiredEnvVars) {
   }
 }
 
+let readOnlyDecision;
+try {
+  readOnlyDecision = resolveReadOnlyMode({
+    argv: process.argv.slice(2),
+    env: process.env,
+    siteId: process.env.MINDBODY_SITE_ID!,
+  });
+} catch (error) {
+  console.error(errorMessage(error));
+  process.exit(1);
+}
+configureReadOnlyMode(readOnlyDecision);
+installReadOnlyGuards();
+console.error(describeReadOnlyMode(readOnlyDecision));
+
 const listToolsHandler = async (): Promise<ListToolsResult> => {
   return {
-    tools: [
+    tools: decorateTools([
       {
         name: 'getTeacherSchedule',
         description: 'Get a teacher\'s class schedule for a specified date range',
@@ -1057,7 +1090,7 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
           required: ['clientId', 'visitIds'],
         },
       },
-    ],
+    ], isReadOnlyMode()),
   };
 };
 
@@ -1065,6 +1098,7 @@ const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult
   const { name, arguments: args } = request.params;
 
   try {
+    assertToolAllowed(name);
     switch (name) {
       case 'getTeacherSchedule':
         const teacherResult = await getTeacherScheduleTool(

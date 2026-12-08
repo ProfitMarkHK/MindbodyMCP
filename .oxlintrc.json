@@ -3,6 +3,90 @@
   "plugins": ["typescript", "unicorn", "oxc", "import"],
   "ignorePatterns": ["tests/fixtures/lint/**"],
   "rules": {
-    "import/no-cycle": "error"
-  }
+    "import/no-cycle": "error",
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          { "name": "axios", "message": "Outbound HTTP belongs in src/api/ (Gate 13). Route Mindbody calls through MindbodyApiClient." },
+          { "name": "undici", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+          { "name": "node-fetch", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+          { "name": "got", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+          { "name": "http", "message": "Outbound HTTP belongs in src/api/. Inbound transport files are exempted in overrides." },
+          { "name": "https", "message": "Outbound HTTP belongs in src/api/. Inbound transport files are exempted in overrides." },
+          { "name": "node:http", "message": "Outbound HTTP belongs in src/api/. Inbound transport files are exempted in overrides." },
+          { "name": "node:https", "message": "Outbound HTTP belongs in src/api/. Inbound transport files are exempted in overrides." }
+        ]
+      }
+    ],
+    "no-restricted-globals": [
+      "error",
+      { "name": "fetch", "message": "Outbound HTTP belongs in src/api/ (Gate 13). Route Mindbody calls through MindbodyApiClient." }
+    ],
+    "no-restricted-properties": [
+      "error",
+      { "object": "globalThis", "property": "fetch", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+      { "object": "Bun", "property": "fetch", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["src/api/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              { "name": "undici", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+              { "name": "node-fetch", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+              { "name": "got", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+              { "name": "http", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+              { "name": "https", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+              { "name": "node:http", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+              { "name": "node:https", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/index.ts", "src/httpServer.ts", "src/sseAuth.ts", "src/sseServer.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              { "name": "axios", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+              { "name": "undici", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+              { "name": "node-fetch", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." },
+              { "name": "got", "message": "Outbound HTTP belongs in src/api/ (Gate 13)." }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/api/readOnlyTransport.ts"],
+      "rules": {
+        "no-restricted-globals": "off",
+        "no-restricted-properties": "off"
+      }
+    },
+    {
+      "files": ["scripts/update-spec.ts", "scripts/mb-auth-check.ts", "scripts/oauth-probe.ts"],
+      "rules": {
+        "no-restricted-imports": "off",
+        "no-restricted-globals": "off",
+        "no-restricted-properties": "off"
+      }
+    },
+    {
+      "files": ["tests/**"],
+      "rules": {
+        "no-restricted-imports": "off",
+        "no-restricted-globals": "off",
+        "no-restricted-properties": "off"
+      }
+    }
+  ]
 }

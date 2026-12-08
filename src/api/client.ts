@@ -1,6 +1,7 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
 import { mindbodyAuth, MindbodyAuthError } from './auth.js';
 import { errorMessage } from '../utils/errors.js';
+import { assertMethodAllowed, isReadOnlyMode } from '../readOnly.js';
 import { PAGED_GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
 
 export interface PageRequestConfig extends AxiosRequestConfig {
@@ -45,16 +46,22 @@ export class MindbodyApiClient implements IMindbodyClient {
   private client: AxiosInstance;
   private readonly maxRetries = 3;
   private readonly retryDelay: number;
+  private readonly readOnlyOverride?: boolean;
 
-  constructor(options: { apiUrl?: string; retryDelayMs?: number } = {}) {
+  constructor(options: { apiUrl?: string; retryDelayMs?: number; readOnly?: boolean } = {}) {
     const apiUrl = options.apiUrl ?? (process.env.MINDBODY_API_URL || 'https://api.mindbodyonline.com/public/v6');
     this.retryDelay = options.retryDelayMs ?? 1000;
+    this.readOnlyOverride = options.readOnly;
 
     this.client = axios.create({
       baseURL: apiUrl,
       timeout: 30000,
     });
 
+    this.client.interceptors.request.use((config) => {
+      assertMethodAllowed(config.method, config.url, this.readOnlyOverride ?? isReadOnlyMode());
+      return config;
+    });
     this.client.interceptors.request.use(attachAuthHeaders);
     this.client.interceptors.response.use(
       (response) => response,
@@ -71,6 +78,7 @@ export class MindbodyApiClient implements IMindbodyClient {
   }
 
   private async request<T>(config: AxiosRequestConfig, retries = 0): Promise<T> {
+    assertMethodAllowed(config.method, config.url, this.readOnlyOverride ?? isReadOnlyMode());
     assertPagedGet(config.method, config.url, config.params);
     try {
       const response = await this.client.request<T>(config);
