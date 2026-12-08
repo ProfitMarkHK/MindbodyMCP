@@ -24,6 +24,15 @@ export interface FileTokenStoreSettings {
   key: Buffer;
 }
 
+export type TokenRecordRead =
+  | { status: 'ok'; token: StoredMindbodyToken }
+  | { status: 'absent' }
+  | { status: 'unreadable' };
+
+export type TokenRecordListing =
+  | { status: 'ok'; caller: string; expiresAt: string }
+  | { status: 'unreadable'; file: string };
+
 export function parseTokenStoreKey(raw: string): Buffer {
   const key = Buffer.from(raw.trim(), 'base64');
   if (key.length !== STORE_KEY_BYTES) {
@@ -92,6 +101,16 @@ function parseRecord(plaintext: string): TokenRecord | undefined {
   }
 }
 
+function storedTokenOf(record: TokenRecord): StoredMindbodyToken {
+  return {
+    accessToken: record.accessToken,
+    refreshToken: record.refreshToken,
+    expiresAt: record.expiresAt,
+    subject: record.subject,
+    siteId: record.siteId,
+  };
+}
+
 function writeAtomically(file: string, bytes: Buffer): void {
   const temp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
@@ -117,25 +136,43 @@ export class EncryptedFileTokenStore implements TokenStore {
   }
 
   get(caller: string): StoredMindbodyToken | undefined {
-    const file = this.fileFor(caller);
+    const read = this.read(caller);
+    if (read.status === 'ok') return read.token;
+    if (read.status === 'unreadable') removeFile(this.fileFor(caller));
+    return undefined;
+  }
+
+  read(caller: string): TokenRecordRead {
     let bytes: Buffer;
     try {
-      bytes = fs.readFileSync(file);
+      bytes = fs.readFileSync(this.fileFor(caller));
     } catch {
-      return undefined;
+      return { status: 'absent' };
     }
     const record = this.decrypt(bytes);
-    if (!record || record.caller !== caller) {
-      removeFile(file);
-      return undefined;
+    if (!record || record.caller !== caller) return { status: 'unreadable' };
+    return { status: 'ok', token: storedTokenOf(record) };
+  }
+
+  list(): TokenRecordListing[] {
+    let names: string[];
+    try {
+      names = fs.readdirSync(this.directory).filter((name) => name.endsWith(RECORD_SUFFIX)).sort();
+    } catch {
+      return [];
     }
-    return {
-      accessToken: record.accessToken,
-      refreshToken: record.refreshToken,
-      expiresAt: record.expiresAt,
-      subject: record.subject,
-      siteId: record.siteId,
-    };
+    return names.map((name) => {
+      const file = join(this.directory, name);
+      let record: TokenRecord | undefined;
+      try {
+        record = this.decrypt(fs.readFileSync(file));
+      } catch {
+        record = undefined;
+      }
+      return record && this.fileFor(record.caller) === file
+        ? { status: 'ok', caller: record.caller, expiresAt: record.expiresAt }
+        : { status: 'unreadable', file: name };
+    });
   }
 
   set(caller: string, token: StoredMindbodyToken): void {

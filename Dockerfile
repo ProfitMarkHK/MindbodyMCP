@@ -10,6 +10,9 @@ RUN bun install --frozen-lockfile --production --ignore-scripts
 COPY src ./src
 COPY tsconfig.json ./
 
+# Operator token removal for the per-user store; run it through `railway ssh`.
+COPY scripts/remove-token.ts ./scripts/remove-token.ts
+
 # Railway injects PORT. If you attach a volume (MINDBODY_PRICING_MAP_DIR) and
 # keep this non-root user, set RAILWAY_RUN_UID=0 so the volume is writable.
 USER bun

@@ -62,6 +62,8 @@
     "launch:sandbox": "bun run scripts/mcp-launch.ts sandbox",
     "oauth:probe": "bun run scripts/mcp-launch.ts sandbox --run scripts/oauth-probe.ts",
     "oauth:probe:prod": "bun run scripts/mcp-launch.ts prod --confirm-prod --run scripts/oauth-probe.ts",
+    "token:remove": "bun run scripts/remove-token.ts",
+    "token:list": "bun run scripts/remove-token.ts --list",
     "start:platform": "bun run src/index.ts",
     "build": "tsc && chmod +x dist/index.js",
     "test": "bun test",
