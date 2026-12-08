@@ -294,7 +294,7 @@ describe('startup refuses invalid auth mode combinations', () => {
     if (scratchDir) rmSync(scratchDir, { recursive: true, force: true });
   });
 
-  const cases: Array<{ title: string; args?: string[]; env: Record<string, string>; omit?: string[]; expected: string }> = [
+  const cases: Array<{ title: string; args?: string[]; env: Record<string, string>; omit?: string[]; store?: boolean; expected: string }> = [
     {
       title: 'an unknown value',
       env: { [AUTH_MODE_ENV]: 'oauth' },
@@ -327,6 +327,7 @@ describe('startup refuses invalid auth mode combinations', () => {
       title: 'per-user over http without the Web OAuth client',
       args: ['--transport', 'http'],
       env: { [AUTH_MODE_ENV]: 'per-user' },
+      store: true,
       expected: 'MINDBODY_OAUTH_CLIENT_ID is required when MINDBODY_AUTH_MODE=per-user',
     },
   ];
@@ -338,6 +339,10 @@ describe('startup refuses invalid auth mode combinations', () => {
         ...testCase.env,
       };
       for (const key of testCase.omit ?? []) delete env[key];
+      if (testCase.store) {
+        env.MINDBODY_TOKEN_STORE_DIR = join(scratchDir, 'token-store');
+        env.MINDBODY_TOKEN_STORE_KEY = Buffer.alloc(32, 7).toString('base64');
+      }
 
       const proc = Bun.spawn([BUN_BINARY, 'run', SERVER_ENTRY, ...(testCase.args ?? [])], {
         cwd: scratchDir,
