@@ -29,6 +29,7 @@ import {
 import { installReadOnlyGuards } from './api/readOnlyTransport.js';
 import { assertCallerCredential } from './api/auth.js';
 import { assertAuthModeCombinations, currentAuthMode, isPerUserAuthMode, type AuthMode } from './api/authMode.js';
+import { EncryptedFileTokenStore, tokenStoreSettingsForAuthMode } from './api/fileTokenStore.js';
 import { resolveSseAuthToken } from './sseAuth.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings } from './sseServer.js';
 import { startHttpServer, createAccessJwtVerifier } from './httpServer.js';
@@ -1758,6 +1759,15 @@ async function startHttp(config: { port?: number, host?: string }) {
   const parseList = (value: string | undefined) =>
     value?.split(',').map((s) => s.trim()).filter(Boolean);
 
+  let tokenStore: EncryptedFileTokenStore | undefined;
+  try {
+    const tokenStoreSettings = tokenStoreSettingsForAuthMode(authMode, env);
+    if (tokenStoreSettings) tokenStore = new EncryptedFileTokenStore(tokenStoreSettings);
+  } catch (error) {
+    console.error(errorMessage(error));
+    process.exit(1);
+  }
+
   exitUnlessCloudflareAccessIsFullyConfiguredOrAbsent(env);
   const allowUnauthenticated = env.MCP_ALLOW_UNAUTHENTICATED?.toLowerCase() === 'true';
 
@@ -1772,6 +1782,7 @@ async function startHttp(config: { port?: number, host?: string }) {
       allowUnauthenticated,
       allowedHosts: parseList(env.MCP_ALLOWED_HOSTS),
       version: env.MCP_SERVER_VERSION || '2.0.0',
+      tokenStore,
     });
   } catch (error) {
     console.error(errorMessage(error));

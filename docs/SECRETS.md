@@ -102,6 +102,7 @@ MINDBODY_API_KEY=op://<vault>/<prod-item-name>/API_KEY
 MINDBODY_SITE_ID=op://<vault>/<prod-item-name>/SITE_ID
 MINDBODY_SOURCE_NAME=op://<vault>/<prod-item-name>/SOURCE_NAME
 MINDBODY_SOURCE_PASSWORD=op://<vault>/<prod-item-name>/SOURCE_PASSWORD
+MINDBODY_TOKEN_STORE_KEY=op://<vault>/<prod-item-name>/TOKEN_STORE_KEY
 ```
 
 The sandbox template uses `op://<vault>/<sandbox-item>/<FIELD>` placeholders
@@ -316,5 +317,9 @@ AZURE_KEYVAULT=my-vault bun run scripts/seed-platform-secrets.ts azure productio
 3. Re-run the seed tool for each hosted environment so Railway service variables
    or Azure Key Vault secrets pick up the new values. Restart the deployments.
 4. Revoke the old SAT.
+
+The per-user token store key (`MINDBODY_TOKEN_STORE_KEY`) rotates separately: a new
+key makes every stored record unreadable, so each caller signs in again. The old
+records are removed as they are read; delete the directory to clear them at once.
 
 No command prints a token.

@@ -8,7 +8,8 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createAccessJwtVerifier, createHttpServer, gracefulClose, trackConnections, type HttpServerOptions } from '../src/httpServer.js';
 import { currentCacheScope, SOURCE_USER_PRINCIPAL } from '../src/cache/scope.js';
-import { currentCaller } from '../src/api/callerContext.js';
+import { callerAccessToken, currentCaller } from '../src/api/callerContext.js';
+import { InMemoryTokenStore } from '../src/api/tokenStore.js';
 
 const TEAM = 'studio.cloudflareaccess.com';
 const AUD = 'aud-tag-123';
@@ -367,5 +368,44 @@ describe('caller context per request', () => {
 
   it('names an unauthenticated caller as anonymous', async () => {
     expect(await callerSeenByTool({ allowUnauthenticated: true })).toBe('anonymous');
+  });
+
+  it('serves the request caller from the token store given to the server', async () => {
+    const store = new InMemoryTokenStore();
+    store.set('sam@studio.example', {
+      accessToken: 'stored-access',
+      refreshToken: 'stored-refresh',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      subject: 'mindbody-user-1',
+      siteId: '-99',
+    });
+    const tokenEchoServer = (): Server => {
+      const server = new Server({ name: 'token', version: '0.0.0' }, { capabilities: { tools: {} } });
+      server.setRequestHandler(ListToolsRequestSchema, async () => ({
+        tools: [{ name: 'token', description: 'token', inputSchema: { type: 'object', properties: {} } }],
+      }));
+      server.setRequestHandler(CallToolRequestSchema, async () => ({
+        content: [{ type: 'text', text: callerAccessToken() ?? 'none' }],
+      }));
+      return server;
+    };
+    const svc = await listen({
+      createServer: tokenEchoServer,
+      verifyAccessJwt: async () => 'sam@studio.example',
+      tokenStore: store,
+    });
+    try {
+      const client = new Client({ name: 't', version: '0' });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(`${svc.base}/mcp`), {
+          requestInit: { headers: { 'Cf-Access-Jwt-Assertion': 'verified-by-stub' } },
+        })
+      );
+      const result = await client.callTool({ name: 'token', arguments: {} });
+      await client.close();
+      expect((result.content as Array<{ text: string }>)[0].text).toBe('stored-access');
+    } finally {
+      svc.stop();
+    }
   });
 });
