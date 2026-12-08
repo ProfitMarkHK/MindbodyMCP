@@ -7,6 +7,7 @@ import { runWithCaller } from './api/callerContext.js';
 import { callerTokenStore, type TokenStore } from './api/tokenStore.js';
 import { SIGN_IN_PATH } from './api/authMode.js';
 import { CALLBACK_PATH, SignInFlow, type SignInOptions, type TokenCheck } from './api/signIn.js';
+import { CallerTokenRefresher } from './api/tokenRefresh.js';
 
 export interface AccessRefusal {
   refuse: string;
@@ -172,6 +173,7 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
   }
   const tokens = opts.tokenStore ?? callerTokenStore;
   const signIn = opts.signIn ? new SignInFlow(opts.signIn) : undefined;
+  const refresh = opts.signIn ? new CallerTokenRefresher(opts.signIn) : undefined;
 
   return trackConnections(http.createServer(async (req, res) => {
     const path = (req.url ?? '').split('?')[0];
@@ -219,7 +221,7 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
       server = opts.createServer();
       transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
       const connected = { server, transport };
-      await runWithCaller({ caller: who, tokens }, () =>
+      await runWithCaller({ caller: who, tokens, refresh }, () =>
         runWithCacheScope(scope, async () => {
           await connected.server.connect(connected.transport);
           await connected.transport.handleRequest(req, res);

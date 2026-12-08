@@ -70,11 +70,14 @@ only the HTTP transport and Railway.
 
 `MINDBODY_AUTH_MODE=per-user` keeps each signed-in caller's Mindbody token in
 one AES-256-GCM-encrypted file under `MINDBODY_TOKEN_STORE_DIR` (the file name
-is a hash of the caller's email; the email and expiry stay inside the encrypted
-payload). The volume is what makes a sign-in survive App Sleeping, a restart or
-a deploy; without it every caller signs in again after each one. An unreadable
-record (a rotated key, a truncated file) is removed and read as absent, so the
-caller gets the sign-in message instead of a crashed server.
+is a hash of the caller's email; the email, access token, refresh token and
+expiry stay inside the encrypted payload). The volume is what makes a sign-in
+survive App Sleeping, a restart or a deploy; without it every caller signs in
+again after each one. A token within a minute of expiry is refreshed before the
+request, and a 401 triggers one refresh and one replay; a rotated refresh token
+is written back before the new access token is used. An unreadable record (a
+rotated key, a truncated file) or a refused renewal is removed and read as
+absent, so the caller gets the sign-in message instead of a crashed server.
 
 **Manual check owed (#167): not yet run.** On a real Railway service with the
 volume attached and App Sleeping on, a record written before a sleep must still

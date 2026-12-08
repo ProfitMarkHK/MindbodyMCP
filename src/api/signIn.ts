@@ -58,6 +58,12 @@ export function pkceChallenge(verifier: string): string {
   return base64url(createHash('sha256').update(verifier).digest());
 }
 
+export function tokenEndpointFor(opts: { identityBaseUrl?: string; tokenEndpoint?: string }): string {
+  if (opts.tokenEndpoint) return opts.tokenEndpoint;
+  const identityBaseUrl = (opts.identityBaseUrl ?? DEFAULT_IDENTITY_BASE_URL).replace(/\/+$/, '');
+  return `${identityBaseUrl}${EXCHANGE_PATH}`;
+}
+
 export function decodeTokenClaims(accessToken: string): Record<string, unknown> | undefined {
   const payload = accessToken.split('.')[1];
   if (!payload) return undefined;
@@ -76,7 +82,7 @@ export function failedTokenChecks(claims: Record<string, unknown> | undefined, s
   return failed;
 }
 
-function expiryFrom(payload: Record<string, unknown>, claims: Record<string, unknown> | undefined, now: number): string {
+export function expiryFrom(payload: Record<string, unknown>, claims: Record<string, unknown> | undefined, now: number): string {
   const expiresIn = Number(payload.expires_in);
   if (Number.isFinite(expiresIn) && expiresIn > 0) return new Date(now + expiresIn * 1000).toISOString();
   const exp = Number(claims?.exp);
@@ -95,7 +101,7 @@ export class SignInFlow {
     const identityBaseUrl = (opts.identityBaseUrl ?? DEFAULT_IDENTITY_BASE_URL).replace(/\/+$/, '');
     this.now = opts.now ?? Date.now;
     this.authorizeEndpoint = `${identityBaseUrl}${AUTHORIZE_PATH}`;
-    this.tokenEndpoint = opts.tokenEndpoint ?? `${identityBaseUrl}${EXCHANGE_PATH}`;
+    this.tokenEndpoint = tokenEndpointFor(opts);
     this.scope = opts.scope ?? SIGN_IN_SCOPE;
   }
 
