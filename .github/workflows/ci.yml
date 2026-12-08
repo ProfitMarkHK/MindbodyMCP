@@ -18,9 +18,10 @@ jobs:
   # hook. The skip is a job-level `if`, not a trigger `paths-ignore`, so the
   # workflow always runs and every job reports a result: a skipped job counts
   # as passing a required status check, while a workflow that never started
-  # leaves the check pending forever. Docs means *.md and LICENSE only;
-  # docs/openapi.json is code here because Gates 13 and 16 read it.
-  # See "Run everything" in docs/quality-gates.md.
+  # leaves the check pending forever. Docs means *.md, LICENSE and image assets
+  # (.png .jpg .jpeg .gif .svg .webp .ico .avif); docs/openapi.json is code
+  # because Gates 13 and 16 read it. This job and the hook share the matcher in
+  # scripts/docs-only-change.sh. See "Run everything" in docs/quality-gates.md.
   changes:
     name: Detect docs-only change
     runs-on: ubuntu-latest

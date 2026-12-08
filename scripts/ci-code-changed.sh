@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$SCRIPT_DIR/docs-only-change.sh"
+
 is_new_branch_sha() {
   [ -z "${1//0/}" ]
 }
@@ -18,7 +21,7 @@ if [ -z "$base" ] || is_new_branch_sha "$base" || ! files=$(git diff --name-only
   exit 0
 fi
 
-if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '(\.md|^LICENSE)$'; then
+if [ -n "$files" ] && printf '%s\n' "$files" | is_docs_only_change; then
   echo code=false
 else
   echo code=true

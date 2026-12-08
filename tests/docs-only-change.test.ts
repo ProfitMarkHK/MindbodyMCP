@@ -1,0 +1,186 @@
+import { describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const posix = (path: string): string => path.replace(/\\/g, "/");
+const MATCHER = posix(join(REPO_ROOT, "scripts", "docs-only-change.sh"));
+const CI_SCRIPT = posix(join(REPO_ROOT, "scripts", "ci-code-changed.sh"));
+const HOOK = posix(join(REPO_ROOT, ".githooks", "pre-commit"));
+const decoder = new TextDecoder();
+
+const TEST_ENV = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_AUTHOR_NAME: "test",
+  GIT_AUTHOR_EMAIL: "test@example.invalid",
+  GIT_COMMITTER_NAME: "test",
+  GIT_COMMITTER_EMAIL: "test@example.invalid",
+};
+
+function bashRun(script: string, args: string[], cwd: string, extra: Record<string, string> = {}) {
+  const result = Bun.spawnSync(["bash", "-c", script, "bash", ...args], {
+    cwd,
+    env: { ...TEST_ENV, ...extra },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return {
+    code: result.exitCode,
+    stdout: decoder.decode(result.stdout),
+    stderr: decoder.decode(result.stderr),
+  };
+}
+
+function git(dir: string, ...args: string[]): string {
+  const result = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: TEST_ENV });
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
+  }
+  return result.stdout.trim();
+}
+
+function withRepo(run: (dir: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), "docs-only-change-"));
+  try {
+    git(dir, "init", "-q", "-b", "main");
+    writeFileSync(join(dir, "README.md"), "base\n");
+    git(dir, "add", "README.md");
+    git(dir, "commit", "-q", "-m", "base");
+    run(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function matches(paths: string[]): boolean {
+  const result = bashRun('source "$1"; printf "%s\\n" "$DOC_PATHS" | is_docs_only_change', [MATCHER], REPO_ROOT, {
+    DOC_PATHS: paths.join("\n"),
+  });
+  if (result.stderr) throw new Error(result.stderr);
+  return result.code === 0;
+}
+
+function ciResult(dir: string, base: string) {
+  return bashRun('bash "$1"', [CI_SCRIPT], dir, { EVENT: "pull_request", PR_BASE: base });
+}
+
+function prepareHookRepo(dir: string): void {
+  mkdirSync(join(dir, "scripts"));
+  mkdirSync(join(dir, ".githooks"));
+  writeFileSync(join(dir, "scripts", "docs-only-change.sh"), readFileSync(MATCHER));
+  writeFileSync(join(dir, ".githooks", "pre-commit"), readFileSync(HOOK));
+  writeFileSync(join(dir, "scripts", "check-gates.sh"), '#!/usr/bin/env bash\necho GATES_RAN\n');
+}
+
+describe("docs-only-change matcher", () => {
+  it("accepts markdown, LICENSE and every allowed image extension", () => {
+    expect(matches(["README.md", "docs/guide.md", "LICENSE", "docs/logo.png", "docs/logo.jpg", "docs/logo.jpeg", "docs/logo.gif", "docs/logo.svg", "docs/logo.webp", "docs/favicon.ico", "docs/logo.avif", "docs/my logo.jpg"])).toBe(true);
+  });
+
+  it("rejects .json even under docs/, alone and mixed with an image", () => {
+    expect(matches(["docs/openapi.json"])).toBe(false);
+    expect(matches(["docs/logo.jpg", "docs/openapi.json"])).toBe(false);
+  });
+
+  it("rejects code paths and paths that merely live under docs/", () => {
+    for (const path of ["src/index.ts", "scripts/ci-code-changed.sh", ".github/workflows/ci.yml", "docs/LICENSE", "LICENSE.txt"]) {
+      expect(matches([path])).toBe(false);
+    }
+  });
+
+  it("rejects an empty or blank path list", () => {
+    expect(matches([])).toBe(false);
+    expect(matches(["README.md", ""])).toBe(false);
+  });
+
+  it("is sourced by both consumers instead of copied", () => {
+    for (const script of [CI_SCRIPT, HOOK]) {
+      const text = readFileSync(script, "utf8");
+      expect(text).toContain("docs-only-change.sh");
+      expect(text).not.toContain("grep -qvE");
+    }
+  });
+});
+
+describe("ci-code-changed.sh end to end", () => {
+  it("prints code=false for README.md plus an image", () => {
+    withRepo((dir) => {
+      const base = git(dir, "rev-parse", "HEAD");
+      mkdirSync(join(dir, "docs"));
+      writeFileSync(join(dir, "README.md"), "changed\n");
+      writeFileSync(join(dir, "docs", "logo.jpg"), "image");
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "docs and image");
+
+      const result = ciResult(dir, base);
+      expect(result.code).toBe(0);
+      expect(result.stdout.trim()).toBe("code=false");
+    });
+  });
+
+  it("prints code=true for docs/openapi.json, alone and mixed with an image", () => {
+    withRepo((dir) => {
+      const base = git(dir, "rev-parse", "HEAD");
+      mkdirSync(join(dir, "docs"));
+      writeFileSync(join(dir, "docs", "openapi.json"), "{}\n");
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "gate input");
+      expect(ciResult(dir, base).stdout.trim()).toBe("code=true");
+
+      writeFileSync(join(dir, "docs", "logo.jpg"), "image");
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "mixed");
+      expect(ciResult(dir, base).stdout.trim()).toBe("code=true");
+    });
+  });
+
+  it("prints code=true when the base is new, unknown or malformed", () => {
+    withRepo((dir) => {
+      writeFileSync(join(dir, "README.md"), "changed\n");
+      for (const base of ["0000000000000000000000000000000000000000", "not-a-sha", ""]) {
+        expect(ciResult(dir, base).stdout.trim()).toBe("code=true");
+      }
+    });
+  });
+});
+
+describe("pre-commit end to end", () => {
+  it("skips the gates for README.md plus an image", () => {
+    withRepo((dir) => {
+      prepareHookRepo(dir);
+      mkdirSync(join(dir, "docs"));
+      writeFileSync(join(dir, "README.md"), "changed\n");
+      writeFileSync(join(dir, "docs", "logo.jpg"), "image");
+      git(dir, "add", "README.md", "docs/logo.jpg");
+
+      const result = bashRun('bash "$1"', [posix(join(dir, ".githooks", "pre-commit"))], dir);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("documentation-only commit");
+      expect(result.stdout).not.toContain("GATES_RAN");
+    });
+  });
+
+  it("runs the gates when any staged path is code", () => {
+    for (const codePath of ["src/index.ts", "docs/openapi.json", "scripts/ci-code-changed.sh"]) {
+      withRepo((dir) => {
+        prepareHookRepo(dir);
+        mkdirSync(join(dir, "docs"));
+        writeFileSync(join(dir, "README.md"), "changed\n");
+        writeFileSync(join(dir, "docs", "logo.jpg"), "image");
+        mkdirSync(dirname(join(dir, codePath)), { recursive: true });
+        writeFileSync(join(dir, codePath), "code\n");
+        git(dir, "add", "README.md", "docs/logo.jpg", codePath);
+
+        const result = bashRun('bash "$1"', [posix(join(dir, ".githooks", "pre-commit"))], dir);
+        expect(result.code).toBe(0);
+        expect(result.stdout).toContain("GATES_RAN");
+        expect(result.stdout).not.toContain("documentation-only commit");
+      });
+    }
+  });
+});
