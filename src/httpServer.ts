@@ -5,7 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { runWithCacheScope, sharedLoginScope, type CacheScope } from './cache/scope.js';
 import { runWithCaller } from './api/callerContext.js';
 import { callerTokenStore, type TokenStore } from './api/tokenStore.js';
-import { SIGN_IN_PATH } from './api/authMode.js';
+import { AUTH_MODE_ENV, isPerUserAuthMode, SIGN_IN_PATH } from './api/authMode.js';
 import { CALLBACK_PATH, SignInFlow, type SignInOptions, type TokenCheck } from './api/signIn.js';
 
 export interface AccessRefusal {
@@ -43,6 +43,26 @@ export function createAccessJwtVerifier(opts: {
       return undefined;
     }
   };
+}
+
+export const NO_SIGN_IN_PRINCIPAL_PREFIX = 'no-sign-in:';
+
+export function perUserCacheScopeFor(tokens: TokenStore): (caller: string) => CacheScope {
+  return (caller) => {
+    const subject = tokens.get(caller)?.subject?.trim();
+    return {
+      siteId: sharedLoginScope().siteId,
+      principal: subject || `${NO_SIGN_IN_PRINCIPAL_PREFIX}${caller}`,
+    };
+  };
+}
+
+export function cacheScopeForAuthMode(
+  tokenStore: TokenStore | undefined
+): ((caller: string) => CacheScope) | undefined {
+  if (!isPerUserAuthMode()) return undefined;
+  if (!tokenStore) throw new Error(`${AUTH_MODE_ENV}=per-user needs the caller token store`);
+  return perUserCacheScopeFor(tokenStore);
 }
 
 export interface HttpServerOptions {
