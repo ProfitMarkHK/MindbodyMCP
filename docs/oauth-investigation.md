@@ -24,8 +24,10 @@ a known client's purchases, visits, schedule, contracts and balances with the sa
 gets, so a hosted server cannot leave per-user access control to Mindbody. A Web client then
 answered the rest the same day: it receives a refresh token, the refresh rotates and keeps the
 staff and site claims, the email is in userinfo only and is not marked verified, and no access-token
-claim carries the v6 staff ID. Still open: whether the refresh token lasts 24 hours (Q5) and what a
-reused one does (Q3). See "Web client, refresh and key-only reads (2026-12-08)".
+claim carries the v6 staff ID. Still open: whether the refresh token lasts 24 hours (Q5), what a
+reused one does (Q3), and whether `sub` survives a refresh (the probe now compares it and prints
+only same/different; no run has reported it yet). See "Web client, refresh and key-only reads
+(2026-12-08)".
 
 This investigation gathers the evidence that
 the [beta deployment model](beta-smoke.md#beta-deployment-model) names as the condition for a hosted,
@@ -253,8 +255,8 @@ probe answers each with one command (see "Operator steps").
 | Q1 | Does a Web client's token response contain a `refresh_token` when `offline_access` is requested? | **yes** (sandbox, 2026-12-08) |
 | Q2 | Does a `refresh_token` grant return a new access token, and a new refresh token (rotation)? | **yes to both: it rotates** (2026-12-08) |
 | Q3 | After a refresh, is the old refresh token accepted or refused on a second use? | not yet measured; held until after Q5, because a reuse may revoke the kept token |
-| Q4 | Do the refreshed token's `UserType` and `SubscriberId` equal the original's? | **yes** (2026-12-08) |
-| Q5 | Is the refresh token still accepted 24 hours later? What lifetime does the response state? | not yet measured; no lifetime is stated beyond `expires_in=3600` for the access token. Due after 2026-12-09T09:15Z |
+| Q4 | Do the refreshed token's `UserType`, `SubscriberId` and `sub` equal the original's? | `UserType` and `SubscriberId`: **yes** (2026-12-08). `sub`: not yet measured; the probe compares it and prints only same/different |
+| Q5 | Is the refresh token still accepted 24 hours later? What lifetime does the response state? | not yet measured; no lifetime is stated beyond `expires_in=3600` for the access token. Due since 2026-12-09T09:15Z; it waits on the operator run |
 | Q6 | Do the access token, id_token or `/connect/userinfo` carry `email` and `email_verified`? Is the email the login name inside `UniqueSubscriberClaim`? | **`email` in userinfo only; no `email_verified` anywhere; the email equals the login name** (2026-12-08) |
 | Q7 | Is the ID inside `UniqueSubscriberClaim` the staff ID in `CreatedBy` of a contact log written with the same token? | **no, and no other access-token claim holds it** (2026-12-08) |
 | Q8 | Does discovery list a revocation endpoint, and which token-endpoint auth methods and grants? | measured, below |
@@ -301,7 +303,8 @@ Readings for #162:
   must save the new one before it uses the new access token.
 - **The token does not name the v6 staff member.** A cache or a token record keyed on "the staff
   ID from the token" has nothing to read; `sub` identifies the login and is the available key.
-  Whether `sub` is stable across a refresh was not compared. Learning the staff ID needs a lookup,
+  The probe now compares `sub` before and after a refresh and prints only same/different, but no
+  run has reported the result yet. Learning the staff ID needs a lookup,
   for example the login's email against the staff list, which is untested.
 - Binding a caller to a login by email is possible only through userinfo, and the email is
   unverified. The sandbox's one known staff login is shared, so its email matches no real caller.
@@ -458,7 +461,8 @@ The probe prints a `Qn` line for each answer.
 
    Read the `Q1` line (refresh token present, lifetimes stated), `Q2` (new access token, rotated
    or not), `Q3` (second use of the old refresh token; if refused and the token rotated, whether
-   the newer one survived), `Q4` (`UserType` and `SubscriberId` before and after) and the three
+   the newer one survived), `Q4` (`UserType` and `SubscriberId` before and after, and `sub` as
+   same/different only) and the three
    `Q6` lines (access token, id_token, userinfo; yes/no only). The run keeps the newest access and
    refresh tokens in the OS secret store. If the token exchange answers `invalid_client`, set
    `MB_OAUTH_CLIENT_AUTH=basic` and start again at step 3.
@@ -483,7 +487,8 @@ The probe prints a `Qn` line for each answer.
 
    The `Q5` line gives the refresh token's age in hours and whether it was accepted, with the
    error code if not, and any lifetime the response states. It also repeats the `Q4` comparison
-   against the sign-in.
+   against the sign-in; the kept entry stores no `sub`, so that comparison reads
+   `sub same: unmeasured` there. The `--code` run in step 4 is the one that compares it.
 7. **Clean up.** `bun run oauth:probe --forget-token` deletes both kept tokens.
 
 Record each answer in the table at the top of this section, with the date.

@@ -15,9 +15,11 @@ import type { TokenStoreContext } from '../scripts/oauth-token-store.ts';
 const jwt = (claims: Record<string, unknown>) => `hdr.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.sig`;
 
 const LOGIN = 'staff.person@example.com';
+const CALLER_SUB = 'caller-sub-9f3c1a';
 const STAFF_CLAIMS = {
   UserType: 'MindbodyAccountStaff',
   SubscriberId: '-99',
+  sub: CALLER_SUB,
   email: LOGIN,
   email_verified: true,
   'https://subscriber.mindbodyonline.com/claims/UniqueSubscriberClaim': `MindbodyStaffLogin:-99:100000018:${LOGIN}`,
@@ -29,7 +31,7 @@ const REFRESH_0 = 'refresh-zero-0000000000000000';
 const REFRESH_1 = 'refresh-one-11111111111111111';
 const REFRESH_2 = 'refresh-two-22222222222222222';
 const CLIENT_SHARED_VALUE = 'web-client-shared-value-xyz';
-const NEVER_PRINTED = [ACCESS_0, ACCESS_1, ACCESS_2, REFRESH_0, REFRESH_1, REFRESH_2, CLIENT_SHARED_VALUE, LOGIN];
+const NEVER_PRINTED = [ACCESS_0, ACCESS_1, ACCESS_2, REFRESH_0, REFRESH_1, REFRESH_2, CLIENT_SHARED_VALUE, LOGIN, CALLER_SUB];
 
 const WEB_CFG = loadConfig({
   MB_OAUTH_CLIENT_ID: 'client-123',
@@ -174,6 +176,19 @@ describe('oauth-probe refresh checks', () => {
     const line = formatClaimComparison('x', { UserType: 'MindbodyAccountStaff', SubscriberId: '-99' }, { UserType: 'MindbodyUniversalConsumer' });
     expect(line).toContain('UserType same: no');
     expect(line).toContain('SubscriberId same: no (-99 -> (absent))');
+  });
+
+  it('compares sub across a refresh as same or different, never printing its value', () => {
+    const other = 'caller-sub-other-7b2e';
+    const same = formatClaimComparison('x', { sub: CALLER_SUB }, { sub: CALLER_SUB });
+    expect(same).toContain('sub same: yes');
+    const different = formatClaimComparison('x', { sub: CALLER_SUB }, { sub: other });
+    expect(different).toContain('sub same: no');
+    for (const line of [same, different]) {
+      expect(line).not.toContain(CALLER_SUB);
+      expect(line).not.toContain(other);
+    }
+    expect(formatClaimComparison('x', {}, { sub: CALLER_SUB })).toContain('sub same: unmeasured');
   });
 
   it('states every lifetime the token response gives and turns a refresh lifetime into an expiry', () => {
