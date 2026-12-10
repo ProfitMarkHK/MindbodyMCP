@@ -100,6 +100,127 @@ function itemSentWithOnlyItsIdOrTipAmount(
   return undefined;
 }
 
+function cartItemPayload(item: CheckoutItem): any {
+  const baseItem: any = {
+    Quantity: item.quantity,
+  };
+
+  const sentItem = itemSentWithOnlyItsIdOrTipAmount(item.item);
+  if (sentItem) baseItem.Item = sentItem;
+
+  if (item.appointmentIds && item.appointmentIds.length > 0) {
+    baseItem.AppointmentIds = item.appointmentIds;
+  }
+
+  if (item.discountAmount !== undefined) {
+    baseItem.DiscountAmount = item.discountAmount;
+  }
+
+  if (item.appointmentBookingRequests) {
+    baseItem.AppointmentBookingRequests = item.appointmentBookingRequests.map((apt) => ({
+      StaffId: apt.staffId,
+      LocationId: apt.locationId,
+      SessionTypeId: apt.sessionTypeId,
+      StartDateTime: apt.startDateTime,
+      Notes: apt.notes,
+    }));
+  }
+
+  return baseItem;
+}
+
+function paymentPayload(payment: CheckoutPayment): any {
+  const basePayment: any = {
+    Type: payment.type,
+    Metadata: {
+      Amount: payment.metadata.amount,
+    },
+  };
+
+  if (payment.metadata.notes) {
+    basePayment.Metadata.Notes = payment.metadata.notes;
+  }
+
+  if (payment.type === 'Custom') {
+    basePayment.Metadata.Id = payment.metadata.id;
+  }
+
+  if (payment.type === 'StoredCard' && payment.metadata.lastFour) {
+    basePayment.Metadata.LastFour = payment.metadata.lastFour;
+  }
+
+  if (payment.type === 'CreditCard') {
+    if (payment.metadata.cardholderName) {
+      basePayment.Metadata.CardholderName = payment.metadata.cardholderName;
+    }
+    if (payment.metadata.billingAddress) {
+      basePayment.Metadata.BillingAddress = payment.metadata.billingAddress;
+      basePayment.Metadata.BillingCity = payment.metadata.billingCity;
+      basePayment.Metadata.BillingState = payment.metadata.billingState;
+      basePayment.Metadata.BillingPostalCode = payment.metadata.billingPostalCode;
+    }
+  }
+
+  return basePayment;
+}
+
+function cartItemSummary(item: any) {
+  return {
+    id: item.Id,
+    name: item.Item?.Name,
+    price: item.Item?.Price,
+    quantity: item.Quantity,
+    discountAmount: item.DiscountAmount,
+    taxRate: item.Item?.TaxRate,
+    total: lineTotalBeforeDiscount(item),
+    ...reconciledAppointmentIds(item.Appointments ?? item.AppointmentIds),
+  };
+}
+
+function cartSummary(cart: any) {
+  return {
+    id: cart.Id,
+    subTotal: cart.SubTotal,
+    taxTotal: cart.TaxTotal,
+    discountTotal: cart.DiscountTotal,
+    grandTotal: cart.GrandTotal,
+    items: (cart.CartItems ?? []).map(cartItemSummary),
+  };
+}
+
+function appointmentSummary(apt: any) {
+  return {
+    id: apt.Id,
+    status: apt.Status,
+    startDateTime: apt.StartDateTime,
+    endDateTime: apt.EndDateTime,
+    notes: apt.Notes,
+  };
+}
+
+function checkoutResult(response: any) {
+  return {
+    success: true,
+    shoppingCart: response.ShoppingCart ? cartSummary(response.ShoppingCart) : undefined,
+    appointments: response.Appointments?.map(appointmentSummary),
+    message: 'Checkout completed successfully',
+  };
+}
+
+async function checkoutRefusal(
+  items: CheckoutItem[],
+  payments: CheckoutPayment[],
+  clientId: string,
+  client: IMindbodyClient,
+  cache: SimpleCache
+): Promise<string | undefined> {
+  return (
+    refusalForCustomPaymentsWithoutId(payments) ??
+    refusalForDiscountsThatCouldRaiseAPrice(items) ??
+    (await refusalUnlessClientOwnsEveryAppointment(items, clientId, client, cache))
+  );
+}
+
 export async function checkoutShoppingCartTool(
   clientId: string,
   items: CheckoutItem[],
@@ -140,78 +261,15 @@ export async function checkoutShoppingCartTool(
   }>;
   message: string;
 }> {
-  const refusal =
-    refusalForCustomPaymentsWithoutId(payments) ??
-    refusalForDiscountsThatCouldRaiseAPrice(items) ??
-    (await refusalUnlessClientOwnsEveryAppointment(items, clientId, client, cache));
+  const refusal = await checkoutRefusal(items, payments, clientId, client, cache);
   if (refusal !== undefined) {
     return { success: false, message: refusal };
   }
 
   try {
-    const cartItems = items.map(item => {
-      const baseItem: any = {
-        Quantity: item.quantity,
-      };
+    const cartItems = items.map(cartItemPayload);
 
-      const sentItem = itemSentWithOnlyItsIdOrTipAmount(item.item);
-      if (sentItem) baseItem.Item = sentItem;
-
-      if (item.appointmentIds && item.appointmentIds.length > 0) {
-        baseItem.AppointmentIds = item.appointmentIds;
-      }
-
-      if (item.discountAmount !== undefined) {
-        baseItem.DiscountAmount = item.discountAmount;
-      }
-
-      if (item.appointmentBookingRequests) {
-        baseItem.AppointmentBookingRequests = item.appointmentBookingRequests.map(apt => ({
-          StaffId: apt.staffId,
-          LocationId: apt.locationId,
-          SessionTypeId: apt.sessionTypeId,
-          StartDateTime: apt.startDateTime,
-          Notes: apt.notes,
-        }));
-      }
-
-      return baseItem;
-    });
-
-    const paymentMethods = payments.map(payment => {
-      const basePayment: any = {
-        Type: payment.type,
-        Metadata: {
-          Amount: payment.metadata.amount,
-        },
-      };
-
-      if (payment.metadata.notes) {
-        basePayment.Metadata.Notes = payment.metadata.notes;
-      }
-
-      if (payment.type === 'Custom') {
-        basePayment.Metadata.Id = payment.metadata.id;
-      }
-
-      if (payment.type === 'StoredCard' && payment.metadata.lastFour) {
-        basePayment.Metadata.LastFour = payment.metadata.lastFour;
-      }
-
-      if (payment.type === 'CreditCard') {
-        if (payment.metadata.cardholderName) {
-          basePayment.Metadata.CardholderName = payment.metadata.cardholderName;
-        }
-        if (payment.metadata.billingAddress) {
-          basePayment.Metadata.BillingAddress = payment.metadata.billingAddress;
-          basePayment.Metadata.BillingCity = payment.metadata.billingCity;
-          basePayment.Metadata.BillingState = payment.metadata.billingState;
-          basePayment.Metadata.BillingPostalCode = payment.metadata.billingPostalCode;
-        }
-      }
-
-      return basePayment;
-    });
+    const paymentMethods = payments.map(paymentPayload);
 
     const response = await client.post<any>('/sale/checkoutshoppingcart', {
       ClientId: clientId,
@@ -224,34 +282,7 @@ export async function checkoutShoppingCartTool(
       ...(test ? { Test: true } : {}),
     });
 
-    const resultWithoutSaleId = {
-      success: true,
-      shoppingCart: response.ShoppingCart ? {
-        id: response.ShoppingCart.Id,
-        subTotal: response.ShoppingCart.SubTotal,
-        taxTotal: response.ShoppingCart.TaxTotal,
-        discountTotal: response.ShoppingCart.DiscountTotal,
-        grandTotal: response.ShoppingCart.GrandTotal,
-        items: (response.ShoppingCart.CartItems ?? []).map((item: any) => ({
-          id: item.Id,
-          name: item.Item?.Name,
-          price: item.Item?.Price,
-          quantity: item.Quantity,
-          discountAmount: item.DiscountAmount,
-          taxRate: item.Item?.TaxRate,
-          total: lineTotalBeforeDiscount(item),
-          ...reconciledAppointmentIds(item.Appointments ?? item.AppointmentIds),
-        })),
-      } : undefined,
-      appointments: response.Appointments?.map((apt: any) => ({
-        id: apt.Id,
-        status: apt.Status,
-        startDateTime: apt.StartDateTime,
-        endDateTime: apt.EndDateTime,
-        notes: apt.Notes,
-      })),
-      message: 'Checkout completed successfully',
-    };
+    const resultWithoutSaleId = checkoutResult(response);
     return test ? dryRunResultWithPaymentsCheckedLocally(resultWithoutSaleId, payments) : resultWithoutSaleId;
   } catch (error: unknown) {
     return {

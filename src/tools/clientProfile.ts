@@ -157,6 +157,31 @@ export async function addClientTool(
   }
 }
 
+type ClientUpdates = Parameters<typeof updateClientTool>[1];
+
+const CLIENT_UPDATE_FIELDS: ReadonlyArray<readonly [keyof ClientUpdates, string]> = [
+  ['firstName', 'FirstName'],
+  ['lastName', 'LastName'],
+  ['email', 'Email'],
+  ['mobilePhone', 'MobilePhone'],
+  ['birthDate', 'BirthDate'],
+  ['addressLine1', 'AddressLine1'],
+  ['city', 'City'],
+  ['state', 'State'],
+  ['postalCode', 'PostalCode'],
+  ['emergencyContactName', 'EmergencyContactInfoName'],
+  ['emergencyContactPhone', 'EmergencyContactInfoPhone'],
+];
+
+function clientUpdatePayload(updates: ClientUpdates): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  for (const [from, to] of CLIENT_UPDATE_FIELDS) {
+    if (updates[from]) payload[to] = updates[from];
+  }
+  if (updates.sendAccountEmails !== undefined) payload.SendAccountEmails = updates.sendAccountEmails;
+  return payload;
+}
+
 export async function updateClientTool(
   clientId: string,
   updates: {
@@ -187,20 +212,8 @@ export async function updateClientTool(
   try {
     const updateData: Record<string, unknown> = {
       Id: clientId,
+      ...clientUpdatePayload(updates),
     };
-
-    if (updates.firstName) updateData.FirstName = updates.firstName;
-    if (updates.lastName) updateData.LastName = updates.lastName;
-    if (updates.email) updateData.Email = updates.email;
-    if (updates.mobilePhone) updateData.MobilePhone = updates.mobilePhone;
-    if (updates.birthDate) updateData.BirthDate = updates.birthDate;
-    if (updates.addressLine1) updateData.AddressLine1 = updates.addressLine1;
-    if (updates.city) updateData.City = updates.city;
-    if (updates.state) updateData.State = updates.state;
-    if (updates.postalCode) updateData.PostalCode = updates.postalCode;
-    if (updates.emergencyContactName) updateData.EmergencyContactInfoName = updates.emergencyContactName;
-    if (updates.emergencyContactPhone) updateData.EmergencyContactInfoPhone = updates.emergencyContactPhone;
-    if (updates.sendAccountEmails !== undefined) updateData.SendAccountEmails = updates.sendAccountEmails;
 
     const response = await client.post<UpdateClientResponse>('/client/updateclient', {
       Client: updateData,

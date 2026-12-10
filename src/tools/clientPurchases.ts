@@ -52,6 +52,17 @@ function toPurchase(r: ClientPurchaseRecord, saleTime: (stamp: string | undefine
   };
 }
 
+async function purchaseDateRange(
+  options: GetClientPurchasesOptions,
+  client: IMindbodyClient,
+  cache: SimpleCache,
+  now: Date
+): Promise<{ start: string; end: string }> {
+  if (options.startDate && options.endDate) return { start: options.startDate, end: options.endDate };
+  const defaults = await defaultDateRange(-CLIENT_PURCHASES_DEFAULT_DAYS, client, cache, now);
+  return { start: options.startDate || defaults.start, end: options.endDate || defaults.end };
+}
+
 export async function getClientPurchasesTool(
   clientId: string,
   options: GetClientPurchasesOptions = {},
@@ -62,12 +73,7 @@ export async function getClientPurchasesTool(
   if (!clientId || typeof clientId !== 'string') {
     throw new Error('getClientPurchases needs a clientId');
   }
-  let { startDate: start, endDate: end } = options;
-  if (!start || !end) {
-    const defaults = await defaultDateRange(-CLIENT_PURCHASES_DEFAULT_DAYS, client, cache, now);
-    start = start || defaults.start;
-    end = end || defaults.end;
-  }
+  const { start, end } = await purchaseDateRange(options, client, cache, now);
 
   const params: Record<string, unknown> = {
     ClientId: clientId,

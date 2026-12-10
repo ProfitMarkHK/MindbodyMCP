@@ -5,6 +5,8 @@ import {
   PricingMapError,
   savePricingMap,
   STYLIST_TIERS,
+  type PricingMap,
+  type PricingMapState,
   type StylistTier,
 } from '../utils/pricingMap.js';
 import { configuredSiteId } from '../utils/siteTime.js';
@@ -50,6 +52,59 @@ export async function getSessionTypePricingOptionsTool(
   };
 }
 
+function assertPositiveInteger(value: number, message: string): void {
+  if (!Number.isInteger(value) || value <= 0) throw new PricingMapError(message);
+}
+
+function assertTier(tier: StylistTier): void {
+  if (!(STYLIST_TIERS as readonly string[]).includes(tier)) {
+    throw new PricingMapError(`tier must be one of ${STYLIST_TIERS.join(', ')}`);
+  }
+}
+
+function requiredSiteId(): string {
+  const siteId = configuredSiteId();
+  if (siteId === undefined) throw new PricingMapError('MINDBODY_SITE_ID must be set before pricing maps can be written');
+  return siteId;
+}
+
+function assertWritableState(state: PricingMapState): void {
+  if (state.status === 'invalid') throw new PricingMapError(`pricing map is invalid: ${state.reason}`);
+  if (state.status === 'absent' && state.file === undefined) {
+    throw new PricingMapError('MINDBODY_PRICING_MAP_DIR is not set; cannot save the pricing map');
+  }
+}
+
+async function serviceNameFor(
+  serviceId: number,
+  sessionTypeId: number,
+  locationId: number | undefined,
+  client: IMindbodyClient
+): Promise<string> {
+  const { services } = await getServicesTool(undefined, [sessionTypeId], locationId, undefined, false, client);
+  const hit = services.find((s) => s.id === serviceId);
+  if (!hit) throw new PricingMapError(`service ${serviceId} is not offered for session type ${sessionTypeId}`);
+  if (!singleVisit([hit]).length) {
+    throw new PricingMapError(`service ${serviceId} is a pack (count ${hit.count}); map single-visit options only`);
+  }
+  return hit.name;
+}
+
+function withSessionTypeService(
+  base: PricingMap,
+  key: string,
+  tier: StylistTier,
+  serviceId: number | null
+): PricingMap {
+  const next = { ...base, sessionTypeServices: { ...base.sessionTypeServices } };
+  const entry = { ...next.sessionTypeServices[key] };
+  if (serviceId === null) delete entry[tier];
+  else entry[tier] = serviceId;
+  if (Object.keys(entry).length === 0) delete next.sessionTypeServices[key];
+  else next.sessionTypeServices[key] = entry;
+  return next;
+}
+
 export async function setSessionTypeServiceTool(
   sessionTypeId: number,
   tier: StylistTier,
@@ -57,46 +112,22 @@ export async function setSessionTypeServiceTool(
   locationId?: number,
   client: IMindbodyClient = mindbodyClient
 ) {
-  if (!Number.isInteger(sessionTypeId) || sessionTypeId <= 0) {
-    throw new PricingMapError('sessionTypeId must be a positive integer');
-  }
-  if (!(STYLIST_TIERS as readonly string[]).includes(tier)) {
-    throw new PricingMapError(`tier must be one of ${STYLIST_TIERS.join(', ')}`);
-  }
-  if (serviceId !== null && (!Number.isInteger(serviceId) || serviceId <= 0)) {
-    throw new PricingMapError('serviceId must be a positive integer, or null to clear');
-  }
-  const siteId = configuredSiteId();
-  if (siteId === undefined) throw new PricingMapError('MINDBODY_SITE_ID must be set before pricing maps can be written');
+  assertPositiveInteger(sessionTypeId, 'sessionTypeId must be a positive integer');
+  assertTier(tier);
+  if (serviceId !== null) assertPositiveInteger(serviceId, 'serviceId must be a positive integer, or null to clear');
+  const siteId = requiredSiteId();
 
-  let serviceName: string | null = null;
-  if (serviceId !== null) {
-    const { services } = await getServicesTool(undefined, [sessionTypeId], locationId, undefined, false, client);
-    const hit = services.find((s) => s.id === serviceId);
-    if (!hit) throw new PricingMapError(`service ${serviceId} is not offered for session type ${sessionTypeId}`);
-    if (!singleVisit([hit]).length) {
-      throw new PricingMapError(`service ${serviceId} is a pack (count ${hit.count}); map single-visit options only`);
-    }
-    serviceName = hit.name;
-  }
+  const serviceName = serviceId === null ? null : await serviceNameFor(serviceId, sessionTypeId, locationId, client);
 
   const state = await loadPricingMap(siteId);
-  if (state.status === 'invalid') throw new PricingMapError(`pricing map is invalid: ${state.reason}`);
-  if (state.status === 'absent' && state.file === undefined) {
-    throw new PricingMapError('MINDBODY_PRICING_MAP_DIR is not set; cannot save the pricing map');
-  }
+  assertWritableState(state);
 
   const base = state.status === 'ok' ? state.map : emptyPricingMap(siteId);
   const expected = state.status === 'ok' ? state.mapVersion : 'absent';
   const key = String(sessionTypeId);
   const oldServiceId = base.sessionTypeServices[key]?.[tier] ?? null;
 
-  const next = { ...base, sessionTypeServices: { ...base.sessionTypeServices } };
-  const entry = { ...next.sessionTypeServices[key] };
-  if (serviceId === null) delete entry[tier];
-  else entry[tier] = serviceId;
-  if (Object.keys(entry).length === 0) delete next.sessionTypeServices[key];
-  else next.sessionTypeServices[key] = entry;
+  const next = withSessionTypeService(base, key, tier, serviceId);
 
   const { mapVersion } = await savePricingMap(siteId, next, expected, [
     { kind: 'sessionType', key, tier, old: oldServiceId, new: serviceId },
@@ -118,12 +149,8 @@ export async function resolveCheckoutServiceTool(
   locationId?: number,
   client: IMindbodyClient = mindbodyClient
 ) {
-  if (!Number.isInteger(staffId) || staffId <= 0) {
-    throw new PricingMapError('staffId must be a positive integer');
-  }
-  if (!Number.isInteger(sessionTypeId) || sessionTypeId <= 0) {
-    throw new PricingMapError('sessionTypeId must be a positive integer');
-  }
+  assertPositiveInteger(staffId, 'staffId must be a positive integer');
+  assertPositiveInteger(sessionTypeId, 'sessionTypeId must be a positive integer');
   const state = await loadPricingMap();
   if (state.status !== 'ok') {
     return { status: state.status === 'absent' ? 'map_absent' : 'map_invalid', reason: state.reason };
