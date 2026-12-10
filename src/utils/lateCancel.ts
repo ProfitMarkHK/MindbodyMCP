@@ -40,41 +40,67 @@ function describeEntry(entry: unknown): string {
   return text.length > 120 ? `${text.slice(0, 117)}...` : text;
 }
 
+function unknownRuleKey(record: Record<string, unknown>): string | undefined {
+  return Object.keys(record).find((key) => key !== 'hours' && !(RULE_ID_KEYS as readonly string[]).includes(key));
+}
+
+function parseRulesJson(raw: string): { value: unknown } | { error: string } {
+  try {
+    return { value: JSON.parse(raw) };
+  } catch (error: unknown) {
+    return invalid(`not valid JSON (${error instanceof Error ? error.message : String(error)})`);
+  }
+}
+
+function parseRuleIds(record: Record<string, unknown>, at: string): { ruleIds: LateCancelContext } | { error: string } {
+  const ruleIds: LateCancelContext = {};
+  for (const key of RULE_ID_KEYS) {
+    if (!(key in record)) continue;
+    const id = record[key];
+    if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
+      return invalid(`${at} needs "${key}" as a positive integer`);
+    }
+    ruleIds[key] = id;
+  }
+  if (!RULE_ID_KEYS.some((key) => ruleIds[key] !== undefined)) {
+    return invalid(
+      `${at} names no ${RULE_ID_KEYS.join(', ')}; a rule with no id would match everything, use ${LATE_CANCEL_WINDOW_ENV} instead`
+    );
+  }
+  return { ruleIds };
+}
+
+function parseRule(entry: unknown, i: number): { rule: LateCancelRule } | { error: string } {
+  const at = `rule ${i} ${describeEntry(entry)}`;
+  if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return invalid(`${at} is not an object`);
+  const record = entry as Record<string, unknown>;
+  const unknownKey = unknownRuleKey(record);
+  if (unknownKey) {
+    return invalid(`${at} has unknown key "${unknownKey}" (allowed: ${RULE_ID_KEYS.join(', ')}, hours)`);
+  }
+  const hours = record.hours;
+  if (typeof hours !== 'number' || !Number.isFinite(hours) || hours <= 0) {
+    return invalid(`${at} needs "hours" as a positive number`);
+  }
+  const ids = parseRuleIds(record, at);
+  if ('error' in ids) return ids;
+  return { rule: { hours, ...ids.ruleIds } };
+}
+
 export function lateCancelConfig(env: NodeJS.ProcessEnv = process.env): { config: LateCancelConfig } | { error: string } {
   const defaultHours = lateCancelWindowHours(env);
   const raw = env[LATE_CANCEL_RULES_ENV]?.trim();
   if (!raw) return { config: { rules: [], defaultHours } };
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error: unknown) {
-    return invalid(`not valid JSON (${error instanceof Error ? error.message : String(error)})`);
-  }
-  if (!Array.isArray(parsed)) return invalid('it must be a JSON array of rules');
+  const parsed = parseRulesJson(raw);
+  if ('error' in parsed) return parsed;
+  if (!Array.isArray(parsed.value)) return invalid('it must be a JSON array of rules');
 
   const rules: LateCancelRule[] = [];
-  for (const [i, entry] of parsed.entries()) {
-    const at = `rule ${i} ${describeEntry(entry)}`;
-    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return invalid(`${at} is not an object`);
-    const record = entry as Record<string, unknown>;
-    const unknownKey = Object.keys(record).find((key) => key !== 'hours' && !(RULE_ID_KEYS as readonly string[]).includes(key));
-    if (unknownKey) return invalid(`${at} has unknown key "${unknownKey}" (allowed: ${RULE_ID_KEYS.join(', ')}, hours)`);
-    const hours = record.hours;
-    if (typeof hours !== 'number' || !Number.isFinite(hours) || hours <= 0) {
-      return invalid(`${at} needs "hours" as a positive number`);
-    }
-    const rule: LateCancelRule = { hours };
-    for (const key of RULE_ID_KEYS) {
-      if (!(key in record)) continue;
-      const id = record[key];
-      if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) return invalid(`${at} needs "${key}" as a positive integer`);
-      rule[key] = id;
-    }
-    if (!RULE_ID_KEYS.some((key) => rule[key] !== undefined)) {
-      return invalid(`${at} names no ${RULE_ID_KEYS.join(', ')}; a rule with no id would match everything, use ${LATE_CANCEL_WINDOW_ENV} instead`);
-    }
-    rules.push(rule);
+  for (const [i, entry] of parsed.value.entries()) {
+    const rule = parseRule(entry, i);
+    if ('error' in rule) return rule;
+    rules.push(rule.rule);
   }
   return { config: { rules, defaultHours } };
 }

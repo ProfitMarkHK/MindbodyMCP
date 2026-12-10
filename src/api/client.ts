@@ -164,6 +164,138 @@ function paginationCount(value: unknown): number | undefined {
   return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : undefined;
 }
 
+interface PagingState {
+  offset: number;
+  totalResults: number | undefined;
+  effectivePageSize: number | undefined;
+  seen: Set<string>;
+  previousPage: Set<string>;
+}
+
+function assertPageBudget(
+  page: number,
+  url: string,
+  pageSize: number,
+  fetched: number,
+  totalResults: number | undefined
+): void {
+  if (page < MAX_PAGES) return;
+  const of = totalResults === undefined ? '' : ` of TotalResults=${totalResults}`;
+  throw new Error(
+    `fetchAllPages: GET ${url} exceeded MAX_PAGES=${MAX_PAGES} ` +
+      `(${fetched} items fetched${of} at Limit=${pageSize}); refusing to return a truncated result`
+  );
+}
+
+function assertNotTruncatedBeforeEmptyPage(
+  url: string,
+  offset: number,
+  fetched: number,
+  promised: number | undefined
+): void {
+  if (promised === undefined || fetched >= promised) return;
+  throw new Error(
+    `fetchAllPages: GET ${url} returned an empty page at Offset=${offset} ` +
+      `(${fetched} items fetched of TotalResults=${promised}); refusing to return a truncated result`
+  );
+}
+
+function assertOffsetNotIgnored(
+  url: string,
+  offset: number,
+  rows: string[],
+  paging: PagingState,
+  fetched: number
+): void {
+  if (!serverIgnoresOffset(rows, paging.seen, paging.previousPage)) return;
+  throw new Error(
+    `fetchAllPages: GET ${url} returned a page at Offset=${offset} whose ${rows.length} row(s) were all received ` +
+      `already; the server appears to ignore Offset (${fetched} items fetched before the repeat)`
+  );
+}
+
+function assertTotalConsistent(
+  url: string,
+  offset: number,
+  fetchedAfterPage: number,
+  totalResults: number | undefined
+): void {
+  if (totalResults === undefined || fetchedAfterPage <= totalResults) return;
+  throw new Error(
+    `fetchAllPages: GET ${url} returned ${fetchedAfterPage} rows by Offset=${offset} ` +
+      `but reports TotalResults=${totalResults}; the response is inconsistent, refusing to return it`
+  );
+}
+
+function effectivePageSizeOf(pagination: { RequestedLimit?: unknown } | undefined, rowsOnPage: number): number {
+  const requestedLimit = paginationCount(pagination?.RequestedLimit);
+  return requestedLimit !== undefined && requestedLimit > 0
+    ? Math.min(requestedLimit, rowsOnPage)
+    : rowsOnPage;
+}
+
+type PageOutcome = 'continue' | 'done';
+
+function assertPageSize(pageSize: number): void {
+  if (Number.isInteger(pageSize) && pageSize >= 1) return;
+  throw new RangeError(`fetchAllPages: pageSize must be a positive integer, got ${pageSize}`);
+}
+
+function keysOf(listKeys: string | string[]): string[] {
+  return Array.isArray(listKeys) ? listKeys : [listKeys];
+}
+
+function pageItemsOf<T>(response: any, keys: string[]): T[] {
+  return keys.flatMap((key) => (Array.isArray(response?.[key]) ? response[key] : []));
+}
+
+function nextPageOutcome(
+  paging: PagingState,
+  pagination: unknown,
+  rowsOnPage: number,
+  fetched: number
+): PageOutcome {
+  if (paging.totalResults !== undefined) {
+    return fetched === paging.totalResults ? 'done' : 'continue';
+  }
+  paging.effectivePageSize ??= effectivePageSizeOf(pagination, rowsOnPage);
+  return rowsOnPage < paging.effectivePageSize ? 'done' : 'continue';
+}
+
+function collectPage<T>(
+  response: any,
+  url: string,
+  keys: string[],
+  ignoreTotalResults: boolean | undefined,
+  paging: PagingState,
+  items: T[]
+): PageOutcome {
+  const pageItems = pageItemsOf<T>(response, keys);
+  const pagination = response?.PaginationResponse;
+  const reportedTotal = ignoreTotalResults ? undefined : paginationCount(pagination?.TotalResults);
+
+  if (pageItems.length === 0) {
+    assertNotTruncatedBeforeEmptyPage(url, paging.offset, items.length, paging.totalResults ?? reportedTotal);
+    return 'done';
+  }
+
+  if (reportedTotal !== undefined) {
+    paging.totalResults = reportedTotal;
+  }
+
+  const rows = pageItems.map((item) => JSON.stringify(item));
+  assertOffsetNotIgnored(url, paging.offset, rows, paging, items.length);
+  rows.forEach((row) => paging.seen.add(row));
+  paging.previousPage = new Set(rows);
+
+  assertTotalConsistent(url, paging.offset, items.length + pageItems.length, paging.totalResults);
+
+  items.push(...pageItems);
+  paging.offset += pageItems.length;
+
+  return nextPageOutcome(paging, pagination, pageItems.length, items.length);
+}
+
 export async function fetchAllPages<T>(
   client: IMindbodyClient,
   url: PagedGetPath,
@@ -172,94 +304,34 @@ export async function fetchAllPages<T>(
   pageSize: number = DEFAULT_PAGE_SIZE,
   options: FetchAllPagesOptions = {}
 ): Promise<{ items: T[]; totalResults: number }> {
-  if (!Number.isInteger(pageSize) || pageSize < 1) {
-    throw new RangeError(`fetchAllPages: pageSize must be a positive integer, got ${pageSize}`);
-  }
+  assertPageSize(pageSize);
 
   const items: T[] = [];
-  const keys = Array.isArray(listKeys) ? listKeys : [listKeys];
-  let offset = 0;
-  let totalResults: number | undefined;
-  let effectivePageSize: number | undefined;
-  const seen = new Set<string>();
-  let previousPage = new Set<string>();
+  const keys = keysOf(listKeys);
+  const paging: PagingState = {
+    offset: 0,
+    totalResults: undefined,
+    effectivePageSize: undefined,
+    seen: new Set<string>(),
+    previousPage: new Set<string>(),
+  };
 
   for (let page = 0; ; page += 1) {
-    if (page >= MAX_PAGES) {
-      const of = totalResults === undefined ? '' : ` of TotalResults=${totalResults}`;
-      throw new Error(
-        `fetchAllPages: GET ${url} exceeded MAX_PAGES=${MAX_PAGES} ` +
-          `(${items.length} items fetched${of} at Limit=${pageSize}); refusing to return a truncated result`
-      );
-    }
+    assertPageBudget(page, url, pageSize, items.length, paging.totalResults);
 
     const response = await client.get<any>(url, {
       params: {
         ...params,
         Limit: pageSize,
-        Offset: offset,
+        Offset: paging.offset,
       },
     });
     options.onPage?.(response);
 
-    const pageItems: T[] = keys.flatMap((key) => (Array.isArray(response?.[key]) ? response[key] : []));
-    const pagination = response?.PaginationResponse;
-    const reportedTotal = options.ignoreTotalResults ? undefined : paginationCount(pagination?.TotalResults);
-
-    if (pageItems.length === 0) {
-      const totalPromisedByPagesWithRows = totalResults;
-      const promised = totalPromisedByPagesWithRows ?? reportedTotal;
-      if (promised !== undefined && items.length < promised) {
-        throw new Error(
-          `fetchAllPages: GET ${url} returned an empty page at Offset=${offset} ` +
-            `(${items.length} items fetched of TotalResults=${promised}); refusing to return a truncated result`
-        );
-      }
-      break;
-    }
-
-    if (reportedTotal !== undefined) {
-      totalResults = reportedTotal;
-    }
-
-    const rows = pageItems.map((item) => JSON.stringify(item));
-    if (serverIgnoresOffset(rows, seen, previousPage)) {
-      throw new Error(
-        `fetchAllPages: GET ${url} returned a page at Offset=${offset} whose ${rows.length} row(s) were all received ` +
-          `already; the server appears to ignore Offset (${items.length} items fetched before the repeat)`
-      );
-    }
-    rows.forEach((row) => seen.add(row));
-    previousPage = new Set(rows);
-
-    if (totalResults !== undefined && items.length + pageItems.length > totalResults) {
-      throw new Error(
-        `fetchAllPages: GET ${url} returned ${items.length + pageItems.length} rows by Offset=${offset} ` +
-          `but reports TotalResults=${totalResults}; the response is inconsistent, refusing to return it`
-      );
-    }
-
-    items.push(...pageItems);
-    offset += pageItems.length;
-
-    if (totalResults !== undefined) {
-      if (items.length === totalResults) break;
-      continue;
-    }
-
-    if (effectivePageSize === undefined) {
-      const requestedLimit = paginationCount(pagination?.RequestedLimit);
-      effectivePageSize =
-        requestedLimit !== undefined && requestedLimit > 0
-          ? Math.min(requestedLimit, pageItems.length)
-          : pageItems.length;
-    }
-    if (pageItems.length < effectivePageSize) {
-      break;
-    }
+    if (collectPage<T>(response, url, keys, options.ignoreTotalResults, paging, items) === 'done') break;
   }
 
-  return { items, totalResults: totalResults ?? items.length };
+  return { items, totalResults: paging.totalResults ?? items.length };
 }
 
 function serverIgnoresOffset(

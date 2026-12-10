@@ -31,6 +31,20 @@ function siteIdHeader(): Record<string, string> {
   return siteId ? { SiteId: siteId } : {};
 }
 
+function tokenExpiry(expires: IsoInstant | undefined): Date {
+  if (!expires) return new Date(Date.now() + FALLBACK_TOKEN_LIFETIME_MS);
+  return new Date(new Date(expires).getTime() - EXPIRY_SAFETY_MARGIN_MS);
+}
+
+function tokenErrorMessage(error: unknown): string {
+  const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+  const mindbodyMessage = axios.isAxiosError(error) ? error.response?.data?.Error?.Message : undefined;
+  const message = typeof mindbodyMessage === 'string' && mindbodyMessage.trim() !== ''
+    ? mindbodyMessage
+    : errorMessage(error);
+  return `Mindbody user token request failed (${status ?? 'no status'}): ${message}`;
+}
+
 class MindbodyAuth {
   private userToken: UserToken | null = null;
   private issueSharedByConcurrentCallers: Promise<string> | null = null;
@@ -78,23 +92,14 @@ class MindbodyAuth {
         }
       );
 
-      const expiresAt = response.data.Expires
-        ? new Date(new Date(response.data.Expires).getTime() - EXPIRY_SAFETY_MARGIN_MS)
-        : new Date(Date.now() + FALLBACK_TOKEN_LIFETIME_MS);
-
       this.userToken = {
         token: response.data.AccessToken,
-        expiresAt,
+        expiresAt: tokenExpiry(response.data.Expires),
       };
 
       return this.userToken.token;
     } catch (error: unknown) {
-      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
-      const mindbodyMessage = axios.isAxiosError(error) ? error.response?.data?.Error?.Message : undefined;
-      const message = typeof mindbodyMessage === 'string' && mindbodyMessage.trim() !== ''
-        ? mindbodyMessage
-        : errorMessage(error);
-      throw new MindbodyAuthError(`Mindbody user token request failed (${status ?? 'no status'}): ${message}`);
+      throw new MindbodyAuthError(tokenErrorMessage(error));
     }
   }
 
