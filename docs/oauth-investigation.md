@@ -24,10 +24,11 @@ a known client's purchases, visits, schedule, contracts and balances with the sa
 gets, so a hosted server cannot leave per-user access control to Mindbody. A Web client then
 answered the rest the same day: it receives a refresh token, the refresh rotates and keeps the
 staff and site claims, the email is in userinfo only and is not marked verified, and no access-token
-claim carries the v6 staff ID. Still open: whether the refresh token lasts 24 hours (Q5), what a
-reused one does (Q3), and whether `sub` survives a refresh (the probe now compares it and prints
-only same/different; no run has reported it yet). See "Web client, refresh and key-only reads
-(2026-12-08)".
+claim carries the v6 staff ID. **Update 2026-12-10:** the kept refresh token was accepted 27.2 hours
+after its last rotation (Q5: yes), rotating again and unlocking client data. Still open: what a
+reused refresh token does (Q3), and whether `sub` survives a refresh (the probe compares it and
+prints only same/different, and only a sign-in run can report it). See "Web client, refresh and
+key-only reads (2026-12-08)".
 
 This investigation gathers the evidence that
 the [beta deployment model](beta-smoke.md#beta-deployment-model) names as the condition for a hosted,
@@ -256,19 +257,22 @@ probe answers each with one command (see "Operator steps").
 | Q2 | Does a `refresh_token` grant return a new access token, and a new refresh token (rotation)? | **yes to both: it rotates** (2026-12-08) |
 | Q3 | After a refresh, is the old refresh token accepted or refused on a second use? | not yet measured; held until after Q5, because a reuse may revoke the kept token |
 | Q4 | Do the refreshed token's `UserType`, `SubscriberId` and `sub` equal the original's? | `UserType` and `SubscriberId`: **yes** (2026-12-08). `sub`: not yet measured; the probe compares it and prints only same/different |
-| Q5 | Is the refresh token still accepted 24 hours later? What lifetime does the response state? | not yet measured; no lifetime is stated beyond `expires_in=3600` for the access token. The kept token was last rotated at 2026-12-09T09:30Z, so its 24-hour mark is 2026-12-10T09:30Z. A 2026-12-10 attempt was refused with `invalid_client` (client authentication), which does not answer Q5 |
+| Q5 | Is the refresh token still accepted 24 hours later? What lifetime does the response state? | **yes: accepted 27.2 hours after its last rotation** (sandbox, 2026-12-10); no lifetime is stated beyond `expires_in=3600` for the access token |
 | Q6 | Do the access token, id_token or `/connect/userinfo` carry `email` and `email_verified`? Is the email the login name inside `UniqueSubscriberClaim`? | **`email` in userinfo only; no `email_verified` anywhere; the email equals the login name** (2026-12-08) |
 | Q7 | Is the ID inside `UniqueSubscriberClaim` the staff ID in `CreatedBy` of a contact log written with the same token? | **no, and no other access-token claim holds it** (2026-12-08) |
 | Q8 | Does discovery list a revocation endpoint, and which token-endpoint auth methods and grants? | measured, below |
 | Q9 | Which GET endpoints the server calls answer with data to the API key alone? | measured on the sandbox, below |
 
-The 2026-12-10 attempt did not answer Q5. The kept token was 17.5 hours old, because a refresh at
-2026-12-09T09:30Z had rotated it, and the request was refused with `invalid_client`. That error is
-a client-authentication failure, not a refusal of the refresh token: the shell had no
-`MB_OAUTH_CLIENT_TYPE`, so the probe defaulted to a native client and sent no secret for a Web
-client. The run printed no token value and saved nothing. A successful refresh restarts the
-24-hour clock, so the next attempt waits for 2026-12-10T09:30Z; the launcher now infers the Web
-client type from the configured secret.
+**Q5 was answered on 2026-12-10.** An earlier attempt that day did not: the kept token was 17.5
+hours old then, because a refresh at 2026-12-09T09:30Z had rotated it, and the request was refused
+with `invalid_client`. That error is a client-authentication failure, not a refusal of the refresh
+token: the shell had no `MB_OAUTH_CLIENT_TYPE`, so the probe defaulted to a native client and sent
+no secret for a Web client. The launcher now infers the Web type from the configured secret, and a
+later run, 27.2 hours after the rotation, answered `HTTP 200 accepted`: the refresh token outlives
+a day, it rotated again, `UserType` and `SubscriberId` were unchanged, and the new access token read
+`/client/clients` with `TotalResults` 4513. No lifetime is stated for the refresh token. A
+successful refresh restarts the clock, so the kept entry is fresh again. Each run printed no token
+value.
 
 ### Q1 to Q7: Web client sign-in (sandbox, measured 2026-12-08)
 
@@ -307,8 +311,10 @@ then compared with it: none equals or contains it. The userinfo answer was not c
 
 Readings for #162:
 
-- Renewal is possible with a Web client, subject to Q5. Because the refresh token rotates, a store
-  must save the new one before it uses the new access token.
+- Renewal is possible with a Web client: the refresh token was accepted 27.2 hours after its last
+  rotation (Q5, 2026-12-10), with no lifetime stated for it. Because the refresh token rotates, a
+  store must save the new one before it uses the new access token. What a reused old token does is
+  still open (Q3).
 - **The token does not name the v6 staff member.** A cache or a token record keyed on "the staff
   ID from the token" has nothing to read; `sub` identifies the login and is the available key.
   The probe now compares `sub` before and after a refresh and prints only same/different, but no
@@ -490,7 +496,8 @@ The probe prints a `Qn` line for each answer.
    access token has expired, run `bun run oauth:probe --refresh-stored` first. That rotates the
    kept refresh token, so the 24-hour clock in step 6 restarts from that run.
 6. **Q5, 24 hours later.** At least 24 hours after the last run that kept a refresh token, with no
-   refresh in between:
+   refresh in between (answered 2026-12-10: accepted at 27.2 hours; a rerun repeats the check and
+   rotates the token again):
 
    ```bash
    bun run oauth:probe --refresh-stored
@@ -511,8 +518,9 @@ Record each answer in the table at the top of this section, with the date.
 2. ~~**Prove attribution.**~~ Done on production 2026-12-04 with contact logs (see "Attribution
    test"). Formula notes cannot show it: they name the appointment's staff member.
 3. **Give the Web OAuth client a real HTTPS callback** for hosted use. The client exists and gets a
-   refresh token on the sandbox (2026-12-08, above); it still redirects to a public test page. Open:
-   Q5 (24-hour lifetime), Q3 (reuse), and the same flow on production. A hosted callback is an
+   refresh token on the sandbox (2026-12-08, above); it still redirects to a public test page. Q5 is
+   answered (a token 27.2 hours old was accepted, 2026-12-10). Open: Q3 (reuse), `sub` across a
+   refresh, and the same flow on production. A hosted callback is an
    infrastructure change, which the beta deployment model rules out until an operator approves a hosted channel.
 4. Decide the token-store design (encrypted, per-user, refresh under a per-user lock). Refresh tokens
    belong in a secret store, never in this repo.
