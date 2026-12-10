@@ -118,20 +118,99 @@ its output so the side effect is never a surprise.
 | 1 | All tests pass | applies | `bun test` — every test passes, 0 failing, exits **0**. (Deliberately no test/file count here: it went stale on nearly every change, so read it from the run.) `bunfig.toml` sets `[test] root = "./tests"`, so discovery never walks nested worktrees or scratch checkouts in the repo root (Bun ignores `.gitignore` for discovery) — see gate 1 below. It also sets `[test] coverageThreshold = 0.10`, read by Bun 1.4.0 as a **fraction** (0.0–1.0) enforced **per file against both % Funcs and % Lines**, not against the aggregate row; the worst file is `src/api/auth.ts` at 16.67% funcs / 11.25% lines. **Read the units before changing that number** — see gate 1 below. |
 | 2 | End-to-end / acceptance tests pass | applies | `bun test tests/e2e-mcp-server.test.ts` — 0 failing, ~2s. Spawns the real `src/index.ts` as a STDIO subprocess, speaks real MCP JSON-RPC (`initialize`, `tools/list`, `tools/call`) to it over stdin/stdout, and points it at a local stub Mindbody API via `MINDBODY_API_URL`. Run by the runner as part of Gate 1's single `bun test` invocation; see Gate 2 below. |
 | 3 | Linters / formatters / static analysis pass (incl. complexity ≤ 10, tests excluded) | **partial** | `bun run lint` (`oxlint --deny-warnings src tests scripts`) — exits 0. `.oxlintrc.json` keeps oxlint's default plugins and rules and adds `import/no-cycle`, so a module that imports its own barrel (for example `clientProfile.ts` importing `clientManagement.ts`, which re-exports it) fails the gate. Run by the runner and by CI. No formatter and no complexity budget yet: see 3a and 3b below. |
-| 4 | New code covered by non-trivial tests | applies | manual review — the change's tests must exercise real logic paths, assert on outputs or state, and cover error paths, not just "returns without error". |
+| 4 | New code covered by non-trivial tests | applies | manual review against [good-tests.md](good-tests.md) — the change's tests must exercise real logic paths, assert on outputs or state, and cover error paths, not just "returns without error". An assertion may depend on the implementation only in one of the four forms that reference lists. See Gate 4 below. |
+| 4b | Implemented state transitions are covered | applies | manual review against [good-tests.md](good-tests.md) — enumerate the state the changed code retains across calls and enter every implemented transition with a test, or state why it is unreachable. See Gate 4b below. |
 | 5 | Documentation updated | applies | manual review — `README.md`, `Claude.md`, `AGENTS.md`, and `docs/` (notably `docs/quality-gates.md`) stay in sync with the change. |
 | 6 | Type checking passes | applies | `bun run typecheck` (`tsc --noEmit`) — currently exits 0. Run by the runner. |
 | 7 | Build / compile succeeds | applies | `bun run build` (`tsc && chmod +x dist/index.js`) — currently exits 0, writes gitignored `dist/`. Run by the runner. |
 | 8 | Security / secrets checks pass | applies | `npm audit --audit-level=moderate` → **found 0 vulnerabilities** (exit 0), plus the fail-closed secret scan below. The audit was verified green 2026-10-15; the secret scan passed on 2026-10-17 (see Gate 8). **The secret scan half is wired into the runner and runs on every `bun run check` and every commit** — `bash scripts/secret-scan.sh .`, then an index-only guard that refuses a staged `.env*` file. The scan prints filenames only and fails closed. `npm audit` stays CI-only: it needs the registry, and a pre-commit hook must not depend on the network. |
-| 9 | Change reviewed | applies | manual — peer review via `.github/PULL_REQUEST_TEMPLATE.md`. Never a gate that always passes. |
+| 9 | Change reviewed | applies | manual — peer review via `.github/PULL_REQUEST_TEMPLATE.md`, with the two process rules below: the runner ran on this diff before review, and the recorded evidence names the diff. Never a gate that always passes. |
 | 10 | Tracker / ticket reconciled | **no-op** | This project uses GitHub Issues, not Jira (`.github/ISSUE_TEMPLATE/`, `docs/agents/issue-tracker.md`). There is no Jira integration to reconcile, so the Jira-specific part of this gate does not apply. Reconciling the GitHub Issue remains manual. |
 | 11 | Implementation aligns with functional & technical specs | applies | manual review against [`docs/ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/API.md`](API.md), and the OpenAPI spec [`docs/openapi.json`](openapi.json). Note `tests/classManagement.test.ts` already validates tool calls against `docs/openapi.json` at runtime. Every deliberate deviation from the spec listed in `docs/API.md` must have a test named for its evidence id (`D-5: …`), and no test may name an id the table does not list; `tests/deviation-records.test.ts` enforces both under Gate 1. `bun run spec:coverage` lists which spec paths the tools reach and which they do not (informational, see below Gate 13). **Spec provenance:** `docs/openapi.json` is the Mindbody public API v6 Swagger 2.0 export, fetched **unauthenticated** from `https://api.mindbodyonline.com/public/v6/swagger/doc` — the same URL `scripts/update-spec.ts` already uses. It is not a rare hand-supplied artifact: it is served publicly and matches the stored file byte for byte, so it is always recoverable by running `bun run spec:update`. That command fetches, refreshes **both** `docs/openapi.json` and `docs/openapi.lock`, and verifies the result. The file's SHA-256 is pinned in `docs/openapi.lock` (`970ffa101a254868290056081b062ee128c74b04d880190aa1605bfbb0068941`) and is enforced offline by Gate 16. The spec is **pinned, not auto-followed** — see the drift policy under Gate 16. |
 | 12 | Agent skill structure validates | **retired** | **Retired 2026-11-22 — the skills it validated are no longer vendored in this repo.** `.agents/skills/` (stale vendored skills) was removed; skills now come from a machine-level install at `E:\.agents\skills`, inherited by every project via the `skills` array in `~/.config/opencode/opencode.jsonc`. Retained analysis in case skills are ever re-vendored: see gate 12 below. |
 | 13 | Mandatory pagination | applies | `bun run typecheck` + `bun test tests/pagination-gate.test.ts`: every GET endpoint the spec paginates (`request.limit` + `request.offset`) must be called through `fetchAllPages` (`src/api/client.ts`). The client's paths are typed from the generated `src/api/specPaths.ts`, so a single GET on a paged path does not compile; the suite checks that file is fresh, that the escape fixtures still fail to compile, the runtime net, and that no `axios`/`fetch(` exists outside `src/api/` (shell and PowerShell scripts: rule 6). Oxlint enforces the same boundary for `fetch` used as a value, `node:https` and `undici` (`no-restricted-imports`/`no-restricted-globals`/`no-restricted-properties`). **No allowlist.** Run by the runner as part of Gate 1's `bun test` and derived from its `GATE13_PAGINATION_CHECKS` line, fail-closed; see Gate 13 below. Gate 13 reads the spec, so Gate 16 runs before it. |
 | 16 | OpenAPI spec integrity | applies | `sha256` of [`docs/openapi.json`](openapi.json) must equal the value pinned in [`docs/openapi.lock`](openapi.lock). **Offline, no network, no credentials**, ~1s. Runs **second, right after Gate 8's two parts and before Gate 1** — see the positioning rationale under Gate 16. Fail-closed on four conditions (missing spec, missing lock, unparseable digest, mismatch), never skip, and the failure message names both digests and points at `bun run spec:update`. |
+| 17 | Functional core / imperative shell boundary | applies | manual review — three binary criteria: dependency direction, nondeterminism behind a seam, one decode path. See Gate 17 below. |
 
 State legend: **applies** (must pass), **no-op** (does not apply, reason
 given), **gap** (should apply but not yet possible, tracked as work).
+
+## Judgement gates (4, 4b, 9, 17)
+
+These gates need a person reading the change. They are not in the runner; the
+checklist and the done-done block in the agent-instruction files enforce them.
+Gates 5 and 11 are described by their rows above.
+
+### Gate 4 — new code is covered by non-trivial tests
+
+The bar is [good-tests.md](good-tests.md). A test must fail under a realistic
+bug and survive a behaviour-preserving refactor. An assertion may depend on the
+implementation only in one of the four forms that reference lists (a boundary
+exchange, unexposed state under Gate 4b, a performance or security requirement,
+a declared property of the source). Full-task tests are judged differently: see
+the reference.
+
+**Fails** when a test this change adds is decorative (no named bug it would
+catch), circular, vacuous or masked by its fixture, or when it breaks on a
+refactor that changes no behaviour and no exception covers it.
+
+### Gate 4b — implemented state transitions are covered
+
+Applies when new or changed code retains state across calls (a cache, cursor,
+retry counter, token, guard, dedupe set, freshness stamp or iteration budget).
+The audit method is in [good-tests.md](good-tests.md): enumerate the state and
+its transitions, then enter each transition with a test or state why it is
+unreachable.
+
+- **Fails** when an implemented transition in code the change touches is
+  entered by no test and shown unreachable by no stated reason.
+- **Gap** when the audit finds an implemented but untested transition in code
+  the change does not touch: record and schedule it.
+- **No-op** for stateless code; state the no-op.
+
+### Gate 9 — the change has been reviewed
+
+Two process rules are part of what "reviewed" requires:
+
+- **Gate before review.** Before the first review round, run `bun run check` on
+  this diff and record the result (the `RESULT:` line) in the PR. A review
+  request without that record fails this gate.
+- **Evidence bound to the diff.** The record names the diff it covers: the head
+  commit hash, or a hash of `git diff`. Evidence describing a different base
+  than the checkout does not count. Rerun the runner on the current diff before
+  requesting review.
+
+### Gate 17 — functional core / imperative shell boundary
+
+Applies when a change adds or changes domain logic, or the modules that carry
+it. MindbodyMCP has a recognizable domain core (`src/tools/`, `src/utils/`) and
+an imperative shell (`src/api/`, `src/index.ts`, the transport servers). Three
+binary criteria:
+
+1. **Dependency direction.** A module that holds domain rules does not
+   construct its I/O. It receives it as a parameter (`client: IMindbodyClient`,
+   `now: Date`, a cache); the default wire-up lives at the edge or in a default
+   parameter. A rule that reaches for the transport, the environment or the
+   clock itself is a violation.
+2. **Nondeterminism behind a seam.** The wall clock, environment, network and
+   randomness are read in the shell and injected. Every domain rule can be
+   tested deterministically without the real clock or network. Some functions
+   already take an injected `now` (for example
+   [../src/tools/salesHistory.ts](../src/tools/salesHistory.ts),
+   [../src/utils/siteTime.ts](../src/utils/siteTime.ts) and
+   [../src/tools/clientPurchases.ts](../src/tools/clientPurchases.ts)); direct
+   clock reads remain in [../src/cache/index.ts](../src/cache/index.ts) and
+   several tool modules. Those are pre-existing gaps, scheduled when the code is
+   next touched.
+3. **One decode path.** External data is decoded once where it enters; logic
+   downstream works on the decoded form, and no handler returns raw external
+   records around the decoder.
+
+- **Fails** when a criterion is violated in code the change touches.
+- **Gap** for a violation in code the change does not touch: record and
+  schedule it.
+- **No-op** for a change with no domain logic (docs, scripts, pure wiring);
+  state the no-op.
 
 ## Review-blocker gates (Phase 1)
 
@@ -984,8 +1063,8 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   validates against the **Claude Code** schema rather than `skills-ref`, and a
   full `npx --yes` sweep needs network access, which is why this gate was never
   in the pre-commit runner.
-- **Not in the runner, and why.** Gates 4, 5, 9, 10 and 11 need human judgement
-  and are enforced by the done-done block in `AGENTS.md`, `Claude.md`, and
+- **Not in the runner, and why.** Gates 4, 4b, 5, 9, 10, 11 and 17 need human
+  judgement and are enforced by the done-done block in `AGENTS.md`, `Claude.md`, and
   `.github/copilot-instructions.md` pointing at this file. Gate 3b and Gate 12 are
   excluded for different reasons: Gate 3's complexity budget (3b) is not wired;
   Gate 12 is retired outright — the skills it validated are no longer vendored
