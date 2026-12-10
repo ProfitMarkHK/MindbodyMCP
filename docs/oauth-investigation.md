@@ -256,11 +256,19 @@ probe answers each with one command (see "Operator steps").
 | Q2 | Does a `refresh_token` grant return a new access token, and a new refresh token (rotation)? | **yes to both: it rotates** (2026-12-08) |
 | Q3 | After a refresh, is the old refresh token accepted or refused on a second use? | not yet measured; held until after Q5, because a reuse may revoke the kept token |
 | Q4 | Do the refreshed token's `UserType`, `SubscriberId` and `sub` equal the original's? | `UserType` and `SubscriberId`: **yes** (2026-12-08). `sub`: not yet measured; the probe compares it and prints only same/different |
-| Q5 | Is the refresh token still accepted 24 hours later? What lifetime does the response state? | not yet measured; no lifetime is stated beyond `expires_in=3600` for the access token. Due since 2026-12-09T09:15Z; it waits on the operator run |
+| Q5 | Is the refresh token still accepted 24 hours later? What lifetime does the response state? | not yet measured; no lifetime is stated beyond `expires_in=3600` for the access token. The kept token was last rotated at 2026-12-09T09:30Z, so its 24-hour mark is 2026-12-10T09:30Z. A 2026-12-10 attempt was refused with `invalid_client` (client authentication), which does not answer Q5 |
 | Q6 | Do the access token, id_token or `/connect/userinfo` carry `email` and `email_verified`? Is the email the login name inside `UniqueSubscriberClaim`? | **`email` in userinfo only; no `email_verified` anywhere; the email equals the login name** (2026-12-08) |
 | Q7 | Is the ID inside `UniqueSubscriberClaim` the staff ID in `CreatedBy` of a contact log written with the same token? | **no, and no other access-token claim holds it** (2026-12-08) |
 | Q8 | Does discovery list a revocation endpoint, and which token-endpoint auth methods and grants? | measured, below |
 | Q9 | Which GET endpoints the server calls answer with data to the API key alone? | measured on the sandbox, below |
+
+The 2026-12-10 attempt did not answer Q5. The kept token was 17.5 hours old, because a refresh at
+2026-12-09T09:30Z had rotated it, and the request was refused with `invalid_client`. That error is
+a client-authentication failure, not a refusal of the refresh token: the shell had no
+`MB_OAUTH_CLIENT_TYPE`, so the probe defaulted to a native client and sent no secret for a Web
+client. The run printed no token value and saved nothing. A successful refresh restarts the
+24-hour clock, so the next attempt waits for 2026-12-10T09:30Z and needs the Web client settings
+in the shell.
 
 ### Q1 to Q7: Web client sign-in (sandbox, measured 2026-12-08)
 
