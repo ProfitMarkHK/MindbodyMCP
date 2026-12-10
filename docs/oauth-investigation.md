@@ -25,10 +25,9 @@ gets, so a hosted server cannot leave per-user access control to Mindbody. A Web
 answered the rest the same day: it receives a refresh token, the refresh rotates and keeps the
 staff and site claims, the email is in userinfo only and is not marked verified, and no access-token
 claim carries the v6 staff ID. **Update 2026-12-10:** the kept refresh token was accepted 27.2 hours
-after its last rotation (Q5: yes), rotating again and unlocking client data. Still open: what a
-reused refresh token does (Q3), and whether `sub` survives a refresh (the probe compares it and
-prints only same/different, and only a sign-in run can report it). See "Web client, refresh and
-key-only reads (2026-12-08)".
+after its last rotation (Q5: yes), rotating again and unlocking client data; a fresh Web sign-in
+then showed that a second use of an old refresh token is accepted (Q3), and that `sub` is
+unchanged across a refresh (Q4). See "Web client, refresh and key-only reads (2026-12-08)".
 
 This investigation gathers the evidence that
 the [beta deployment model](beta-smoke.md#beta-deployment-model) names as the condition for a hosted,
@@ -255,8 +254,8 @@ probe answers each with one command (see "Operator steps").
 |---|---|---|
 | Q1 | Does a Web client's token response contain a `refresh_token` when `offline_access` is requested? | **yes** (sandbox, 2026-12-08) |
 | Q2 | Does a `refresh_token` grant return a new access token, and a new refresh token (rotation)? | **yes to both: it rotates** (2026-12-08) |
-| Q3 | After a refresh, is the old refresh token accepted or refused on a second use? | not yet measured; held until after Q5, because a reuse may revoke the kept token |
-| Q4 | Do the refreshed token's `UserType`, `SubscriberId` and `sub` equal the original's? | `UserType` and `SubscriberId`: **yes** (2026-12-08). `sub`: not yet measured; the probe compares it and prints only same/different |
+| Q3 | After a refresh, is the old refresh token accepted or refused on a second use? | **accepted** (sandbox, 2026-12-10): the second use answered HTTP 200 and rotated again, so the reuse did not revoke the newer token |
+| Q4 | Do the refreshed token's `UserType`, `SubscriberId` and `sub` equal the original's? | **yes to all three** (2026-12-08 for `UserType`/`SubscriberId`, 2026-12-10 for `sub`) |
 | Q5 | Is the refresh token still accepted 24 hours later? What lifetime does the response state? | **yes: accepted 27.2 hours after its last rotation** (sandbox, 2026-12-10); no lifetime is stated beyond `expires_in=3600` for the access token |
 | Q6 | Do the access token, id_token or `/connect/userinfo` carry `email` and `email_verified`? Is the email the login name inside `UniqueSubscriberClaim`? | **`email` in userinfo only; no `email_verified` anywhere; the email equals the login name** (2026-12-08) |
 | Q7 | Is the ID inside `UniqueSubscriberClaim` the staff ID in `CreatedBy` of a contact log written with the same token? | **no, and no other access-token claim holds it** (2026-12-08) |
@@ -273,6 +272,18 @@ a day, it rotated again, `UserType` and `SubscriberId` were unchanged, and the n
 `/client/clients` with `TotalResults` 4513. No lifetime is stated for the refresh token. A
 successful refresh restarts the clock, so the kept entry is fresh again. Each run printed no token
 value.
+
+**Q3 and `sub` were answered the same day**, by a fresh Web sign-in (`--code <code> --keep-token`,
+no `--no-reuse`). The first refresh rotated the token; sending the original one again answered
+`HTTP 200 accepted`, and it rotated once more, so reuse neither fails nor revokes the newer token.
+The Q4 line reported `UserType`, `SubscriberId` and `sub` all unchanged (`sub same: yes`), printing
+no claim value.
+
+**Renewal is workable for #162.** A Web-client refresh token lasted more than a day and survived a
+second use of an older one. A token store must still write the rotated refresh token before it uses
+the new access token, and refresh each caller under a lock to avoid churn, but neither a lost write
+nor a raced reuse ends the session: the next refresh can use whichever token the store kept. One
+sample, one login, sandbox only; production is not measured.
 
 ### Q1 to Q7: Web client sign-in (sandbox, measured 2026-12-08)
 
@@ -313,13 +324,12 @@ Readings for #162:
 
 - Renewal is possible with a Web client: the refresh token was accepted 27.2 hours after its last
   rotation (Q5, 2026-12-10), with no lifetime stated for it. Because the refresh token rotates, a
-  store must save the new one before it uses the new access token. What a reused old token does is
-  still open (Q3).
+  store must save the new one before it uses the new access token. An old refresh token still works
+  after a rotation (Q3), so a lost write or a race costs a stale entry, not the session.
 - **The token does not name the v6 staff member.** A cache or a token record keyed on "the staff
-  ID from the token" has nothing to read; `sub` identifies the login and is the available key.
-  The probe now compares `sub` before and after a refresh and prints only same/different, but no
-  run has reported the result yet. Learning the staff ID needs a lookup,
-  for example the login's email against the staff list, which is untested.
+  ID from the token" has nothing to read; `sub` identifies the login and is the available key. It
+  stayed the same across a refresh (Q4, 2026-12-10), so it is stable enough to key on. Learning the
+  staff ID needs a lookup, for example the login's email against the staff list, which is untested.
 - Binding a caller to a login by email is possible only through userinfo, and the email is
   unverified. The sandbox's one known staff login is shared, so its email matches no real caller.
 - One sample, one login (the demo owner), sandbox only.
@@ -518,10 +528,10 @@ Record each answer in the table at the top of this section, with the date.
 2. ~~**Prove attribution.**~~ Done on production 2026-12-04 with contact logs (see "Attribution
    test"). Formula notes cannot show it: they name the appointment's staff member.
 3. **Give the Web OAuth client a real HTTPS callback** for hosted use. The client exists and gets a
-   refresh token on the sandbox (2026-12-08, above); it still redirects to a public test page. Q5 is
-   answered (a token 27.2 hours old was accepted, 2026-12-10). Open: Q3 (reuse), `sub` across a
-   refresh, and the same flow on production. A hosted callback is an
-   infrastructure change, which the beta deployment model rules out until an operator approves a hosted channel.
+   refresh token on the sandbox (2026-12-08, above); it still redirects to a public test page. Q3,
+   Q4 and Q5 are answered on the sandbox (2026-12-10). Open: the same flow on production. A hosted
+   callback is an infrastructure change, which the beta deployment model rules out until an
+   operator approves a hosted channel.
 4. Decide the token-store design (encrypted, per-user, refresh under a per-user lock). Refresh tokens
    belong in a secret store, never in this repo.
 5. Add the user identity to cache keys — otherwise one user can read another user's cached client
