@@ -11,12 +11,16 @@ import {
 } from '../utils/siteTime.js';
 import { lateCancelConfig, lateCancelConfigRefusal, lateCancelRefusalFor, positiveIdOrUndefined, type LateCancelConfig } from '../utils/lateCancel.js';
 
+function joinedName(first?: string, last?: string): string {
+  return `${first || ''} ${last || ''}`.trim();
+}
+
 function appointmentStaffName(staff: any): string | undefined {
   const displayName = typeof staff?.DisplayName === 'string' ? staff.DisplayName.trim() : '';
   if (displayName !== '') return displayName;
   const first = typeof staff?.FirstName === 'string' ? staff.FirstName.trim() : '';
   const last = typeof staff?.LastName === 'string' ? staff.LastName.trim() : '';
-  const joined = `${first} ${last}`.trim();
+  const joined = joinedName(first, last);
   return joined === '' ? undefined : joined;
 }
 
@@ -115,6 +119,35 @@ export async function getStaffAppointmentsTool(
   };
 }
 
+function appointmentTestRefusal(test: unknown, sendEmail?: boolean, applyPayment?: boolean): string | null {
+  if (isPresentButNotBoolean(test)) return `test ${JSON.stringify(test)} is not a boolean`;
+  if (test === true && sendEmail === true) return 'test cannot be combined with sendEmail: a dry run must not email a client';
+  if (test === true && applyPayment === true) return 'test cannot be combined with applyPayment: a dry run must not apply a payment';
+  return null;
+}
+
+function bookedAppointmentSummary(appointment: any): {
+  id: number;
+  status: string;
+  startDateTime: string;
+  endDateTime: string;
+  duration: number;
+  staffName?: string;
+  sessionTypeId: number;
+  locationId: number;
+} {
+  return {
+    id: appointment.Id,
+    status: appointment.Status,
+    startDateTime: appointment.StartDateTime,
+    endDateTime: appointment.EndDateTime,
+    duration: appointment.Duration,
+    staffName: appointmentStaffName(appointment.Staff),
+    sessionTypeId: appointment.SessionTypeId,
+    locationId: appointment.LocationId,
+  };
+}
+
 export async function addAppointmentTool(
   clientId: string,
   staffId: number,
@@ -144,15 +177,8 @@ export async function addAppointmentTool(
   };
   message: string;
 }> {
-  if (isPresentButNotBoolean(test)) {
-    return { success: false, message: `test ${JSON.stringify(test)} is not a boolean` };
-  }
-  if (test === true && sendEmail === true) {
-    return { success: false, message: 'test cannot be combined with sendEmail: a dry run must not email a client' };
-  }
-  if (test === true && applyPayment === true) {
-    return { success: false, message: 'test cannot be combined with applyPayment: a dry run must not apply a payment' };
-  }
+  const testRefusal = appointmentTestRefusal(test, sendEmail, applyPayment);
+  if (testRefusal) return { success: false, message: testRefusal };
 
   try {
     const response = await client.post<any>('/appointment/addappointment', {
@@ -179,16 +205,7 @@ export async function addAppointmentTool(
 
     return {
       success: true,
-      appointment: {
-        id: response.Appointment.Id,
-        status: response.Appointment.Status,
-        startDateTime: response.Appointment.StartDateTime,
-        endDateTime: response.Appointment.EndDateTime,
-        duration: response.Appointment.Duration,
-        staffName: appointmentStaffName(response.Appointment.Staff),
-        sessionTypeId: response.Appointment.SessionTypeId,
-        locationId: response.Appointment.LocationId,
-      },
+      appointment: bookedAppointmentSummary(response.Appointment),
       message: response.Message || 'Appointment booked successfully',
     };
   } catch (error: unknown) {
@@ -308,35 +325,119 @@ function updateRefusal(id: number, reason: string): UpdateAppointmentResult {
   };
 }
 
-function updateRejectionReason(
-  row: any,
-  request: {
-    execute?: UpdateAppointmentExecute;
-    applyPayment: boolean;
-    reschedule: boolean;
-    sessionTypeChange: boolean;
-  },
-  nowMs: number,
-  timeZone: string
-): string | null {
+interface UpdateIntent {
+  execute?: UpdateAppointmentExecute;
+  applyPayment: boolean;
+  reschedule: boolean;
+  sessionTypeChange: boolean;
+}
+
+function requestedAppointmentActions(request: UpdateIntent): AppointmentAction[] {
   const actions: AppointmentAction[] = ['details'];
   if (request.execute !== undefined) actions.push(request.execute);
   if (request.applyPayment) actions.push('applyPayment');
   if (request.reschedule) actions.push('reschedule');
   if (request.sessionTypeChange) actions.push('sessionType');
-  for (const action of actions) {
+  return actions;
+}
+
+function startedAppointmentRefusal(row: any, request: UpdateIntent, nowMs: number, timeZone: string): string | null {
+  if (request.execute === undefined || !EXECUTIONS_NEEDING_A_STARTED_APPOINTMENT.has(request.execute)) return null;
+  const startMs = siteLocalToEpochMs(row.StartDateTime, timeZone);
+  if (Number.isNaN(startMs)) return 'appointment start time could not be parsed';
+  if (startMs > nowMs) {
+    return `execute ${request.execute} needs the appointment to have started; it starts at ${row.StartDateTime} site time`;
+  }
+  return null;
+}
+
+function updateRejectionReason(row: any, request: UpdateIntent, nowMs: number, timeZone: string): string | null {
+  for (const action of requestedAppointmentActions(request)) {
     const refusal = appointmentRefusal(row?.Status, action);
     if (refusal) return refusal;
   }
+  return startedAppointmentRefusal(row, request, nowMs, timeZone);
+}
 
-  if (request.execute !== undefined && EXECUTIONS_NEEDING_A_STARTED_APPOINTMENT.has(request.execute)) {
-    const startMs = siteLocalToEpochMs(row.StartDateTime, timeZone);
-    if (Number.isNaN(startMs)) return 'appointment start time could not be parsed';
-    if (startMs > nowMs) {
-      return `execute ${request.execute} needs the appointment to have started; it starts at ${row.StartDateTime} site time`;
-    }
+function updateIdentityRefusal(clientId: unknown, appointmentId: unknown): UpdateAppointmentResult | null {
+  if (typeof clientId !== 'string' || clientId.trim() === '') {
+    return updateRefusal(-1, 'clientId must be a non-empty string');
+  }
+  if (typeof appointmentId !== 'number' || !Number.isInteger(appointmentId) || appointmentId <= 0) {
+    return updateRefusal(-1, `appointment id ${JSON.stringify(appointmentId)} is not a positive integer`);
   }
   return null;
+}
+
+function executeValueRefusal(execute?: UpdateAppointmentExecute): UpdateAppointmentResult | null {
+  if (execute === undefined || (UPDATE_APPOINTMENT_EXECUTE_VALUES as readonly string[]).includes(execute)) return null;
+  const value = String(execute);
+  const isCancel = value.toLowerCase() === 'cancel' || value.toLowerCase() === 'latecancel';
+  return updateRefusal(
+    -1,
+    isCancel
+      ? 'updateAppointment does not cancel appointments. Use cancelAppointments, which verifies the client, timing and status before cancelling.'
+      : `Unsupported execute value "${value}". Allowed: ${UPDATE_APPOINTMENT_EXECUTE_VALUES.join(', ')}. To cancel, use cancelAppointments.`
+  );
+}
+
+function sessionTypeIdRefusal(sessionTypeId?: number): UpdateAppointmentResult | null {
+  if (sessionTypeId === undefined) return null;
+  if (typeof sessionTypeId !== 'number' || !Number.isInteger(sessionTypeId) || sessionTypeId <= 0) {
+    return updateRefusal(-1, `sessionTypeId ${JSON.stringify(sessionTypeId)} is not a positive integer`);
+  }
+  return null;
+}
+
+function updateOptionRefusal(
+  applyPayment: boolean | undefined,
+  reschedule: boolean,
+  sessionTypeId?: number,
+  test?: boolean
+): UpdateAppointmentResult | null {
+  if (applyPayment === true && reschedule) {
+    return updateRefusal(
+      -1,
+      'applyPayment cannot be combined with a reschedule; move the appointment first, then apply the payment in a second call'
+    );
+  }
+  const sessionRefusal = sessionTypeIdRefusal(sessionTypeId);
+  if (sessionRefusal) return sessionRefusal;
+  if (isPresentButNotBoolean(test)) return updateRefusal(-1, `test ${JSON.stringify(test)} is not a boolean`);
+  return null;
+}
+
+async function verifiedUpdateRow(
+  client: IMindbodyClient,
+  cache: SimpleCache,
+  clientId: string,
+  appointmentId: number,
+  intent: UpdateIntent
+): Promise<{ row: any } | { refusal: UpdateAppointmentResult }> {
+  const lookup = await lookupAppointmentsForClient(client, cache, clientId, [appointmentId], UPDATE_LOOKBACK_DAYS);
+  if (!lookup.ok) return { refusal: updateRefusal(-1, lookup.reason) };
+
+  const owned = ownedAppointmentRow(lookup.rows, appointmentId, clientId);
+  if ('reason' in owned) return { refusal: updateRefusal(appointmentId, owned.reason) };
+
+  const reason = updateRejectionReason(owned.row, intent, Date.now(), lookup.timeZone);
+  if (reason) return { refusal: updateRefusal(appointmentId, reason) };
+  return { row: owned.row };
+}
+
+function updatedStaffName(staff: any): string {
+  return staff?.Name || joinedName(staff?.FirstName, staff?.LastName) || '';
+}
+
+function updatedAppointmentSummary(appointment: any): NonNullable<UpdateAppointmentResult['appointment']> {
+  return {
+    id: appointment.Id,
+    status: appointment.Status,
+    startDateTime: appointment.StartDateTime,
+    endDateTime: appointment.EndDateTime,
+    staffName: updatedStaffName(appointment.Staff),
+    sessionTypeId: appointment.SessionTypeId,
+  };
 }
 
 export async function updateAppointmentTool(
@@ -356,65 +457,24 @@ export async function updateAppointmentTool(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
 ): Promise<UpdateAppointmentResult> {
-  if (typeof clientId !== 'string' || clientId.trim() === '') {
-    return updateRefusal(-1, 'clientId must be a non-empty string');
-  }
-  if (typeof appointmentId !== 'number' || !Number.isInteger(appointmentId) || appointmentId <= 0) {
-    return updateRefusal(-1, `appointment id ${JSON.stringify(appointmentId)} is not a positive integer`);
-  }
+  const identityRefusal = updateIdentityRefusal(clientId, appointmentId);
+  if (identityRefusal) return identityRefusal;
 
-  if (
-    execute !== undefined &&
-    !(UPDATE_APPOINTMENT_EXECUTE_VALUES as readonly string[]).includes(execute)
-  ) {
-    const value = String(execute);
-    const isCancel = value.toLowerCase() === 'cancel' || value.toLowerCase() === 'latecancel';
-    return updateRefusal(
-      -1,
-      isCancel
-        ? 'updateAppointment does not cancel appointments. Use cancelAppointments, which verifies the client, timing and status before cancelling.'
-        : `Unsupported execute value "${value}". Allowed: ${UPDATE_APPOINTMENT_EXECUTE_VALUES.join(', ')}. To cancel, use cancelAppointments.`
-    );
-  }
+  const executeRefusal = executeValueRefusal(execute);
+  if (executeRefusal) return executeRefusal;
 
   const reschedule = startDateTime !== undefined || endDateTime !== undefined;
-  if (applyPayment === true && reschedule) {
-    return updateRefusal(
-      -1,
-      'applyPayment cannot be combined with a reschedule; move the appointment first, then apply the payment in a second call'
-    );
-  }
+  const optionRefusal = updateOptionRefusal(applyPayment, reschedule, sessionTypeId, test);
+  if (optionRefusal) return optionRefusal;
 
-  if (
-    sessionTypeId !== undefined &&
-    (typeof sessionTypeId !== 'number' || !Number.isInteger(sessionTypeId) || sessionTypeId <= 0)
-  ) {
-    return updateRefusal(-1, `sessionTypeId ${JSON.stringify(sessionTypeId)} is not a positive integer`);
-  }
-
-  if (isPresentButNotBoolean(test)) {
-    return updateRefusal(-1, `test ${JSON.stringify(test)} is not a boolean`);
-  }
-
-  const lookup = await lookupAppointmentsForClient(
-    client,
-    cache,
-    clientId,
-    [appointmentId],
-    UPDATE_LOOKBACK_DAYS
-  );
-  if (!lookup.ok) return updateRefusal(-1, lookup.reason);
-
-  const owned = ownedAppointmentRow(lookup.rows, appointmentId, clientId);
-  if ('reason' in owned) return updateRefusal(appointmentId, owned.reason);
-
-  const reason = updateRejectionReason(
-    owned.row,
-    { execute, applyPayment: applyPayment === true, reschedule, sessionTypeChange: sessionTypeId !== undefined },
-    Date.now(),
-    lookup.timeZone
-  );
-  if (reason) return updateRefusal(appointmentId, reason);
+  const intent: UpdateIntent = {
+    execute,
+    applyPayment: applyPayment === true,
+    reschedule,
+    sessionTypeChange: sessionTypeId !== undefined,
+  };
+  const verified = await verifiedUpdateRow(client, cache, clientId, appointmentId, intent);
+  if ('refusal' in verified) return verified.refusal;
 
   try {
     const response = await client.post<any>('/appointment/updateappointment', {
@@ -442,14 +502,7 @@ export async function updateAppointmentTool(
 
     return {
       success: true,
-      appointment: {
-        id: response.Appointment.Id,
-        status: response.Appointment.Status,
-        startDateTime: response.Appointment.StartDateTime,
-        endDateTime: response.Appointment.EndDateTime,
-        staffName: response.Appointment.Staff?.Name || `${response.Appointment.Staff?.FirstName || ''} ${response.Appointment.Staff?.LastName || ''}`.trim() || '',
-        sessionTypeId: response.Appointment.SessionTypeId,
-      },
+      appointment: updatedAppointmentSummary(response.Appointment),
       rejected: [],
       message: 'Appointment updated successfully',
     };
@@ -492,18 +545,22 @@ function validateCancellationRequest(
   const rejected: Array<{ id: number; reason: string }> = [];
   const seen = new Set<number>();
   for (const id of appointmentIds) {
-    if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
-      rejected.push({
-        id: typeof id === 'number' && Number.isFinite(id) ? id : -1,
-        reason: `appointment id ${JSON.stringify(id)} is not a positive integer`,
-      });
-    } else if (seen.has(id)) {
-      rejected.push({ id, reason: 'duplicate appointment id in request' });
-    } else {
-      seen.add(id);
-    }
+    const rejection = appointmentIdRejection(id, seen);
+    if (rejection) rejected.push(rejection);
   }
   return rejected;
+}
+
+function appointmentIdRejection(id: unknown, seen: Set<number>): { id: number; reason: string } | null {
+  if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
+    return {
+      id: typeof id === 'number' && Number.isFinite(id) ? id : -1,
+      reason: `appointment id ${JSON.stringify(id)} is not a positive integer`,
+    };
+  }
+  if (seen.has(id)) return { id, reason: 'duplicate appointment id in request' };
+  seen.add(id);
+  return null;
 }
 
 function appointmentLateCancelContext(row: any): { programId?: number; sessionTypeId?: number } {
@@ -526,6 +583,100 @@ function cancellationRejectionReason(
   return lateCancelRefusalFor(appointmentLateCancelContext(row), lateConfig, startMs, nowMs);
 }
 
+function lookupRefusalMessage(lookup: OwnershipLookup): string {
+  return lookup.kind === 'site timezone'
+    ? 'Could not determine the site timezone; no appointments were cancelled.'
+    : 'Could not verify the appointments; no appointments were cancelled.';
+}
+
+function lateCancelSetup(lateCancel?: boolean): { refusal?: string; config?: LateCancelConfig } {
+  if (!lateCancel) return {};
+  const loaded = lateCancelConfig();
+  const refusal = lateCancelConfigRefusal(loaded);
+  return { refusal: refusal ?? undefined, config: 'config' in loaded ? loaded.config : undefined };
+}
+
+function cancellationOptionRefusal(test?: boolean, lateCancel?: boolean, sendEmail?: boolean): string | null {
+  if (isPresentButNotBoolean(test)) return `test ${JSON.stringify(test)} is not a boolean`;
+  if (test === true && lateCancel === true) return 'test cannot be combined with lateCancel: a dry run must not forfeit a service';
+  if (test === true && sendEmail === true) return 'test cannot be combined with sendEmail: a dry run must not email a client';
+  return null;
+}
+
+function verifyCancellations(
+  appointmentIds: number[],
+  rows: any[],
+  clientId: string,
+  timeZone: string,
+  lateConfig?: LateCancelConfig
+): { rejected: Array<{ id: number; reason: string }>; verified: Map<number, any> } {
+  const rejected: Array<{ id: number; reason: string }> = [];
+  const verified = new Map<number, any>();
+  const nowMs = Date.now();
+  for (const id of appointmentIds) {
+    const owned = ownedAppointmentRow(rows, id, clientId);
+    if ('reason' in owned) {
+      rejected.push({ id, reason: owned.reason });
+      continue;
+    }
+    const reason = cancellationRejectionReason(owned.row, nowMs, timeZone, lateConfig);
+    if (reason) rejected.push({ id, reason });
+    else verified.set(id, owned.row);
+  }
+  return { rejected, verified };
+}
+
+function cancellationFailure(
+  id: number,
+  cancelled: CancelAppointmentsResult['cancelled'],
+  appointmentIds: number[],
+  test: boolean | undefined,
+  error: unknown
+): CancelAppointmentsResult {
+  const notAttempted = appointmentIds.slice(cancelled.length + 1);
+  const notAttemptedNote = notAttempted.length > 0 ? ` Not attempted: ${notAttempted.join(', ')}.` : '';
+  const message = test === true
+    ? `Dry run validated ${cancelled.length} of ${appointmentIds.length} before appointment ${id} failed; nothing was saved.${notAttemptedNote}`
+    : `Cancelled ${cancelled.length} of ${appointmentIds.length} before appointment ${id} failed; stopped.${notAttemptedNote}`;
+  return {
+    success: false,
+    cancelled: test === true ? [] : cancelled,
+    rejected: [{ id, reason: errorMessage(error, 'cancellation failed') }],
+    message,
+  };
+}
+
+async function executeCancellations(
+  client: IMindbodyClient,
+  appointmentIds: number[],
+  verified: Map<number, any>,
+  lateCancel?: boolean,
+  sendEmail?: boolean,
+  test?: boolean
+): Promise<{ cancelled: CancelAppointmentsResult['cancelled'] } | { failure: CancelAppointmentsResult }> {
+  const execute = lateCancel ? 'latecancel' : 'cancel';
+  const cancelled: CancelAppointmentsResult['cancelled'] = [];
+  for (const id of appointmentIds) {
+    try {
+      await client.post<any>('/appointment/updateappointment', {
+        AppointmentId: id,
+        Execute: execute,
+        SendEmail: sendEmail ?? false,
+        ...(test === true ? { Test: true } : {}),
+      });
+      const row = verified.get(id);
+      cancelled.push({
+        id,
+        status: lateCancel ? 'LateCancelled' : 'Cancelled',
+        startDateTime: row.StartDateTime,
+      });
+    } catch (error: unknown) {
+      return { failure: cancellationFailure(id, cancelled, appointmentIds, test, error) };
+    }
+  }
+  return { cancelled };
+}
+
 export async function cancelAppointmentsTool(
   clientId: string,
   appointmentIds: number[],
@@ -545,39 +696,22 @@ export async function cancelAppointmentsTool(
     };
   }
 
-  if (isPresentButNotBoolean(test)) {
+  const optionRefusal = cancellationOptionRefusal(test, lateCancel, sendEmail);
+  if (optionRefusal) {
     return {
       success: false,
       cancelled: [],
-      rejected: [{ id: -1, reason: `test ${JSON.stringify(test)} is not a boolean` }],
-      message: 'Request rejected; no appointments were cancelled.',
-    };
-  }
-  if (test === true && lateCancel === true) {
-    return {
-      success: false,
-      cancelled: [],
-      rejected: [{ id: -1, reason: 'test cannot be combined with lateCancel: a dry run must not forfeit a service' }],
-      message: 'Request rejected; no appointments were cancelled.',
-    };
-  }
-  if (test === true && sendEmail === true) {
-    return {
-      success: false,
-      cancelled: [],
-      rejected: [{ id: -1, reason: 'test cannot be combined with sendEmail: a dry run must not email a client' }],
+      rejected: [{ id: -1, reason: optionRefusal }],
       message: 'Request rejected; no appointments were cancelled.',
     };
   }
 
-  const loaded = lateCancel ? lateCancelConfig() : undefined;
-  const configRefusal = loaded ? lateCancelConfigRefusal(loaded) : null;
-  const lateConfig = loaded && 'config' in loaded ? loaded.config : undefined;
-  if (configRefusal) {
+  const setup = lateCancelSetup(lateCancel);
+  if (setup.refusal) {
     return {
       success: false,
       cancelled: [],
-      rejected: [{ id: -1, reason: configRefusal }],
+      rejected: [{ id: -1, reason: setup.refusal }],
       message: 'Late-cancel window unknown; no appointments were cancelled.',
     };
   }
@@ -588,28 +722,11 @@ export async function cancelAppointmentsTool(
       success: false,
       cancelled: [],
       rejected: [{ id: -1, reason: lookup.reason }],
-      message: lookup.kind === 'site timezone'
-        ? 'Could not determine the site timezone; no appointments were cancelled.'
-        : 'Could not verify the appointments; no appointments were cancelled.',
+      message: lookupRefusalMessage(lookup),
     };
   }
 
-  const { timeZone, rows } = lookup;
-  const rejected: Array<{ id: number; reason: string }> = [];
-  const verified = new Map<number, any>();
-  for (const id of appointmentIds) {
-    const owned = ownedAppointmentRow(rows, id, clientId);
-    if ('reason' in owned) {
-      rejected.push({ id, reason: owned.reason });
-      continue;
-    }
-    const reason = cancellationRejectionReason(owned.row, Date.now(), timeZone, lateConfig);
-    if (reason) {
-      rejected.push({ id, reason });
-    } else {
-      verified.set(id, owned.row);
-    }
-  }
+  const { rejected, verified } = verifyCancellations(appointmentIds, lookup.rows, clientId, lookup.timeZone, setup.config);
 
   if (rejected.length > 0) {
     return {
@@ -620,37 +737,16 @@ export async function cancelAppointmentsTool(
     };
   }
 
-  const execute = lateCancel ? 'latecancel' : 'cancel';
-  const cancelled: CancelAppointmentsResult['cancelled'] = [];
-  for (const id of appointmentIds) {
-    try {
-      await client.post<any>('/appointment/updateappointment', {
-        AppointmentId: id,
-        Execute: execute,
-        SendEmail: sendEmail ?? false,
-        ...(test === true ? { Test: true } : {}),
-      });
-      const row = verified.get(id);
-      cancelled.push({
-        id,
-        status: lateCancel ? 'LateCancelled' : 'Cancelled',
-        startDateTime: row.StartDateTime,
-      });
-    } catch (error: unknown) {
-      const notAttempted = appointmentIds.slice(cancelled.length + 1);
-      return {
-        success: false,
-        cancelled: test === true ? [] : cancelled,
-        rejected: [{ id, reason: errorMessage(error, 'cancellation failed') }],
-        message: test === true
-          ? `Dry run validated ${cancelled.length} of ${appointmentIds.length} before appointment ${id} failed; nothing was saved.` +
-            (notAttempted.length > 0 ? ` Not attempted: ${notAttempted.join(', ')}.` : '')
-          : `Cancelled ${cancelled.length} of ${appointmentIds.length} before appointment ${id} failed; stopped.` +
-            (notAttempted.length > 0 ? ` Not attempted: ${notAttempted.join(', ')}.` : ''),
-      };
-    }
-  }
+  const execution = await executeCancellations(client, appointmentIds, verified, lateCancel, sendEmail, test);
+  if ('failure' in execution) return execution.failure;
+  return cancellationOutcome(execution.cancelled, lateCancel, test);
+}
 
+function cancellationOutcome(
+  cancelled: CancelAppointmentsResult['cancelled'],
+  lateCancel?: boolean,
+  test?: boolean
+): CancelAppointmentsResult {
   if (test === true) {
     return {
       success: true,
@@ -660,12 +756,65 @@ export async function cancelAppointmentsTool(
       message: 'Dry run: Mindbody validated the cancellation(s) and saved nothing. Repeat the call without test to cancel.',
     };
   }
-
   return {
     success: true,
     cancelled,
     rejected: [],
     message: `Cancelled ${cancelled.length} appointment(s)${lateCancel ? ' as late cancellations' : ''}.`,
+  };
+}
+
+function firstNonEmptyString(...values: Array<string | undefined>): string {
+  const found = values.find((value) => value !== undefined && value !== '');
+  return found ?? '';
+}
+
+function bookableStaff(item: any): { staffId: number; staffName: string } {
+  const staff = item.Staff;
+  return {
+    staffId: item.StaffId ?? staff?.Id,
+    staffName: firstNonEmptyString(staff?.Name, joinedName(staff?.FirstName, staff?.LastName)),
+  };
+}
+
+function bookableSessionType(item: any): { sessionTypeId: number; sessionTypeName: string } {
+  const sessionType = item.SessionType;
+  return {
+    sessionTypeId: item.SessionTypeId ?? sessionType?.Id,
+    sessionTypeName: firstNonEmptyString(sessionType?.Name, item.SessionTypeName),
+  };
+}
+
+function bookableLocation(item: any): { locationId: number; locationName: string } {
+  const location = item.Location;
+  return {
+    locationId: item.LocationId ?? location?.Id,
+    locationName: firstNonEmptyString(location?.Name, item.LocationName),
+  };
+}
+
+function bookableItem(item: any): {
+  scheduledItemId: number;
+  staffId: number;
+  staffName: string;
+  sessionTypeId: number;
+  sessionTypeName: string;
+  locationId: number;
+  locationName: string;
+  startDateTime: string;
+  endDateTime: string;
+  isAvailable: boolean;
+  isSingleSessionBookable?: boolean;
+} {
+  return {
+    scheduledItemId: item.ScheduledItemId ?? item.Id ?? item.ScheduledId,
+    ...bookableStaff(item),
+    ...bookableSessionType(item),
+    ...bookableLocation(item),
+    startDateTime: item.StartDateTime ?? item.StartTime,
+    endDateTime: item.EndDateTime ?? item.EndTime,
+    isAvailable: item.IsAvailable ?? true,
+    isSingleSessionBookable: item.IsSingleSessionBookable,
   };
 }
 
@@ -709,19 +858,7 @@ export async function getBookableItemsTool(
     'Availabilities'
   );
 
-  const bookableItems = bookableRaw.map((item: any) => ({
-    scheduledItemId: item.ScheduledItemId ?? item.Id ?? item.ScheduledId,
-    staffId: item.StaffId ?? item.Staff?.Id,
-    staffName: item.Staff?.Name || `${item.Staff?.FirstName || ''} ${item.Staff?.LastName || ''}`.trim() || '',
-    sessionTypeId: item.SessionTypeId ?? item.SessionType?.Id,
-    sessionTypeName: item.SessionType?.Name || item.SessionTypeName || '',
-    locationId: item.LocationId ?? item.Location?.Id,
-    locationName: item.Location?.Name || item.LocationName || '',
-    startDateTime: item.StartDateTime ?? item.StartTime,
-    endDateTime: item.EndDateTime ?? item.EndTime,
-    isAvailable: item.IsAvailable ?? true,
-    isSingleSessionBookable: item.IsSingleSessionBookable,
-  }));
+  const bookableItems = bookableRaw.map(bookableItem);
 
   return {
     bookableItems,

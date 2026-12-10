@@ -94,8 +94,30 @@ export async function readSnapshot(
   }
 }
 
-export function buildImpact(ref: ServiceRef, before: Snapshot, after?: Snapshot): CancelImpact {
-  const impact: CancelImpact = {
+function accountBalanceDelta(before?: number, after?: number): number | undefined {
+  return before !== undefined && after !== undefined ? Math.round((after - before) * 100) / 100 : undefined;
+}
+
+function beforeReason(ref: ServiceRef, before: Snapshot, remainingBefore: number | undefined): string | undefined {
+  if (before.error) return `the before read failed: ${before.error}`;
+  if (ref.reason) return ref.reason;
+  if (before.missing) return before.missing;
+  if (remainingBefore === undefined) {
+    return `client service ${ref.serviceId} has no Remaining count (an unlimited plan), so a forfeit cannot be observed`;
+  }
+  return undefined;
+}
+
+function afterReason(ref: ServiceRef, after: Snapshot | undefined, remainingAfter: number | undefined): string | undefined {
+  if (!after) return 'no cancellation was sent, so the after read was not made';
+  if (after.error) return `the after read failed: ${after.error}`;
+  if (after.missing) return `after the cancel, ${after.missing}`;
+  if (remainingAfter === undefined) return `after the cancel, client service ${ref.serviceId} has no Remaining count`;
+  return undefined;
+}
+
+function baseImpact(ref: ServiceRef, before: Snapshot, after?: Snapshot): CancelImpact {
+  return {
     observed: false,
     serviceId: ref.serviceId,
     serviceName: before.service?.name ?? after?.service?.name,
@@ -105,25 +127,21 @@ export function buildImpact(ref: ServiceRef, before: Snapshot, after?: Snapshot)
     readAtAfter: after?.readAt,
     caveats: [...IMPACT_CAVEATS],
   };
-  if (impact.accountBalanceBefore !== undefined && impact.accountBalanceAfter !== undefined) {
-    impact.accountBalanceDelta = Math.round((impact.accountBalanceAfter - impact.accountBalanceBefore) * 100) / 100;
-  }
+}
+
+export function buildImpact(ref: ServiceRef, before: Snapshot, after?: Snapshot): CancelImpact {
+  const impact = baseImpact(ref, before, after);
+  impact.accountBalanceDelta = accountBalanceDelta(impact.accountBalanceBefore, impact.accountBalanceAfter);
 
   const remainingBefore = before.service?.remaining;
   const remainingAfter = after?.service?.remaining;
   impact.remainingBefore = remainingBefore;
   impact.remainingAfter = remainingAfter;
 
-  if (before.error) impact.reason = `the before read failed: ${before.error}`;
-  else if (ref.reason) impact.reason = ref.reason;
-  else if (before.missing) impact.reason = before.missing;
-  else if (remainingBefore === undefined) {
-    impact.reason = `client service ${ref.serviceId} has no Remaining count (an unlimited plan), so a forfeit cannot be observed`;
-  } else if (!after) impact.reason = 'no cancellation was sent, so the after read was not made';
-  else if (after.error) impact.reason = `the after read failed: ${after.error}`;
-  else if (after.missing) impact.reason = `after the cancel, ${after.missing}`;
-  else if (remainingAfter === undefined) impact.reason = `after the cancel, client service ${ref.serviceId} has no Remaining count`;
-  else {
+  const reason = beforeReason(ref, before, remainingBefore) ?? afterReason(ref, after, remainingAfter);
+  if (reason) {
+    impact.reason = reason;
+  } else {
     impact.observed = true;
     impact.consumed = remainingBefore - remainingAfter;
   }
