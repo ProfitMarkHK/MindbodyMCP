@@ -27,7 +27,7 @@ import {
 } from './readOnly.js';
 import { installReadOnlyGuards } from './api/readOnlyTransport.js';
 import { resolveSseAuthToken } from './sseAuth.js';
-import { createSseRequestHandler, resolveDnsRebindingSettings } from './sseServer.js';
+import { createSseRequestHandler, resolveDnsRebindingSettings, type DnsRebindingSettings } from './sseServer.js';
 import { startHttpServer, createAccessJwtVerifier } from './httpServer.js';
 import {
   getClassesTool,
@@ -1096,507 +1096,529 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
   };
 };
 
+type ToolArguments = Record<string, unknown>;
+type ToolHandler = (args: ToolArguments) => Promise<CallToolResult>;
+
+function unknownToolResult(name: string): CallToolResult {
+  return { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true };
+}
+
+function toolErrorResult(error: unknown): CallToolResult {
+  return { content: [{ type: 'text', text: `Error: ${errorMessage(error)}` }], isError: true };
+}
+
+const classToolHandlers: Record<string, ToolHandler> = {
+  getTeacherSchedule: async (args) => {
+    const teacherResult = await getTeacherScheduleTool(
+      args.teacherName as string,
+      args.startDate as string | undefined,
+      args.endDate as string | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(teacherResult, null, 2) }] };
+  },
+  getClasses: async (args) => {
+    const classesResult = await getClassesTool(
+      args.startDate as string | undefined,
+      args.endDate as string | undefined,
+      args.locationIds as number[] | undefined,
+      args.classDescriptionIds as number[] | undefined,
+      args.staffIds as number[] | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(classesResult, null, 2) }] };
+  },
+  getClassDescriptions: async () => {
+    const descriptionsResult = await getClassDescriptionsTool();
+    return { content: [{ type: 'text', text: JSON.stringify(descriptionsResult, null, 2) }] };
+  },
+  getClassSchedules: async (args) => {
+    const schedulesResult = await getClassSchedulesTool(
+      args.locationIds as number[] | undefined,
+      args.sessionTypeIds as number[] | undefined,
+      args.staffIds as number[] | undefined,
+      args.programIds as number[] | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(schedulesResult, null, 2) }] };
+  },
+  addClientToClass: async (args) => {
+    const addClassResult = await addClientToClassTool(
+      args.clientId as string,
+      args.classId as number,
+      args.requirePayment as boolean | undefined,
+      args.waitlist as boolean | undefined,
+      args.test as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(addClassResult, null, 2) }] };
+  },
+  removeClientFromClass: async (args) => {
+    const removeClassResult = await removeClientFromClassTool(
+      args.clientId as string,
+      args.classId as number,
+      args.lateCancel as boolean | undefined,
+      undefined,
+      undefined,
+      args.sendEmail as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(removeClassResult, null, 2) }] };
+  },
+  getWaitlistEntries: async (args) => {
+    const waitlistResult = await getWaitlistEntriesTool(
+      args.classScheduleIds as number[] | undefined,
+      args.classIds as number[] | undefined,
+      args.clientIds as string[] | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(waitlistResult, null, 2) }] };
+  },
+  substituteClassTeacher: async (args) => {
+    const subResult = await substituteClassTeacherTool(
+      args.classId as number,
+      args.substituteTeacherId as number
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(subResult, null, 2) }] };
+  },
+  getClassVisits: async (args) => {
+    const classVisitsResult = await getClassVisitsTool(
+      args.classId as number,
+      args.lastModifiedDate as string | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(classVisitsResult, null, 2) }] };
+  },
+};
+
+const clientToolHandlers: Record<string, ToolHandler> = {
+  getClients: async (args) => {
+    const clientsResult = await getClientsTool(
+      args.searchText as string | undefined,
+      args.clientIds as string[] | undefined,
+      args.lastModifiedDate as string | undefined,
+      args.isProspect as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(clientsResult, null, 2) }] };
+  },
+  addClient: async (args) => {
+    const addClientResult = await addClientTool(
+      args.firstName as string,
+      args.lastName as string,
+      args.email as string | undefined,
+      args.mobilePhone as string | undefined,
+      args.birthDate as string | undefined,
+      args.addressLine1 as string | undefined,
+      args.city as string | undefined,
+      args.state as string | undefined,
+      args.postalCode as string | undefined,
+      args.country as string | undefined,
+      args.emergencyContactName as string | undefined,
+      args.emergencyContactPhone as string | undefined,
+      args.emergencyContactRelationship as string | undefined,
+      args.sendAccountEmails as boolean | undefined,
+      args.referredBy as string | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(addClientResult, null, 2) }] };
+  },
+  updateClient: async (args) => {
+    const updateClientResult = await updateClientTool(
+      args.clientId as string,
+      args.updates as any
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(updateClientResult, null, 2) }] };
+  },
+  getClientVisits: async (args) => {
+    const visitsResult = await getClientVisitsTool(
+      args.clientId as string,
+      args.startDate as string | undefined,
+      args.endDate as string | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(visitsResult, null, 2) }] };
+  },
+  getClientSchedule: async (args) => {
+    const clientScheduleResult = await getClientScheduleTool(
+      args.clientId as string,
+      args.startDate as string | undefined,
+      args.endDate as string | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(clientScheduleResult, null, 2) }] };
+  },
+  getClientMemberships: async (args) => {
+    const membershipsResult = await getClientMembershipsTool(
+      args.clientId as string,
+      args.locationId as number | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(membershipsResult, null, 2) }] };
+  },
+  addClientArrival: async (args) => {
+    const arrivalResult = await addClientArrivalTool(
+      args.clientId as string,
+      args.locationId as number
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(arrivalResult, null, 2) }] };
+  },
+  getClientAccountBalances: async (args) => {
+    const balancesResult = await getClientAccountBalancesTool(args.clientId as string);
+    return { content: [{ type: 'text', text: JSON.stringify(balancesResult, null, 2) }] };
+  },
+  getClientContracts: async (args) => {
+    const contractsResult = await getClientContractsTool(args.clientId as string);
+    return { content: [{ type: 'text', text: JSON.stringify(contractsResult, null, 2) }] };
+  },
+  getClientFormulaNotes: async (args) => {
+    const formulaNotesResult = await getClientFormulaNotesTool(
+      args.clientId as string | undefined,
+      args.appointmentId as number | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(formulaNotesResult, null, 2) }] };
+  },
+  getClientPurchases: async (args) => {
+    const purchasesResult = await getClientPurchasesTool(args.clientId as string, {
+      startDate: typeof args.startDate === 'string' ? args.startDate : undefined,
+      endDate: typeof args.endDate === 'string' ? args.endDate : undefined,
+      saleId: typeof args.saleId === 'number' ? args.saleId : undefined,
+    });
+    return { content: [{ type: 'text', text: JSON.stringify(purchasesResult, null, 2) }] };
+  },
+  getClientCompleteInfo: async (args) => {
+    const completeInfoResult = await getClientCompleteInfoTool(args.clientId as string, {
+      requiredClientData: Array.isArray(args.requiredClientData)
+        ? (args.requiredClientData as Array<'Services' | 'Contracts' | 'Memberships' | 'ArrivalPrograms'>)
+        : undefined,
+      showActiveOnly: args.showActiveOnly === true ? true : undefined,
+      startDate: typeof args.startDate === 'string' ? args.startDate : undefined,
+    });
+    return { content: [{ type: 'text', text: JSON.stringify(completeInfoResult, null, 2) }] };
+  },
+};
+
+const salesToolHandlers: Record<string, ToolHandler> = {
+  getServices: async (args) => {
+    const servicesResult = await getServicesTool(
+      args.programIds as number[] | undefined,
+      args.sessionTypeIds as number[] | undefined,
+      args.locationId as number | undefined,
+      args.classId as number | undefined,
+      args.hideRelatedPrograms as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(servicesResult, null, 2) }] };
+  },
+  resolveCheckoutService: async (args) => {
+    const resolved = await resolveCheckoutServiceTool(
+      args.staffId as number,
+      args.sessionTypeId as number,
+      args.locationId as number | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(resolved, null, 2) }] };
+  },
+  getPricingMap: async () => {
+    const pricingMap = await getPricingMapTool();
+    return { content: [{ type: 'text', text: JSON.stringify(pricingMap, null, 2) }] };
+  },
+  setStylistTier: async (args) => {
+    const updatedTier = await setStylistTierTool(
+      args.staffId as number,
+      args.tier as StylistTier | null
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(updatedTier, null, 2) }] };
+  },
+  getSessionTypePricingOptions: async (args) => {
+    const options = await getSessionTypePricingOptionsTool(
+      args.sessionTypeId as number,
+      args.locationId as number | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(options, null, 2) }] };
+  },
+  setSessionTypeService: async (args) => {
+    const updatedService = await setSessionTypeServiceTool(
+      args.sessionTypeId as number,
+      args.tier as StylistTier,
+      args.serviceId as number | null,
+      args.locationId as number | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(updatedService, null, 2) }] };
+  },
+  getPackages: async (args) => {
+    const packagesResult = await getPackagesTool(
+      args.locationId as number | undefined,
+      args.packageIds as number[] | undefined,
+      args.sellOnline as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(packagesResult, null, 2) }] };
+  },
+  getProducts: async (args) => {
+    const productsResult = await getProductsTool(
+      args.productIds as number[] | undefined,
+      args.searchText as string | undefined,
+      args.categoryIds as number[] | undefined,
+      args.subCategoryIds as number[] | undefined,
+      args.sellOnline as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(productsResult, null, 2) }] };
+  },
+  getContracts: async (args) => {
+    const getContractsResult = await getContractsTool(
+      args.locationId as number,
+      args.contractIds as number[] | undefined,
+      args.soldOnline as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(getContractsResult, null, 2) }] };
+  },
+  getCustomPaymentMethods: async () => {
+    const customPaymentMethodsResult = await getCustomPaymentMethodsTool();
+    return { content: [{ type: 'text', text: JSON.stringify(customPaymentMethodsResult, null, 2) }] };
+  },
+  getSales: async (args) => {
+    const salesResult = await getSalesTool({
+      startDate: args.startDate as string | undefined,
+      endDate: args.endDate as string | undefined,
+      productsOnly: args.productsOnly as boolean | undefined,
+      salesRepIds: args.salesRepIds as number[] | undefined,
+      clientIds: args.clientIds as string[] | undefined,
+      matchAppointments: args.matchAppointments as boolean | undefined,
+    });
+    return { content: [{ type: 'text', text: JSON.stringify(salesResult, null, 2) }] };
+  },
+  getSale: async (args) => {
+    const saleResult = await getSaleTool(args.saleId as number, args.date as string);
+    return { content: [{ type: 'text', text: JSON.stringify(saleResult, null, 2) }] };
+  },
+  checkoutShoppingCart: async (args) => {
+    const checkoutResult = await checkoutShoppingCartTool(
+      args.clientId as string,
+      args.items as any,
+      args.payments as any,
+      args.inStore as boolean | undefined,
+      args.promotionCode as string | undefined,
+      args.sendEmail as boolean | undefined,
+      args.locationId as number | undefined,
+      undefined,
+      undefined,
+      args.test === true
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(checkoutResult, null, 2) }] };
+  },
+  purchaseContract: async (args) => {
+    const purchaseResult = await purchaseContractTool(
+      args.clientId as string,
+      args.contractId as number,
+      args.startDate as string,
+      args.firstPaymentOccurs as any,
+      args.clientSignature as string | undefined,
+      args.promotionCode as string | undefined,
+      args.locationId as number | undefined,
+      args.useAccountCredit as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(purchaseResult, null, 2) }] };
+  },
+};
+
+const siteToolHandlers: Record<string, ToolHandler> = {
+  getStaff: async (args) => {
+    const staffResult = await getStaffTool(
+      args.staffIds as number[] | undefined,
+      args.filters as string[] | undefined,
+      args.sessionTypeId as number | undefined,
+      args.locationId as number | undefined,
+      args.startDateTime as string | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(staffResult, null, 2) }] };
+  },
+  getSites: async (args) => {
+    const sitesResult = await getSitesTool(args.siteId as string | undefined);
+    return { content: [{ type: 'text', text: JSON.stringify(sitesResult, null, 2) }] };
+  },
+  getLocations: async () => {
+    const locationsResult = await getLocationsTool();
+    return { content: [{ type: 'text', text: JSON.stringify(locationsResult, null, 2) }] };
+  },
+  getPrograms: async (args) => {
+    const programsResult = await getProgramsTool(
+      args.scheduleType as any,
+      args.onlineOnly as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(programsResult, null, 2) }] };
+  },
+  getResources: async (args) => {
+    const resourcesResult = await getResourcesTool(
+      args.locationIds as number[] | undefined,
+      args.programIds as number[] | undefined,
+      args.resourceIds as number[] | undefined,
+      args.scheduleTypes as string[] | undefined,
+      args.includeInactive as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(resourcesResult, null, 2) }] };
+  },
+  getSessionTypes: async (args) => {
+    const sessionTypesResult = await getSessionTypesTool(
+      args.programIds as number[] | undefined,
+      args.onlineOnly as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(sessionTypesResult, null, 2) }] };
+  },
+  getActivationCode: async () => {
+    const activationResult = await getActivationCodeTool();
+    return { content: [{ type: 'text', text: JSON.stringify(activationResult, null, 2) }] };
+  },
+  getStaffAppointments: async (args) => {
+    const appointmentsResult = await getStaffAppointmentsTool(
+      args.staffIds as number[],
+      args.locationIds as number[] | undefined,
+      args.startDate as string | undefined,
+      args.endDate as string | undefined,
+      args.appointmentIds as number[] | undefined,
+      args.clientId as string | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(appointmentsResult, null, 2) }] };
+  },
+  addAppointment: async (args) => {
+    const addAppointmentResult = await addAppointmentTool(
+      args.clientId as string,
+      args.staffId as number,
+      args.locationId as number,
+      args.sessionTypeId as number,
+      args.startDateTime as string,
+      args.resourceIds as number[] | undefined,
+      args.notes as string | undefined,
+      args.staffRequested as boolean | undefined,
+      args.executePayment as boolean | undefined,
+      args.sendEmail as boolean | undefined,
+      args.applyPayment as boolean | undefined,
+      args.test as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(addAppointmentResult, null, 2) }] };
+  },
+  updateAppointment: async (args) => {
+    const updateAppointmentResult = await updateAppointmentTool(
+      args.clientId as string,
+      args.appointmentId as number,
+      args.staffId as number | undefined,
+      args.startDateTime as string | undefined,
+      args.endDateTime as string | undefined,
+      args.resourceIds as number[] | undefined,
+      args.notes as string | undefined,
+      args.executePayment as boolean | undefined,
+      args.sendEmail as boolean | undefined,
+      args.applyPayment as boolean | undefined,
+      args.execute as UpdateAppointmentExecute | undefined,
+      args.sessionTypeId as number | undefined,
+      args.test as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(updateAppointmentResult, null, 2) }] };
+  },
+  cancelAppointments: async (args) => {
+    const cancelAppointmentsResult = await cancelAppointmentsTool(
+      args.clientId as string,
+      args.appointmentIds as number[],
+      args.lateCancel as boolean | undefined,
+      args.sendEmail as boolean | undefined,
+      args.test as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(cancelAppointmentsResult, null, 2) }] };
+  },
+  cancelClientBooking: async (args) => {
+    const cancelBookingResult = await cancelClientBookingTool({
+      clientId: args.clientId as string,
+      classId: args.classId as number | undefined,
+      appointmentId: args.appointmentId as number | undefined,
+      visitId: args.visitId as number | undefined,
+      startDateTime: args.startDateTime as string | undefined,
+      classScheduleId: args.classScheduleId as number | undefined,
+      lateCancel: args.lateCancel as boolean | undefined,
+      sendEmail: args.sendEmail as boolean | undefined,
+      observeBalance: args.observeBalance as boolean | undefined,
+    });
+    return { content: [{ type: 'text', text: JSON.stringify(cancelBookingResult, null, 2) }] };
+  },
+  getBookableItems: async (args) => {
+    const bookableResult = await getBookableItemsTool(
+      args.sessionTypeIds as number[],
+      args.locationIds as number[] | undefined,
+      args.staffIds as number[] | undefined,
+      args.startDate as string | undefined,
+      args.endDate as string | undefined,
+      args.appointmentId as number | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(bookableResult, null, 2) }] };
+  },
+  getActiveSessionTimes: async (args) => {
+    const activeTimesResult = await getActiveSessionTimesTool(
+      args.scheduleType as any,
+      args.sessionTypeIds as number[] | undefined,
+      args.startTime as string | undefined,
+      args.endTime as string | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(activeTimesResult, null, 2) }] };
+  },
+  getScheduleItems: async (args) => {
+    const scheduleItemsResult = await getScheduleItemsTool(
+      args.locationIds as number[] | undefined,
+      args.staffIds as number[] | undefined,
+      args.startDate as string | undefined,
+      args.endDate as string | undefined,
+      args.ignorePrepFinishTimes as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(scheduleItemsResult, null, 2) }] };
+  },
+};
+
+const enrollmentToolHandlers: Record<string, ToolHandler> = {
+  getEnrollments: async (args) => {
+    const enrollmentsResult = await getEnrollmentsTool(
+      args.locationIds as number[] | undefined,
+      args.classScheduleIds as number[] | undefined,
+      args.staffIds as number[] | undefined,
+      args.programIds as number[] | undefined,
+      args.sessionTypeIds as number[] | undefined,
+      args.startDate as string | undefined,
+      args.endDate as string | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(enrollmentsResult, null, 2) }] };
+  },
+  addClientToEnrollment: async (args) => {
+    const addEnrollmentResult = await addClientToEnrollmentTool(
+      args.clientId as string,
+      args.classScheduleId as number,
+      args.enrollDateForward as string | undefined,
+      args.enrollOpenDates as string[] | undefined,
+      args.waitlist as boolean | undefined,
+      args.sendEmail as boolean | undefined,
+      args.test as boolean | undefined,
+      args.waitlistEntryId as number | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(addEnrollmentResult, null, 2) }] };
+  },
+  getClientEnrollments: async (args) => {
+    const clientEnrollmentsResult = await getClientEnrollmentsTool(
+      args.clientId as string,
+      args.startDate as string | undefined,
+      args.endDate as string | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(clientEnrollmentsResult, null, 2) }] };
+  },
+  cancelEnrollmentVisits: async (args) => {
+    const cancelEnrollmentResult = await cancelEnrollmentVisitsTool(
+      args.clientId as string,
+      args.visitIds as number[],
+      args.lateCancel as boolean | undefined,
+      args.sendEmail as boolean | undefined
+    );
+    return { content: [{ type: 'text', text: JSON.stringify(cancelEnrollmentResult, null, 2) }] };
+  },
+};
+
+const toolHandlers: Record<string, ToolHandler> = {
+  ...classToolHandlers,
+  ...clientToolHandlers,
+  ...salesToolHandlers,
+  ...siteToolHandlers,
+  ...enrollmentToolHandlers,
+};
+
 const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult> => {
   const { name, arguments: args } = request.params;
 
   try {
     assertToolAllowed(name);
-    switch (name) {
-      case 'getTeacherSchedule':
-        const teacherResult = await getTeacherScheduleTool(
-          args.teacherName as string,
-          args.startDate as string | undefined,
-          args.endDate as string | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(teacherResult, null, 2) }] };
-      
-      case 'getStaff':
-        const staffResult = await getStaffTool(
-          args.staffIds as number[] | undefined,
-          args.filters as string[] | undefined,
-          args.sessionTypeId as number | undefined,
-          args.locationId as number | undefined,
-          args.startDateTime as string | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(staffResult, null, 2) }] };
-      
-      case 'getClasses':
-        const classesResult = await getClassesTool(
-          args.startDate as string | undefined,
-          args.endDate as string | undefined,
-          args.locationIds as number[] | undefined,
-          args.classDescriptionIds as number[] | undefined,
-          args.staffIds as number[] | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(classesResult, null, 2) }] };
-      
-      case 'getClassDescriptions':
-        const descriptionsResult = await getClassDescriptionsTool();
-        return { content: [{ type: 'text', text: JSON.stringify(descriptionsResult, null, 2) }] };
-      
-      case 'getClassSchedules':
-        const schedulesResult = await getClassSchedulesTool(
-          args.locationIds as number[] | undefined,
-          args.sessionTypeIds as number[] | undefined,
-          args.staffIds as number[] | undefined,
-          args.programIds as number[] | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(schedulesResult, null, 2) }] };
-      
-      case 'addClientToClass':
-        const addClassResult = await addClientToClassTool(
-          args.clientId as string,
-          args.classId as number,
-          args.requirePayment as boolean | undefined,
-          args.waitlist as boolean | undefined,
-          args.test as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(addClassResult, null, 2) }] };
-      
-      case 'removeClientFromClass':
-        const removeClassResult = await removeClientFromClassTool(
-          args.clientId as string,
-          args.classId as number,
-          args.lateCancel as boolean | undefined,
-          undefined,
-          undefined,
-          args.sendEmail as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(removeClassResult, null, 2) }] };
-      
-      case 'getWaitlistEntries':
-        const waitlistResult = await getWaitlistEntriesTool(
-          args.classScheduleIds as number[] | undefined,
-          args.classIds as number[] | undefined,
-          args.clientIds as string[] | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(waitlistResult, null, 2) }] };
-      
-      case 'substituteClassTeacher':
-        const subResult = await substituteClassTeacherTool(
-          args.classId as number,
-          args.substituteTeacherId as number
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(subResult, null, 2) }] };
-
-      case 'getClassVisits':
-        const classVisitsResult = await getClassVisitsTool(
-          args.classId as number,
-          args.lastModifiedDate as string | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(classVisitsResult, null, 2) }] };
-
-      case 'getClients':
-        const clientsResult = await getClientsTool(
-          args.searchText as string | undefined,
-          args.clientIds as string[] | undefined,
-          args.lastModifiedDate as string | undefined,
-          args.isProspect as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(clientsResult, null, 2) }] };
-      
-      case 'addClient':
-        const addClientResult = await addClientTool(
-          args.firstName as string,
-          args.lastName as string,
-          args.email as string | undefined,
-          args.mobilePhone as string | undefined,
-          args.birthDate as string | undefined,
-          args.addressLine1 as string | undefined,
-          args.city as string | undefined,
-          args.state as string | undefined,
-          args.postalCode as string | undefined,
-          args.country as string | undefined,
-          args.emergencyContactName as string | undefined,
-          args.emergencyContactPhone as string | undefined,
-          args.emergencyContactRelationship as string | undefined,
-          args.sendAccountEmails as boolean | undefined,
-          args.referredBy as string | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(addClientResult, null, 2) }] };
-      
-      case 'updateClient':
-        const updateClientResult = await updateClientTool(
-          args.clientId as string,
-          args.updates as any
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(updateClientResult, null, 2) }] };
-      
-      case 'getClientVisits':
-        const visitsResult = await getClientVisitsTool(
-          args.clientId as string,
-          args.startDate as string | undefined,
-          args.endDate as string | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(visitsResult, null, 2) }] };
-      
-      case 'getClientSchedule':
-        const clientScheduleResult = await getClientScheduleTool(
-          args.clientId as string,
-          args.startDate as string | undefined,
-          args.endDate as string | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(clientScheduleResult, null, 2) }] };
-
-      case 'getClientMemberships':
-        const membershipsResult = await getClientMembershipsTool(
-          args.clientId as string,
-          args.locationId as number | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(membershipsResult, null, 2) }] };
-      
-      case 'addClientArrival':
-        const arrivalResult = await addClientArrivalTool(
-          args.clientId as string,
-          args.locationId as number
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(arrivalResult, null, 2) }] };
-      
-      case 'getClientAccountBalances':
-        const balancesResult = await getClientAccountBalancesTool(args.clientId as string);
-        return { content: [{ type: 'text', text: JSON.stringify(balancesResult, null, 2) }] };
-      
-      case 'getClientContracts':
-        const contractsResult = await getClientContractsTool(args.clientId as string);
-        return { content: [{ type: 'text', text: JSON.stringify(contractsResult, null, 2) }] };
-
-      case 'getClientFormulaNotes':
-        const formulaNotesResult = await getClientFormulaNotesTool(
-          args.clientId as string | undefined,
-          args.appointmentId as number | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(formulaNotesResult, null, 2) }] };
-      
-      case 'getClientPurchases':
-        const purchasesResult = await getClientPurchasesTool(args.clientId as string, {
-          startDate: typeof args.startDate === 'string' ? args.startDate : undefined,
-          endDate: typeof args.endDate === 'string' ? args.endDate : undefined,
-          saleId: typeof args.saleId === 'number' ? args.saleId : undefined,
-        });
-        return { content: [{ type: 'text', text: JSON.stringify(purchasesResult, null, 2) }] };
-
-      case 'getClientCompleteInfo':
-        const completeInfoResult = await getClientCompleteInfoTool(args.clientId as string, {
-          requiredClientData: Array.isArray(args.requiredClientData)
-            ? (args.requiredClientData as Array<'Services' | 'Contracts' | 'Memberships' | 'ArrivalPrograms'>)
-            : undefined,
-          showActiveOnly: args.showActiveOnly === true ? true : undefined,
-          startDate: typeof args.startDate === 'string' ? args.startDate : undefined,
-        });
-        return { content: [{ type: 'text', text: JSON.stringify(completeInfoResult, null, 2) }] };
-
-      case 'getServices':
-        const servicesResult = await getServicesTool(
-          args.programIds as number[] | undefined,
-          args.sessionTypeIds as number[] | undefined,
-          args.locationId as number | undefined,
-          args.classId as number | undefined,
-          args.hideRelatedPrograms as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(servicesResult, null, 2) }] };
-
-      case 'resolveCheckoutService': {
-        const resolved = await resolveCheckoutServiceTool(
-          args.staffId as number,
-          args.sessionTypeId as number,
-          args.locationId as number | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(resolved, null, 2) }] };
-      }
-
-      case 'getPricingMap': {
-        const pricingMap = await getPricingMapTool();
-        return { content: [{ type: 'text', text: JSON.stringify(pricingMap, null, 2) }] };
-      }
-
-      case 'setStylistTier': {
-        const updatedTier = await setStylistTierTool(
-          args.staffId as number,
-          args.tier as StylistTier | null
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(updatedTier, null, 2) }] };
-      }
-
-      case 'getSessionTypePricingOptions': {
-        const options = await getSessionTypePricingOptionsTool(
-          args.sessionTypeId as number,
-          args.locationId as number | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(options, null, 2) }] };
-      }
-
-      case 'setSessionTypeService': {
-        const updatedService = await setSessionTypeServiceTool(
-          args.sessionTypeId as number,
-          args.tier as StylistTier,
-          args.serviceId as number | null,
-          args.locationId as number | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(updatedService, null, 2) }] };
-      }
-
-      case 'getPackages':
-        const packagesResult = await getPackagesTool(
-          args.locationId as number | undefined,
-          args.packageIds as number[] | undefined,
-          args.sellOnline as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(packagesResult, null, 2) }] };
-      
-      case 'getProducts':
-        const productsResult = await getProductsTool(
-          args.productIds as number[] | undefined,
-          args.searchText as string | undefined,
-          args.categoryIds as number[] | undefined,
-          args.subCategoryIds as number[] | undefined,
-          args.sellOnline as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(productsResult, null, 2) }] };
-      
-      case 'getContracts':
-        const getContractsResult = await getContractsTool(
-          args.locationId as number,
-          args.contractIds as number[] | undefined,
-          args.soldOnline as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(getContractsResult, null, 2) }] };
-      
-      case 'getCustomPaymentMethods':
-        const customPaymentMethodsResult = await getCustomPaymentMethodsTool();
-        return { content: [{ type: 'text', text: JSON.stringify(customPaymentMethodsResult, null, 2) }] };
-
-      case 'getSales':
-        const salesResult = await getSalesTool({
-          startDate: args.startDate as string | undefined,
-          endDate: args.endDate as string | undefined,
-          productsOnly: args.productsOnly as boolean | undefined,
-          salesRepIds: args.salesRepIds as number[] | undefined,
-          clientIds: args.clientIds as string[] | undefined,
-          matchAppointments: args.matchAppointments as boolean | undefined,
-        });
-        return { content: [{ type: 'text', text: JSON.stringify(salesResult, null, 2) }] };
-
-      case 'getSale':
-        const saleResult = await getSaleTool(args.saleId as number, args.date as string);
-        return { content: [{ type: 'text', text: JSON.stringify(saleResult, null, 2) }] };
-
-      case 'checkoutShoppingCart':
-        const checkoutResult = await checkoutShoppingCartTool(
-          args.clientId as string,
-          args.items as any,
-          args.payments as any,
-          args.inStore as boolean | undefined,
-          args.promotionCode as string | undefined,
-          args.sendEmail as boolean | undefined,
-          args.locationId as number | undefined,
-          undefined,
-          undefined,
-          args.test === true
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(checkoutResult, null, 2) }] };
-      
-      case 'purchaseContract':
-        const purchaseResult = await purchaseContractTool(
-          args.clientId as string,
-          args.contractId as number,
-          args.startDate as string,
-          args.firstPaymentOccurs as any,
-          args.clientSignature as string | undefined,
-          args.promotionCode as string | undefined,
-          args.locationId as number | undefined,
-          args.useAccountCredit as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(purchaseResult, null, 2) }] };
-      
-      case 'getSites':
-        const sitesResult = await getSitesTool(args.siteId as string | undefined);
-        return { content: [{ type: 'text', text: JSON.stringify(sitesResult, null, 2) }] };
-      
-      case 'getLocations':
-        const locationsResult = await getLocationsTool();
-        return { content: [{ type: 'text', text: JSON.stringify(locationsResult, null, 2) }] };
-      
-      case 'getPrograms':
-        const programsResult = await getProgramsTool(
-          args.scheduleType as any,
-          args.onlineOnly as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(programsResult, null, 2) }] };
-      
-      case 'getResources':
-        const resourcesResult = await getResourcesTool(
-          args.locationIds as number[] | undefined,
-          args.programIds as number[] | undefined,
-          args.resourceIds as number[] | undefined,
-          args.scheduleTypes as string[] | undefined,
-          args.includeInactive as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(resourcesResult, null, 2) }] };
-      
-      case 'getSessionTypes':
-        const sessionTypesResult = await getSessionTypesTool(
-          args.programIds as number[] | undefined,
-          args.onlineOnly as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(sessionTypesResult, null, 2) }] };
-      
-      case 'getActivationCode':
-        const activationResult = await getActivationCodeTool();
-        return { content: [{ type: 'text', text: JSON.stringify(activationResult, null, 2) }] };
-      
-      case 'getStaffAppointments':
-        const appointmentsResult = await getStaffAppointmentsTool(
-          args.staffIds as number[],
-          args.locationIds as number[] | undefined,
-          args.startDate as string | undefined,
-          args.endDate as string | undefined,
-          args.appointmentIds as number[] | undefined,
-          args.clientId as string | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(appointmentsResult, null, 2) }] };
-      
-      case 'addAppointment':
-        const addAppointmentResult = await addAppointmentTool(
-          args.clientId as string,
-          args.staffId as number,
-          args.locationId as number,
-          args.sessionTypeId as number,
-          args.startDateTime as string,
-          args.resourceIds as number[] | undefined,
-          args.notes as string | undefined,
-          args.staffRequested as boolean | undefined,
-          args.executePayment as boolean | undefined,
-          args.sendEmail as boolean | undefined,
-          args.applyPayment as boolean | undefined,
-          args.test as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(addAppointmentResult, null, 2) }] };
-      
-      case 'updateAppointment':
-        const updateAppointmentResult = await updateAppointmentTool(
-          args.clientId as string,
-          args.appointmentId as number,
-          args.staffId as number | undefined,
-          args.startDateTime as string | undefined,
-          args.endDateTime as string | undefined,
-          args.resourceIds as number[] | undefined,
-          args.notes as string | undefined,
-          args.executePayment as boolean | undefined,
-          args.sendEmail as boolean | undefined,
-          args.applyPayment as boolean | undefined,
-          args.execute as UpdateAppointmentExecute | undefined,
-          args.sessionTypeId as number | undefined,
-          args.test as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(updateAppointmentResult, null, 2) }] };
-
-      case 'cancelAppointments':
-        const cancelAppointmentsResult = await cancelAppointmentsTool(
-          args.clientId as string,
-          args.appointmentIds as number[],
-          args.lateCancel as boolean | undefined,
-          args.sendEmail as boolean | undefined,
-          args.test as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(cancelAppointmentsResult, null, 2) }] };
-
-      case 'cancelClientBooking':
-        const cancelBookingResult = await cancelClientBookingTool({
-          clientId: args.clientId as string,
-          classId: args.classId as number | undefined,
-          appointmentId: args.appointmentId as number | undefined,
-          visitId: args.visitId as number | undefined,
-          startDateTime: args.startDateTime as string | undefined,
-          classScheduleId: args.classScheduleId as number | undefined,
-          lateCancel: args.lateCancel as boolean | undefined,
-          sendEmail: args.sendEmail as boolean | undefined,
-          observeBalance: args.observeBalance as boolean | undefined,
-        });
-        return { content: [{ type: 'text', text: JSON.stringify(cancelBookingResult, null, 2) }] };
-      
-      case 'getBookableItems':
-        const bookableResult = await getBookableItemsTool(
-          args.sessionTypeIds as number[],
-          args.locationIds as number[] | undefined,
-          args.staffIds as number[] | undefined,
-          args.startDate as string | undefined,
-          args.endDate as string | undefined,
-          args.appointmentId as number | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(bookableResult, null, 2) }] };
-      
-      case 'getActiveSessionTimes':
-        const activeTimesResult = await getActiveSessionTimesTool(
-          args.scheduleType as any,
-          args.sessionTypeIds as number[] | undefined,
-          args.startTime as string | undefined,
-          args.endTime as string | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(activeTimesResult, null, 2) }] };
-      
-      case 'getScheduleItems':
-        const scheduleItemsResult = await getScheduleItemsTool(
-          args.locationIds as number[] | undefined,
-          args.staffIds as number[] | undefined,
-          args.startDate as string | undefined,
-          args.endDate as string | undefined,
-          args.ignorePrepFinishTimes as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(scheduleItemsResult, null, 2) }] };
-      
-      case 'getEnrollments':
-        const enrollmentsResult = await getEnrollmentsTool(
-          args.locationIds as number[] | undefined,
-          args.classScheduleIds as number[] | undefined,
-          args.staffIds as number[] | undefined,
-          args.programIds as number[] | undefined,
-          args.sessionTypeIds as number[] | undefined,
-          args.startDate as string | undefined,
-          args.endDate as string | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(enrollmentsResult, null, 2) }] };
-
-      case 'addClientToEnrollment':
-        const addEnrollmentResult = await addClientToEnrollmentTool(
-          args.clientId as string,
-          args.classScheduleId as number,
-          args.enrollDateForward as string | undefined,
-          args.enrollOpenDates as string[] | undefined,
-          args.waitlist as boolean | undefined,
-          args.sendEmail as boolean | undefined,
-          args.test as boolean | undefined,
-          args.waitlistEntryId as number | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(addEnrollmentResult, null, 2) }] };
-
-      case 'getClientEnrollments':
-        const clientEnrollmentsResult = await getClientEnrollmentsTool(
-          args.clientId as string,
-          args.startDate as string | undefined,
-          args.endDate as string | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(clientEnrollmentsResult, null, 2) }] };
-
-      case 'cancelEnrollmentVisits':
-        const cancelEnrollmentResult = await cancelEnrollmentVisitsTool(
-          args.clientId as string,
-          args.visitIds as number[],
-          args.lateCancel as boolean | undefined,
-          args.sendEmail as boolean | undefined
-        );
-        return { content: [{ type: 'text', text: JSON.stringify(cancelEnrollmentResult, null, 2) }] };
-      
-      default:
-        return {
-          content: [{ type: 'text', text: `Unknown tool: ${name}` }],
-          isError: true,
-        };
-    }
+    const handler = toolHandlers[name];
+    if (!handler) return unknownToolResult(name);
+    return await handler(args as ToolArguments);
   } catch (error: unknown) {
-    return {
-      content: [{ type: 'text', text: `Error: ${errorMessage(error)}` }],
-      isError: true,
-    };
+    return toolErrorResult(error);
   }
 };
 
@@ -1621,48 +1643,106 @@ function createMcpServerForOneConnection(): Server {
 
 type TransportKind = 'stdio' | 'sse' | 'http';
 
+const TRANSPORT_KINDS = new Set<TransportKind>(['stdio', 'sse', 'http']);
+
+type ParsedFlag = 'transport' | 'port' | 'host' | 'sslCert' | 'sslKey';
+
+const FLAG_NAMES: Record<string, ParsedFlag> = {
+  '--transport': 'transport',
+  '-t': 'transport',
+  '--port': 'port',
+  '-p': 'port',
+  '--host': 'host',
+  '--ssl-cert': 'sslCert',
+  '--ssl-key': 'sslKey',
+};
+
+type ParsedFlags = Partial<Record<ParsedFlag, string>>;
+
 function nonEmpty(value: string | undefined): string | undefined {
   return value ? value : undefined;
 }
 
-function parseArgs(): { transport: TransportKind, port?: number, host?: string, sslCert?: string, sslKey?: string } {
-  const args = process.argv.slice(2);
-  let rawTransport: string | undefined;
-  let port: number | undefined;
-  let host: string | undefined;
-  let sslCert: string | undefined;
-  let sslKey: string | undefined;
-
+function parseFlags(args: string[]): ParsedFlags {
+  const flags: ParsedFlags = {};
   for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === '--transport' || arg === '-t') {
-      rawTransport = args[++i];
-    } else if (arg === '--port' || arg === '-p') {
-      port = parseInt(args[++i], 10);
-    } else if (arg === '--host') {
-      host = args[++i];
-    } else if (arg === '--ssl-cert') {
-      sslCert = args[++i];
-    } else if (arg === '--ssl-key') {
-      sslKey = args[++i];
-    }
+    const flag = FLAG_NAMES[args[i]];
+    if (flag) flags[flag] = args[++i];
   }
+  return flags;
+}
 
-  rawTransport = (nonEmpty(rawTransport) ?? nonEmpty(process.env.MCP_TRANSPORT) ?? 'stdio').toLowerCase();
-  if (rawTransport !== 'stdio' && rawTransport !== 'sse' && rawTransport !== 'http') {
-    console.error(`Unknown transport "${rawTransport}"; expected stdio, sse or http.`);
-    process.exit(1);
-  }
+function resolveTransport(rawTransport: string | undefined): TransportKind {
+  const transport = (nonEmpty(rawTransport) ?? nonEmpty(process.env.MCP_TRANSPORT) ?? 'stdio').toLowerCase();
+  if (TRANSPORT_KINDS.has(transport as TransportKind)) return transport as TransportKind;
+  console.error(`Unknown transport "${transport}"; expected stdio, sse or http.`);
+  process.exit(1);
+}
 
-  const envPort = rawTransport === 'http'
+function resolvePort(transport: TransportKind, rawPort: string | undefined): number | undefined {
+  if (rawPort !== undefined) return parseInt(rawPort, 10);
+  const envPort = transport === 'http'
     ? process.env.PORT || process.env.MCP_PORT
     : process.env.MCP_PORT;
-  port ??= parseInt(envPort || '', 10) || undefined;
-  host ??= process.env.MCP_HOST;
-  sslCert ??= process.env.MCP_SSL_CERT;
-  sslKey ??= process.env.MCP_SSL_KEY;
+  return parseInt(envPort || '', 10) || undefined;
+}
 
-  return { transport: rawTransport, port, host, sslCert, sslKey };
+function parseArgs(): { transport: TransportKind, port?: number, host?: string, sslCert?: string, sslKey?: string } {
+  const flags = parseFlags(process.argv.slice(2));
+  const transport = resolveTransport(flags.transport);
+
+  return {
+    transport,
+    port: resolvePort(transport, flags.port),
+    host: flags.host ?? process.env.MCP_HOST,
+    sslCert: flags.sslCert ?? process.env.MCP_SSL_CERT,
+    sslKey: flags.sslKey ?? process.env.MCP_SSL_KEY,
+  };
+}
+
+function isLoopbackHost(host: string): boolean {
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+}
+
+function logDnsRebindingSettings(host: string, dnsRebinding: DnsRebindingSettings): void {
+  if (!dnsRebinding.enableDnsRebindingProtection) {
+    console.error('DNS rebinding protection: DISABLED (MCP_DNS_REBINDING_PROTECTION opt-out set)');
+    return;
+  }
+  console.error(`DNS rebinding protection: ON (allowed hosts: ${dnsRebinding.allowedHosts.join(', ')})`);
+  if (process.env.MCP_ALLOWED_HOSTS || isLoopbackHost(host)) return;
+  console.error(
+    `WARNING: bound to ${host} but no MCP_ALLOWED_HOSTS set. ` +
+    'Remote clients will be rejected until you set MCP_ALLOWED_HOSTS to your public hostname, ' +
+    'or set MCP_DNS_REBINDING_PROTECTION=false to disable the check.'
+  );
+}
+
+function createSseHttpServer(config: { sslCert?: string, sslKey?: string }, host: string, port: number): http.Server | https.Server {
+  if (!config.sslCert || !config.sslKey) {
+    console.error(`Starting HTTP SSE server on ${host}:${port}`);
+    return http.createServer();
+  }
+  try {
+    const sslOptions = {
+      cert: fs.readFileSync(config.sslCert),
+      key: fs.readFileSync(config.sslKey),
+    };
+    const server = https.createServer(sslOptions);
+    console.error(`Starting HTTPS SSE server on ${host}:${port}`);
+    return server;
+  } catch (error) {
+    console.error('Failed to load SSL certificates:', error);
+    console.error('Falling back to HTTP server');
+    return http.createServer();
+  }
+}
+
+function logSseEndpoints(host: string, port: number, sslCert: string | undefined): void {
+  const scheme = sslCert ? 'https' : 'http';
+  console.error(`Mindbody MCP Server v2.0 (SSE) listening on ${host}:${port}`);
+  console.error(`Health check: ${scheme}://${host}:${port}/health`);
+  console.error(`SSE endpoint: ${scheme}://${host}:${port}/sse`);
 }
 
 async function startSSEServer(config: { port?: number, host?: string, sslCert?: string, sslKey?: string }) {
@@ -1672,38 +1752,9 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
   const authToken = resolveSseAuthToken(host, process.env.MCP_AUTH_TOKEN);
 
   const dnsRebinding = resolveDnsRebindingSettings(port);
-  if (dnsRebinding.enableDnsRebindingProtection) {
-    console.error(`DNS rebinding protection: ON (allowed hosts: ${dnsRebinding.allowedHosts.join(', ')})`);
-    if (!process.env.MCP_ALLOWED_HOSTS && host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') {
-      console.error(
-        `WARNING: bound to ${host} but no MCP_ALLOWED_HOSTS set. ` +
-        'Remote clients will be rejected until you set MCP_ALLOWED_HOSTS to your public hostname, ' +
-        'or set MCP_DNS_REBINDING_PROTECTION=false to disable the check.'
-      );
-    }
-  } else {
-    console.error('DNS rebinding protection: DISABLED (MCP_DNS_REBINDING_PROTECTION opt-out set)');
-  }
+  logDnsRebindingSettings(host, dnsRebinding);
 
-  let httpServer: http.Server | https.Server;
-  
-  if (config.sslCert && config.sslKey) {
-    try {
-      const sslOptions = {
-        cert: fs.readFileSync(config.sslCert),
-        key: fs.readFileSync(config.sslKey),
-      };
-      httpServer = https.createServer(sslOptions);
-      console.error(`Starting HTTPS SSE server on ${host}:${port}`);
-    } catch (error) {
-      console.error('Failed to load SSL certificates:', error);
-      console.error('Falling back to HTTP server');
-      httpServer = http.createServer();
-    }
-  } else {
-    httpServer = http.createServer();
-    console.error(`Starting HTTP SSE server on ${host}:${port}`);
-  }
+  const httpServer = createSseHttpServer(config, host, port);
 
   const sse = createSseRequestHandler({
     createMcpServer: createMcpServerForOneConnection,
@@ -1717,9 +1768,7 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
 
   await new Promise<void>((resolve, reject) => {
     httpServer.listen(port, host, () => {
-      console.error(`Mindbody MCP Server v2.0 (SSE) listening on ${host}:${port}`);
-      console.error(`Health check: http${config.sslCert ? 's' : ''}://${host}:${port}/health`);
-      console.error(`SSE endpoint: http${config.sslCert ? 's' : ''}://${host}:${port}/sse`);
+      logSseEndpoints(host, port, config.sslCert);
       resolve();
     });
     httpServer.on('error', reject);

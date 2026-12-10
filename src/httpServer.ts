@@ -47,6 +47,67 @@ const json = (res: http.ServerResponse, status: number, body: unknown, headers: 
   res.end(JSON.stringify(body));
 };
 
+const requestPath = (req: http.IncomingMessage): string => (req.url ?? '').split('?')[0];
+
+const isHealthCheck = (path: string, method: string | undefined): boolean =>
+  path === '/health' && method === 'GET';
+
+function rejectInvalidHost(req: http.IncomingMessage, res: http.ServerResponse, opts: HttpServerOptions): boolean {
+  const hostHeader = req.headers.host ?? '';
+  if (opts.allowUnauthenticated && !LOOPBACK_HOSTS.has(hostnameOf(hostHeader))) {
+    json(res, 403, { error: 'Invalid Host header' });
+    return true;
+  }
+  if (opts.allowedHosts?.length && !opts.allowedHosts.includes(hostHeader)) {
+    json(res, 403, { error: 'Invalid Host header' });
+    return true;
+  }
+  return false;
+}
+
+async function requireCaller(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  verifyAccessJwt: AccessJwtVerifier | undefined,
+): Promise<string | undefined> {
+  if (!verifyAccessJwt) return 'anonymous';
+  const header = req.headers['cf-access-jwt-assertion'];
+  const verified = await verifyAccessJwt(Array.isArray(header) ? header[0] : header);
+  if (verified !== undefined) return verified;
+  json(res, 401, { error: 'Unauthorized' });
+  return undefined;
+}
+
+async function handleMcpRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  opts: HttpServerOptions,
+  who: string,
+): Promise<void> {
+  console.error(`[mcp] ${new Date().toISOString()} POST /mcp client=${who}`);
+  let server: Server | undefined;
+  let transport: StreamableHTTPServerTransport | undefined;
+  res.on('close', () => {
+    void transport?.close();
+    void server?.close();
+  });
+  try {
+    const scope = (opts.cacheScopeFor ?? sharedLoginScope)(who);
+    server = opts.createServer();
+    transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const connected = { server, transport };
+    await runWithCacheScope(scope, async () => {
+      await connected.server.connect(connected.transport);
+      await connected.transport.handleRequest(req, res);
+    });
+  } catch (error) {
+    console.error('[mcp] request failed:', error);
+    if (!res.headersSent) {
+      json(res, 500, { jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null });
+    }
+  }
+}
+
 export function createHttpServer(opts: HttpServerOptions): http.Server {
   const { verifyAccessJwt, allowUnauthenticated } = opts;
   if (verifyAccessJwt && allowUnauthenticated) {
@@ -60,56 +121,24 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
   }
 
   return trackConnections(http.createServer(async (req, res) => {
-    const path = (req.url ?? '').split('?')[0];
+    const path = requestPath(req);
 
-    if (path === '/health' && req.method === 'GET') {
+    if (isHealthCheck(path, req.method)) {
       return json(res, 200, { status: 'healthy', server: 'mindbody-mcp', version: opts.version, transport: 'http' });
     }
 
-    const hostHeader = req.headers.host ?? '';
-    if (allowUnauthenticated && !LOOPBACK_HOSTS.has(hostnameOf(hostHeader))) {
-      return json(res, 403, { error: 'Invalid Host header' });
-    }
-    if (opts.allowedHosts?.length && !opts.allowedHosts.includes(hostHeader)) {
-      return json(res, 403, { error: 'Invalid Host header' });
-    }
+    if (rejectInvalidHost(req, res, opts)) return;
 
     if (path !== '/mcp') return json(res, 404, { error: 'Not Found' });
 
-    let who = 'anonymous';
-    if (verifyAccessJwt) {
-      const header = req.headers['cf-access-jwt-assertion'];
-      const verified = await verifyAccessJwt(Array.isArray(header) ? header[0] : header);
-      if (verified === undefined) return json(res, 401, { error: 'Unauthorized' });
-      who = verified;
-    }
+    const who = await requireCaller(req, res, verifyAccessJwt);
+    if (who === undefined) return;
 
     if (req.method !== 'POST') {
       return json(res, 405, { error: 'Method Not Allowed' }, { Allow: 'POST' });
     }
 
-    console.error(`[mcp] ${new Date().toISOString()} POST /mcp client=${who}`);
-    let server: Server | undefined;
-    let transport: StreamableHTTPServerTransport | undefined;
-    res.on('close', () => {
-      void transport?.close();
-      void server?.close();
-    });
-    try {
-      const scope = (opts.cacheScopeFor ?? sharedLoginScope)(who);
-      server = opts.createServer();
-      transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-      const connected = { server, transport };
-      await runWithCacheScope(scope, async () => {
-        await connected.server.connect(connected.transport);
-        await connected.transport.handleRequest(req, res);
-      });
-    } catch (error) {
-      console.error('[mcp] request failed:', error);
-      if (!res.headersSent) {
-        json(res, 500, { jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null });
-      }
-    }
+    await handleMcpRequest(req, res, opts, who);
   }));
 }
 
