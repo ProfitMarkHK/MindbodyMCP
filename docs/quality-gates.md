@@ -117,7 +117,7 @@ its output so the side effect is never a surprise.
 |---|------|-------|----------------|
 | 1 | All tests pass | applies | `bun test` — every test passes, 0 failing, exits **0**. (Deliberately no test/file count here: it went stale on nearly every change, so read it from the run.) `bunfig.toml` sets `[test] root = "./tests"`, so discovery never walks nested worktrees or scratch checkouts in the repo root (Bun ignores `.gitignore` for discovery) — see gate 1 below. It also sets `[test] coverageThreshold = 0.10`, read by Bun 1.4.0 as a **fraction** (0.0–1.0) enforced **per file against both % Funcs and % Lines**, not against the aggregate row; the worst file is `src/api/auth.ts` at 16.67% funcs / 11.25% lines. **Read the units before changing that number** — see gate 1 below. |
 | 2 | End-to-end / acceptance tests pass | applies | `bun test tests/e2e-mcp-server.test.ts` — 0 failing, ~2s. Spawns the real `src/index.ts` as a STDIO subprocess, speaks real MCP JSON-RPC (`initialize`, `tools/list`, `tools/call`) to it over stdin/stdout, and points it at a local stub Mindbody API via `MINDBODY_API_URL`. Run by the runner as part of Gate 1's single `bun test` invocation; see Gate 2 below. |
-| 3 | Linters / formatters / static analysis pass (incl. complexity ≤ 10, tests excluded) | **partial** | `bun run lint` (`oxlint --deny-warnings src tests scripts`) — exits 0. `.oxlintrc.json` keeps oxlint's default plugins and rules and adds `import/no-cycle`, so a module that imports its own barrel (for example `clientProfile.ts` importing `clientManagement.ts`, which re-exports it) fails the gate. Run by the runner and by CI. No formatter and no complexity budget yet: see 3a and 3b below. |
+| 3 | Linters / formatters / static analysis pass (incl. complexity ≤ 10, tests excluded) | applies | `bun run lint` (`oxlint --deny-warnings src tests scripts`) — exits 0. `.oxlintrc.json` keeps oxlint's default plugins and rules, adds `import/no-cycle`, and turns the `complexity` rule on at 10 in an override scoped to `src/` (off elsewhere, so tests and scripts are excluded). `import/no-cycle` means a module that imports its own barrel (for example `clientProfile.ts` importing `clientManagement.ts`, which re-exports it) fails the gate. Run by the runner and by CI. No formatter: see 3a. The complexity budget: see 3b. |
 | 4 | New code covered by non-trivial tests | applies | manual review against [good-tests.md](good-tests.md) — the change's tests must exercise real logic paths, assert on outputs or state, and cover error paths, not just "returns without error". An assertion may depend on the implementation only in one of the four forms that reference lists. See Gate 4 below. |
 | 4b | Implemented state transitions are covered | applies | manual review against [good-tests.md](good-tests.md) — enumerate the state the changed code retains across calls and enter every implemented transition with a test, or state why it is unreachable. See Gate 4b below. |
 | 5 | Documentation updated | applies | manual review — `README.md`, `Claude.md`, `AGENTS.md`, and `docs/` (notably `docs/quality-gates.md`) stay in sync with the change. |
@@ -299,7 +299,11 @@ are unchanged.
   discarded), a `spawnSync` result whose `status`, `signal`, `error` or `exitCode`
   is never read, and a PowerShell native command piped to `Out-Null` in a file with
   no `$LASTEXITCODE`. Gaps: asynchronous `spawn` is not checked. The PowerShell rule is a
-  file-level heuristic.
+  file-level heuristic. In `src/*.ts`, a statement-level call to
+  `fetchAllPages(...)`, `mindbodyClient.<method>(...)` or `client.<method>(...)`
+  with no `await`, `return`, assignment, explicit `void` or `.catch`/`.then` is a
+  violation, because its rejection is unhandled. Gap: other promise-returning
+  calls in `src/` are not detected.
 - **G17, secret-in-docs lint.** In markdown fenced lines and inline code spans: a
   key-shaped name (`*API_KEY`, `*SECRET`, `*TOKEN`, `*PASSWORD`, `*PASSWD`,
   `*CREDENTIAL`, `*ACCESS_KEY`), a `--token`, `--password`, `--passwd`, `--secret`
@@ -685,16 +689,18 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   oxlint with its default rules over `src`, `tests` and `scripts`, with
   `--deny-warnings`, so any finding fails. It replaced `tsc --noEmit --strict`,
   which was Gate 6 run again rather than a linter. The only config is
-  `.oxlintrc.json`, which turns on `import/no-cycle`. Each rule it enables needs a
-  fixture pair under `tests/fixtures/lint/` (Review-blocker gate G12). No
-  formatter is wired.
-- **Gate 3b — no complexity budget (gap).** The budget is strict McCabe
-  complexity ≤ 10 per function, tests excluded, no grandfathering. oxlint has
-  the rule (`eslint/complexity`), but turning it on at 10 over `src` reports 33
-  functions today, so it is not enabled. To close it: bring those functions under
-  10, then add `"eslint/complexity": ["error", 10]` to an `.oxlintrc.json`
-  override scoped to `src/`. Do not raise the threshold or grandfather existing
-  functions.
+  `.oxlintrc.json`, which turns on `import/no-cycle` and the `src/` complexity
+  budget. Each rule the base config enables needs a
+  fixture pair under `tests/fixtures/lint/` (Review-blocker gate G12); the
+  complexity rule is off in the base and on only in the `src/` override, so it
+  adds no fixture. No formatter is wired.
+- **Gate 3b — complexity budget (applies).** Strict McCabe complexity ≤ 10 per
+  function, tests excluded, no grandfathering. `.oxlintrc.json` sets
+  `"complexity": "off"` in the base rules and `"complexity": ["error", 10]` in an
+  override for `src/**`, so `bun run lint` enforces it on source only, and it
+  runs in the runner and CI. Every function that was above 10 was split into
+  named helpers, not waived: there are no disables and no file exclusions. Do
+  not raise the threshold or grandfather a function; split it.
 - **Gate 8 — security and secret scan (applies; secret scan passes).**
   - **Audit.** `npm audit --audit-level=moderate` → **`found 0 vulnerabilities`**,
     exit 0. The 12 advisories that made this gate red were **lockfile staleness,
@@ -1065,13 +1071,13 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   in the pre-commit runner.
 - **Not in the runner, and why.** Gates 4, 4b, 5, 9, 10, 11 and 17 need human
   judgement and are enforced by the done-done block in `AGENTS.md`, `Claude.md`, and
-  `.github/copilot-instructions.md` pointing at this file. Gate 3b and Gate 12 are
-  excluded for different reasons: Gate 3's complexity budget (3b) is not wired;
-  Gate 12 is retired outright — the skills it validated are no longer vendored
+  `.github/copilot-instructions.md` pointing at this file. Gate 12 is
+  excluded for a different reason: it is retired outright — the skills it validated are no longer vendored
   in this repo (see its entry). Gate 8
   is **half** in: its secret scan and staged-`.env` guard run as the first gate of
   the runner, so every commit is covered; only `npm audit` is left out, because it
-  needs the registry and CI runs it. The runner covers Gates 1, 2, 3 (lint only), 6, 7, 8, 13
+  needs the registry and CI runs it. The runner covers Gates 1, 2, 3 (lint and the
+  `src/` complexity budget), 6, 7, 8, 13
   and 16. Gates 2
   and 13 are executed by Gate 1's single `bun test` run and their verdicts read
   out of that run's log; see the Gate 2 and Gate 13 entries for why neither is
