@@ -267,8 +267,8 @@ The 2026-12-10 attempt did not answer Q5. The kept token was 17.5 hours old, bec
 a client-authentication failure, not a refusal of the refresh token: the shell had no
 `MB_OAUTH_CLIENT_TYPE`, so the probe defaulted to a native client and sent no secret for a Web
 client. The run printed no token value and saved nothing. A successful refresh restarts the
-24-hour clock, so the next attempt waits for 2026-12-10T09:30Z and needs the Web client settings
-in the shell.
+24-hour clock, so the next attempt waits for 2026-12-10T09:30Z; the launcher now infers the Web
+client type from the configured secret.
 
 ### Q1 to Q7: Web client sign-in (sandbox, measured 2026-12-08)
 
@@ -448,12 +448,15 @@ The probe prints a `Qn` line for each answer.
 
    ```bash
    export MB_OAUTH_CLIENT_ID=<web client ID>
-   export MB_OAUTH_CLIENT_TYPE=web
    export MB_OAUTH_REDIRECT_URI=https://oauth.pstmn.io/v1/callback
    export MB_OAUTH_SUBSCRIBER_ID=-99 MB_OAUTH_STAFF=true
    export MB_OAUTH_SCOPE="openid email profile Mindbody.Api.Public.v6 offline_access"
    bun run oauth:probe --forget-token
    ```
+
+   The launcher sets `MB_OAUTH_CLIENT_TYPE=web` for the probe when a client secret is
+   configured, because only a Web client has one; export it only to override that (a Native
+   client needs `MB_OAUTH_CLIENT_TYPE=native`).
 
 3. **Sign in.** Run `bun run oauth:probe --url`, open the printed URL and sign in through the staff
    form with a sandbox staff login. A Web client asks for `code id_token` by default, so the
