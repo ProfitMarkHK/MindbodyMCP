@@ -128,6 +128,18 @@ The classic sandbox staff login at
 same `signin.mindbodyonline.com` staff form and hits the same account lockout, so that route does not
 unblock the OAuth flow.
 
+> **Updated 2026-12-11.** The classic page no longer displays credentials; it says "For login
+> credentials, sign in to the Developer Portal → Account → API Credentials". Its
+> **Staff sign-in** link does reach the staff form, with `subscriberId=-99` and `staff=true`, and
+> signing the source user in there cleared a `403 StaffMemberNotFound` from
+> `/usertoken/issue` the same day — so the lockout recorded above was not permanent, and no
+> password reset was needed. The account in use was
+> `mindbodysandboxnegative99@gmail.com`, not the `mindbodysandboxsite@gmail.com` named above.
+> The consumer "Sign In" on that page authorizes with `staff=False` and cannot sign a source
+> account in. Durable runbook:
+> [`SETUP.md`](SETUP.md) → Troubleshooting → Authentication Errors, and
+> [`AGENTS.md`](../AGENTS.md) → "Recovering a refused user token".
+
 Mindbody's own staff sign-in (revealed by that link) confirms the parameter shape used here:
 `client_id=Mindbody.Web.Clients`, `response_type=code id_token`, `response_mode=form_post`,
 `subscriberId=-99`, `staff=True`, and a scope list that **does** include `offline_access`. Our custom

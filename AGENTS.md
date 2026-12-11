@@ -342,9 +342,9 @@ anything else, then re-run the probe.** A refusal while `GET /site/activationcod
 and `GET /site/sites` are both 200 is not a code defect, a 1Password error or a
 stale sidecar: the key and site are valid, so the source user is most likely
 missing its staff/site link on Mindbody's side. The fix is the site's own web
-sign-in as that same source user. It has happened four times (2026-11-15, 11-24,
-11-27, 12-02). Sign-in was used to recover it on 2026-11-27 and 2026-12-02; the
-2026-12-02 recovery is the one recorded in full in
+sign-in as that same source user. It has happened five times (2026-11-15, 11-24,
+11-27, 12-02, 12-11). Sign-in was used to recover it on 2026-11-27, 2026-12-02 and
+2026-12-11; the 2026-12-02 recovery is the one recorded in full in
 [`tests/live/README.md`](tests/live/README.md), which also documents the
 `DeniedAccess` variant. Sign-in is proven for `StaffMemberNotFound` only — the
 2026-11-24 `DeniedAccess` cleared through credential rotation — so a
@@ -386,6 +386,16 @@ Two things to know before running it:
   headless browser on 2026-12-02; `--headless` exists for a machine with no
   display and may need a rerun. If the page asks for a verification code, the
   script says so and waits for a person to finish it in the open window.
+
+A hand-driven recovery has a second, shorter entrance:
+`clients.mindbodyonline.com/classic/home?studioid=-99` offers **Staff sign-in**,
+which redirects to the same `signin.mindbodyonline.com` form with
+`subscriberId=-99` and `staff=true` ("This sign-in is for staff only"). The
+consumer "Sign In" beside it authorizes that host with `staff=False` and cannot
+sign a source account in. Clear any prefilled email and password before typing: a
+password manager may substitute another account and submit that. Either entrance
+lands in the site `-99` business dashboard, after which `/usertoken/issue`
+answers `200`; verified that way on 2026-12-11.
 
 The repair outlived the browser closing in both observed recoveries, so it looks
 server-side and no session has to be kept; the cause itself is unproven. On

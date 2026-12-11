@@ -901,6 +901,13 @@ Mindbody takes and returns dates and times as the site's local time with no UTC 
   sign that user in through Mindbody's own web sign-in.
 - Sign-in is proven for `StaffMemberNotFound`. A `DeniedAccess` that survives it
   needs credential rotation or a report to Mindbody.
+- By hand on the sandbox, the shortest route is
+  `clients.mindbodyonline.com/classic/home?studioid=-99` → **Staff sign-in** → the source
+  email and password on `signin.mindbodyonline.com` ("This sign-in is for staff only"), which
+  lands in the site `-99` business dashboard. The consumer "Sign In" on that page authorizes
+  with `staff=False` and is the wrong door for a source account. Clear any prefilled email and
+  password first; a password manager can substitute a different account. Verified 2026-12-11:
+  sign-in alone cleared the refusal, with no reset and no lockout.
 - Canonical steps, the safety guard and the headless caveat are in
   [`AGENTS.md`](AGENTS.md), "Recovering a refused user token". Incident history:
   [`tests/live/README.md`](tests/live/README.md).

@@ -541,6 +541,16 @@ The tallies below this point are from the 2026-10-28 run (29 tests), kept for th
   so they are not substitutes for the source user. The flow is scripted as
   `bun run mb:web-login` (`scripts/mb-web-login.ts`) so the credentials stay in the
   `op run` child environment; see AGENTS.md, "Recovering a refused user token".
+- **The same refusal returned on 2026-12-11** (`403`, "Staff user was not found for this
+  site") and cleared the same way — a plain staff sign-in, no password reset and no lockout
+  message. This time the entrance was `clients.mindbodyonline.com/classic/home?studioid=-99`
+  → **Staff sign-in**, which redirects to `signin.mindbodyonline.com` with `subscriberId=-99`
+  and `staff=true`; the consumer "Sign In" on that page authorizes with `staff=False` and
+  cannot sign a source account in. After the sign-in, `getSites` returned site `-99` (API
+  Sandbox Site, 3 locations, USD, America/Los_Angeles) and `getPrograms` returned data
+  through a local HTTP client. The site's own home page no longer publishes credentials; it
+  points at the Developer Portal's Account → API Credentials, so a public-credentials
+  shortcut does not exist.
 
 Read every `LIVE …` block a run prints, not just the pass/fail tally: the
 `LIVE E2E INCOMPLETE` summary names any test that returned early.
