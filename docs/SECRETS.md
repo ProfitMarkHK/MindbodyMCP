@@ -251,7 +251,9 @@ credentials: as an `op://` pointer in the ref file,
 `MB_OAUTH_CLIENT_SECRET=op://<vault>/<item>/<field>`. The client ID is public and
 can be set in the shell, or kept beside the secret as
 `MB_OAUTH_CLIENT_ID=op://<vault>/<item>/<field>`; a ref-file value wins over a
-shell one. The launcher reads those two extra keys (`DEV_RUN_REF_KEYS` in
+shell one. A probe run against production reads the same two keys from
+`~/.config/mindbody/prod.env`, so add them to whichever ref file the profile
+reads. The launcher reads those two extra keys (`DEV_RUN_REF_KEYS` in
 `scripts/mcp-launch.ts`) only for a `--run` dev script, never for the server, and
 refuses the file if either line holds anything but an `op://` pointer, without
 echoing it. Both are resolved by the same `op inject` and passed in the child's

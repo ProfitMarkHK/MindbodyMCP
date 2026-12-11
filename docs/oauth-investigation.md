@@ -27,7 +27,9 @@ staff and site claims, the email is in userinfo only and is not marked verified,
 claim carries the v6 staff ID. **Update 2026-12-10:** the kept refresh token was accepted 27.2 hours
 after its last rotation (Q5: yes), rotating again and unlocking client data; a fresh Web sign-in
 then showed that a second use of an old refresh token is accepted (Q3), and that `sub` is
-unchanged across a refresh (Q4). See "Web client, refresh and key-only reads (2026-12-08)".
+unchanged across a refresh (Q4). A production sign-in on 2026-12-11 gave the same answers; only the
+24-hour lifetime there (Q5) is still to be measured. See "Web client, refresh and key-only reads
+(2026-12-08)".
 
 This investigation gathers the evidence that
 the [beta deployment model](beta-smoke.md#beta-deployment-model) names as the condition for a hosted,
@@ -169,8 +171,9 @@ the note's text or the client's name.
 
 Production needs a second staff login, which the sandbox cannot provide. `bun run oauth:probe:prod`
 is `scripts/mcp-launch.ts prod --confirm-prod --run scripts/oauth-probe.ts`; set
-`MB_OAUTH_SUBSCRIBER_ID` to the production site ID. Each production run needs the operator's
-approval.
+`MB_OAUTH_SUBSCRIBER_ID` to the production site ID. The OAuth client's `MB_OAUTH_CLIENT_ID` and
+`MB_OAUTH_CLIENT_SECRET` pointers go in `~/.config/mindbody/prod.env`, the ref file the prod
+profile reads. Each production run needs the operator's approval.
 
 **Production, 2026-12-04, control run.** A note with no appointment, written with the source-user
 token on the test client, came back with `StaffDisplayName`, `StaffFirstName` and `StaffLastName`
@@ -252,12 +255,12 @@ probe answers each with one command (see "Operator steps").
 
 | # | Question | Status |
 |---|---|---|
-| Q1 | Does a Web client's token response contain a `refresh_token` when `offline_access` is requested? | **yes** (sandbox, 2026-12-08) |
-| Q2 | Does a `refresh_token` grant return a new access token, and a new refresh token (rotation)? | **yes to both: it rotates** (2026-12-08) |
-| Q3 | After a refresh, is the old refresh token accepted or refused on a second use? | **accepted** (sandbox, 2026-12-10): the second use answered HTTP 200 and rotated again, so the reuse did not revoke the newer token |
-| Q4 | Do the refreshed token's `UserType`, `SubscriberId` and `sub` equal the original's? | **yes to all three** (2026-12-08 for `UserType`/`SubscriberId`, 2026-12-10 for `sub`) |
-| Q5 | Is the refresh token still accepted 24 hours later? What lifetime does the response state? | **yes: accepted 27.2 hours after its last rotation** (sandbox, 2026-12-10); no lifetime is stated beyond `expires_in=3600` for the access token |
-| Q6 | Do the access token, id_token or `/connect/userinfo` carry `email` and `email_verified`? Is the email the login name inside `UniqueSubscriberClaim`? | **`email` in userinfo only; no `email_verified` anywhere; the email equals the login name** (2026-12-08) |
+| Q1 | Does a Web client's token response contain a `refresh_token` when `offline_access` is requested? | **yes** (sandbox 2026-12-08; production 2026-12-11) |
+| Q2 | Does a `refresh_token` grant return a new access token, and a new refresh token (rotation)? | **yes to both: it rotates** (sandbox 2026-12-08; production 2026-12-11) |
+| Q3 | After a refresh, is the old refresh token accepted or refused on a second use? | **accepted** (sandbox 2026-12-10; production 2026-12-11): the second use answered HTTP 200 and rotated again, so the reuse did not revoke the newer token |
+| Q4 | Do the refreshed token's `UserType`, `SubscriberId` and `sub` equal the original's? | **yes to all three** (sandbox 2026-12-08/10; production 2026-12-11) |
+| Q5 | Is the refresh token still accepted 24 hours later? What lifetime does the response state? | **yes on the sandbox: accepted 27.2 hours after its last rotation** (2026-12-10); production not yet measured (kept 2026-12-11, test after 24 h); no lifetime is stated beyond `expires_in=3600` for the access token |
+| Q6 | Do the access token, id_token or `/connect/userinfo` carry `email` and `email_verified`? Is the email the login name inside `UniqueSubscriberClaim`? | **`email` in userinfo only; no `email_verified` anywhere; the email equals the login name** (sandbox 2026-12-08; production 2026-12-11) |
 | Q7 | Is the ID inside `UniqueSubscriberClaim` the staff ID in `CreatedBy` of a contact log written with the same token? | **no, and no other access-token claim holds it** (2026-12-08) |
 | Q8 | Does discovery list a revocation endpoint, and which token-endpoint auth methods and grants? | measured, below |
 | Q9 | Which GET endpoints the server calls answer with data to the API key alone? | measured on the sandbox, below |
@@ -282,8 +285,16 @@ no claim value.
 **Renewal is workable for #162.** A Web-client refresh token lasted more than a day and survived a
 second use of an older one. A token store must still write the rotated refresh token before it uses
 the new access token, and refresh each caller under a lock to avoid churn, but neither a lost write
-nor a raced reuse ends the session: the next refresh can use whichever token the store kept. One
-sample, one login, sandbox only; production is not measured.
+nor a raced reuse ends the session: the next refresh can use whichever token the store kept.
+
+**Production, 2026-12-11: the same answers.** With the operator's approval, a Web sign-in on the
+production site (staff login, `staff=true`, `subscriberId` the production site ID) repeated the
+flow: the token response held a refresh token; the refresh rotated and kept `UserType`,
+`SubscriberId` and `sub`; the old refresh token was accepted on a second use; `email` appeared
+only in userinfo, unverified and equal to the login name; and the token read `/client/clients`,
+`/site/sites` and `/staff/staff` without `/usertoken/issue`. The production refresh token is kept
+in the OS store for its site, so its 24-hour lifetime (Q5) can be measured the same way after
+2026-12-12.
 
 ### Q1 to Q7: Web client sign-in (sandbox, measured 2026-12-08)
 
@@ -528,8 +539,9 @@ Record each answer in the table at the top of this section, with the date.
 2. ~~**Prove attribution.**~~ Done on production 2026-12-04 with contact logs (see "Attribution
    test"). Formula notes cannot show it: they name the appointment's staff member.
 3. **Give the Web OAuth client a real HTTPS callback** for hosted use. The client exists and gets a
-   refresh token on the sandbox (2026-12-08, above); it still redirects to a public test page. Q3,
-   Q4 and Q5 are answered on the sandbox (2026-12-10). Open: the same flow on production. A hosted
+   refresh token on the sandbox and on production (2026-12-11); it still redirects to a public test
+   page. Q3, Q4 and Q5 are answered on the sandbox (2026-12-10), and Q1 to Q4 and Q6 on production
+   (2026-12-11). Open: Q5 on production, and the hosted callback. A hosted
    callback is an infrastructure change, which the beta deployment model rules out until an
    operator approves a hosted channel.
 4. Decide the token-store design (encrypted, per-user, refresh under a per-user lock). Refresh tokens
