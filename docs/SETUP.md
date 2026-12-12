@@ -76,6 +76,19 @@ MINDBODY_SOURCE_PASSWORD=op://<vault>/<item>/<source-password-field>
 
 Store the four values in a 1Password item once, then use references everywhere. `.env.example` lists the optional, non-secret settings instead: site timezone and late-cancel windows, `MINDBODY_API_URL`, `CACHE_TTL_MINUTES`, transport, DNS-rebinding and Cloudflare Access variables. Do not copy that template into `.env` and fill it with credentials.
 
+### Without 1Password
+
+Not everyone has 1Password, and it is not required: `op` only injects environment variables before launch, and the server reads nothing else. Set the same four variables as plain values in your shell or in your MCP client's `env` block, then start the server directly (`bun run src/index.ts`) instead of through `op run`:
+
+```env
+MINDBODY_API_KEY=<your api key>
+MINDBODY_SITE_ID=<your site id>
+MINDBODY_SOURCE_NAME=<your source name>
+MINDBODY_SOURCE_PASSWORD=<your source password>
+```
+
+Any other mechanism that puts the values in the server process's environment works too. The server also loads a `.env` file from its working directory, but a client `env` block or your shell is easier to keep out of version control. Never commit literal credentials to this or any repository, and remember read-only mode is on by default: set `MCP_READ_ONLY=false` only if you want the write tools.
+
 ### Getting Mindbody Credentials
 
 1. **Sign up for Mindbody Developer Account**

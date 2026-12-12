@@ -70,6 +70,8 @@ MINDBODY_SOURCE_PASSWORD=op://<vault>/<item>/<source-password-field>
 
 Those are references, not values. A real credential belongs in no file in this project: not an env file, a compose file or a client config. If you keep a references file, it stays out of version control and is only meaningful in front of `op run --env-file <file>`.
 
+**Without 1Password:** `op run` only injects environment variables, so any mechanism that sets the four `MINDBODY_*` variables works. Put literal values in your MCP client's `env` block or export them in your shell, and launch the server directly instead of through `op run`. Keep literal credentials out of version control; the server also loads a `.env` file from its working directory if one exists.
+
 Everything the server reads beyond the four credentials is optional and non-secret, and [`.env.example`](.env.example) lists it — dates and timezone behaviour, cache TTL, transport, DNS-rebinding protection and the Cloudflare Access variables. Do not copy that template into `.env` and fill it with credentials.
 
 Read-only mode is on by default, for every site including the sandbox (`-99`), so the server cannot write to Mindbody or to the local pricing map unless you opt in. This is a breaking change: a launch that needs writes must say so. The sandbox launchers (`dev:sandbox`, `launch:sandbox` and the sandbox sidecar) set `MCP_READ_ONLY=false` unless it is already set, so they keep writing on `-99`. `MCP_READ_ONLY=true|1|false|0` (case-insensitive) overrides the default; empty counts as unset, and any other value refuses startup. The flags `--read-only` (alias `--no-writes`) and `--allow-writes` override the environment, cannot be combined, and log one stderr line naming the flag, the incoming `MCP_READ_ONLY` and the resulting mode. Inbound MCP traffic (`POST /mcp`, SSE message POSTs) is unaffected; only write tool calls are refused. `tools/list` marks reads `readOnlyHint: true` and writes `readOnlyHint: false, destructiveHint: true`; the hints are advisory and the server enforces the mode. In read-only mode the server hides and rejects the write tools, and only `GET`, `HEAD` and `OPTIONS` reach Mindbody, plus the internal `POST /usertoken/issue` and `/usertoken/renew`. `launch:prod` always starts read-only, whatever `MCP_READ_ONLY` the shell holds; writing to a production site through it needs `--allow-writes --confirm-prod-writes`, each of which requires the other.
@@ -228,6 +230,27 @@ node dist/index.js        # add --transport sse|http for the hosted transports
 ```
 
 `npm run node:start`, `node:start:sse`, `node:start:http` and `node:dev*` (via `tsx`, no build) wrap these with the 1Password CLI like the Bun scripts. Node 20 and 22 are built and smoke-tested in CI.
+
+Point your MCP client at the compiled entry point:
+
+```json
+{
+  "mcpServers": {
+    "mindbody": {
+      "command": "node",
+      "args": ["/full/path/to/MindbodyMCP/dist/index.js"],
+      "env": {
+        "MINDBODY_API_KEY": "op://<vault>/<item>/<api-key-field>",
+        "MINDBODY_SITE_ID": "op://<vault>/<item>/<site-id-field>",
+        "MINDBODY_SOURCE_NAME": "op://<vault>/<item>/<source-name-field>",
+        "MINDBODY_SOURCE_PASSWORD": "op://<vault>/<item>/<source-password-field>"
+      }
+    }
+  }
+}
+```
+
+Use literal values instead of `op://` references if you do not use 1Password, and run the server through `op run` only when the `env` block holds references. To run the TypeScript source without building, use `tsx`: `"command": "npx", "args": ["tsx", "/full/path/to/MindbodyMCP/src/index.ts"]`.
 
 ### 1Password setup
 

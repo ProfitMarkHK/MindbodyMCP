@@ -6,6 +6,10 @@ Guidance for AI coding agents (OpenCode, Claude Code, Copilot CLI) working in th
 pointer to it, for agents that discover instructions by that conventional path. Add new guidance
 here, never there.
 
+This file is for agents **working on** the server. If you were asked to **install or configure**
+the MCP server in a client, this is the wrong guide: read [`docs/SETUP.md`](docs/SETUP.md) for the
+step-by-step setup and [`README.md`](README.md) for client configuration examples instead.
+
 ## Quick Start
 
 ```bash
