@@ -100,7 +100,7 @@ caller at the same time. Cross-process locking or compare-and-swap is #181.
 - The refresh token is a long-lived bearer credential. A second use of an old
   refresh token is accepted (measured), so theft is silent and does not revoke
   the chain. The trust boundary is the volume file plus the platform-held key.
-  There is no manual revoke path yet; the operator removal script is #168.
+  An operator can remove one person's record (see [Removing a person](#removing-a-person)).
 - Losing or replacing the volume, or rotating the key, signs every user out at
   once. A changed OAuth client ID does the same. That is by design: the record is
   then unreadable or unusable rather than half-trusted.
@@ -110,6 +110,39 @@ volume attached and App Sleeping on, a record written before a sleep must still
 be read after the wake. Whether volumes and sleeping work together is exactly
 what this check decides; until it is recorded here with its date and result,
 treat the persistence as unverified on Railway.
+
+## Removing a person
+
+Revoking someone in Cloudflare Access stops them reaching the server, but their
+Mindbody token stays on the volume until it is removed. Two steps, in this order:
+
+1. **Cloudflare Access first.** Remove the person from the Access policy, or
+   revoke their session, so they cannot reach `/mcp` or sign in again at
+   `/oauth/start`.
+2. **Then remove the stored token** with the operator script, from inside the
+   service where the volume is mounted:
+
+   ```bash
+   railway ssh --service mindbody-mcp -- bun run scripts/token-store-admin.ts --list
+   railway ssh --service mindbody-mcp -- bun run scripts/token-store-admin.ts person@example.com
+   ```
+
+   `--list` prints one line per stored caller, `email<TAB>expiry`, and never a
+   token or refresh token. The email form removes that person's record, or just
+   their entry when they share one staff login with someone else, and prints
+   whether a record was removed. An email with no record prints
+   `no record found …` and exits 0. The script reads `MINDBODY_TOKEN_STORE_DIR`
+   and `MINDBODY_TOKEN_STORE_KEY` from the service environment exactly as the
+   server does; a wrong key exits non-zero without changing any file.
+
+   A running server notices on its next read: the removed caller is treated as
+   unsigned and gets the sign-in message, with no restart. Run the script while
+   the service is idle (it sleeps after about five minutes without traffic) to
+   respect the one-writer rule above.
+
+Removing the stored token only deletes this server's copy; it does not revoke it
+at Mindbody's identity provider, so the person can still use Mindbody elsewhere.
+Revoking the token itself is a follow-up.
 
 ## Cloudflare Access with Google Workspace
 
@@ -194,4 +227,5 @@ offered, it needs:
   the server blocks its own writes, so callers can only read. In read-write mode
   any caller Cloudflare Access admits can check out and cancel. Per-user
   identity and attribution is a separate investigation.
-- Revoke a person's access in Cloudflare Access (policy or session).
+- Revoke a person's access in Cloudflare Access (policy or session), then remove
+  their stored token (see [Removing a person](#removing-a-person)).

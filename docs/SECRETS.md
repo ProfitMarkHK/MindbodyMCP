@@ -280,8 +280,10 @@ exit `0` is a pass or `SKIP_LIVE_E2E`, and any other code came from the tier.
 Hosted deployments must contain **zero secret-fetch logic**. Railway service
 variables or Azure Key Vault references inject plain `MINDBODY_*` variables;
 `src/index.ts` reads `process.env` and never branches on platform. The Docker
-image copies only `src` and `tsconfig.json`, so neither `op` nor these scripts
-are shipped.
+image copies `src`, `tsconfig.json` and the one operator script
+`scripts/token-store-admin.ts` (for [removing a person's stored token on
+Railway](RAILWAY.md#removing-a-person)); neither `op` nor any other script here
+is shipped.
 
 ```bash
 MCP_TRANSPORT=http MCP_PORT=3000 bun run start:platform
@@ -325,7 +327,9 @@ AZURE_KEYVAULT=my-vault bun run scripts/seed-platform-secrets.ts azure productio
 The per-user token store key (`MINDBODY_TOKEN_STORE_KEY`) rotates separately: a
 new key makes every stored record unreadable, so each caller signs in again.
 Unreadable records are removed as they are read; delete the token store directory
-to clear them at once. Losing or replacing the volume does the same.
+to clear them at once. Losing or replacing the volume does the same. To remove one
+person without rotating the key, run `bun run scripts/token-store-admin.ts <email>`
+where the store lives (see [Removing a person](RAILWAY.md#removing-a-person)).
 
 Per-user sign-in also reads the Web OAuth client's secret
 (`MINDBODY_OAUTH_CLIENT_SECRET`) and its registered callback URL

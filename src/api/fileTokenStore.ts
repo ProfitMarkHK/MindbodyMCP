@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { errorMessage } from '../utils/errors.js';
 import { AUTH_MODE_ENV, type AuthMode } from './authMode.js';
 import type { StoredMindbodyToken, TokenStore } from './tokenStore.js';
@@ -141,6 +141,53 @@ function writeAtomically(file: string, bytes: Buffer): void {
   }
 }
 
+function recordFilesIn(directory: string): string[] {
+  try {
+    return fs
+      .readdirSync(directory)
+      .filter((name) => name.endsWith(RECORD_SUFFIX))
+      .map((name) => join(directory, name));
+  } catch {
+    return [];
+  }
+}
+
+function readRecordFile(file: string, key: Buffer): TokenRecord | undefined {
+  let bytes: Buffer;
+  try {
+    bytes = fs.readFileSync(file);
+  } catch {
+    return undefined;
+  }
+  return decryptRecord(bytes, key);
+}
+
+function writeRecordFile(file: string, record: TokenRecord, key: Buffer): void {
+  const nonce = randomBytes(NONCE_BYTES);
+  const cipher = createCipheriv(ALGORITHM, key, nonce);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(record), 'utf8'), cipher.final()]);
+  writeAtomically(
+    file,
+    Buffer.concat([Buffer.from([FORMAT_VERSION]), nonce, cipher.getAuthTag(), ciphertext])
+  );
+}
+
+function decryptRecord(bytes: Buffer, key: Buffer): TokenRecord | undefined {
+  if (bytes.length <= 1 + NONCE_BYTES + TAG_BYTES) return undefined;
+  if (bytes[0] !== FORMAT_VERSION) return undefined;
+  const nonce = bytes.subarray(1, 1 + NONCE_BYTES);
+  const tag = bytes.subarray(1 + NONCE_BYTES, 1 + NONCE_BYTES + TAG_BYTES);
+  const ciphertext = bytes.subarray(1 + NONCE_BYTES + TAG_BYTES);
+  try {
+    const decipher = createDecipheriv(ALGORITHM, key, nonce);
+    decipher.setAuthTag(tag);
+    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    return parseRecord(plaintext);
+  } catch {
+    return undefined;
+  }
+}
+
 export class EncryptedFileTokenStore implements TokenStore {
   private readonly directory: string;
   private readonly key: Buffer;
@@ -209,14 +256,7 @@ export class EncryptedFileTokenStore implements TokenStore {
   }
 
   private recordFiles(): string[] {
-    try {
-      return fs
-        .readdirSync(this.directory)
-        .filter((name) => name.endsWith(RECORD_SUFFIX))
-        .map((name) => join(this.directory, name));
-    } catch {
-      return [];
-    }
+    return recordFilesIn(this.directory);
   }
 
   private scan(): void {
@@ -280,38 +320,60 @@ export class EncryptedFileTokenStore implements TokenStore {
   }
 
   private readRecord(file: string): TokenRecord | undefined {
-    let bytes: Buffer;
-    try {
-      bytes = fs.readFileSync(file);
-    } catch {
-      return undefined;
-    }
-    return this.decrypt(bytes);
+    return readRecordFile(file, this.key);
   }
 
   private writeRecord(file: string, record: TokenRecord): void {
-    const nonce = randomBytes(NONCE_BYTES);
-    const cipher = createCipheriv(ALGORITHM, this.key, nonce);
-    const ciphertext = Buffer.concat([cipher.update(JSON.stringify(record), 'utf8'), cipher.final()]);
-    writeAtomically(
-      file,
-      Buffer.concat([Buffer.from([FORMAT_VERSION]), nonce, cipher.getAuthTag(), ciphertext])
-    );
+    writeRecordFile(file, record, this.key);
   }
+}
 
-  private decrypt(bytes: Buffer): TokenRecord | undefined {
-    if (bytes.length <= 1 + NONCE_BYTES + TAG_BYTES) return undefined;
-    if (bytes[0] !== FORMAT_VERSION) return undefined;
-    const nonce = bytes.subarray(1, 1 + NONCE_BYTES);
-    const tag = bytes.subarray(1 + NONCE_BYTES, 1 + NONCE_BYTES + TAG_BYTES);
-    const ciphertext = bytes.subarray(1 + NONCE_BYTES + TAG_BYTES);
-    try {
-      const decipher = createDecipheriv(ALGORITHM, this.key, nonce);
-      decipher.setAuthTag(tag);
-      const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
-      return parseRecord(plaintext);
-    } catch {
-      return undefined;
-    }
+export interface StoredCallerEntry {
+  caller: string;
+  expiresAt: string;
+}
+
+export class UnreadableTokenRecordError extends Error {
+  constructor(file: string) {
+    super(`${STORE_KEY_ENV} does not decrypt every record in the token store (${basename(file)}); nothing was changed`);
+    this.name = 'UnreadableTokenRecordError';
   }
+}
+
+interface DecryptedRecordFile {
+  file: string;
+  record: TokenRecord;
+}
+
+function decryptEveryRecordFile(directory: string, key: Buffer): DecryptedRecordFile[] {
+  return recordFilesIn(directory).map((file) => {
+    const record = readRecordFile(file, key);
+    if (!record) throw new UnreadableTokenRecordError(file);
+    return { file, record };
+  });
+}
+
+function compareCallerEntries(a: StoredCallerEntry, b: StoredCallerEntry): number {
+  if (a.caller !== b.caller) return a.caller < b.caller ? -1 : 1;
+  if (a.expiresAt !== b.expiresAt) return a.expiresAt < b.expiresAt ? -1 : 1;
+  return 0;
+}
+
+export function listStoredCallers(settings: FileTokenStoreSettings): StoredCallerEntry[] {
+  const entries = decryptEveryRecordFile(settings.directory, settings.key).flatMap(({ record }) =>
+    record.callers.map((caller) => ({ caller, expiresAt: record.expiresAt }))
+  );
+  return entries.sort(compareCallerEntries);
+}
+
+export function removeStoredCaller(settings: FileTokenStoreSettings, caller: string): number {
+  let removed = 0;
+  for (const { file, record } of decryptEveryRecordFile(settings.directory, settings.key)) {
+    if (!record.callers.includes(caller)) continue;
+    removed += 1;
+    const callers = record.callers.filter((entry) => entry !== caller);
+    if (callers.length === 0) removeFile(file);
+    else writeRecordFile(file, { ...storedTokenOf(record), callers }, settings.key);
+  }
+  return removed;
 }

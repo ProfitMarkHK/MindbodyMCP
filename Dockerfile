@@ -8,6 +8,7 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --production --ignore-scripts
 
 COPY src ./src
+COPY scripts/token-store-admin.ts ./scripts/token-store-admin.ts
 COPY tsconfig.json ./
 
 # Railway injects PORT. If you attach a volume (MINDBODY_PRICING_MAP_DIR) and
