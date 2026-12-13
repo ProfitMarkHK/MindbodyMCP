@@ -525,6 +525,13 @@ Get all staff members.
 - `sessionTypeIds` (optional): Staff for session types
 - `locationIds` (optional): Staff at locations
 
+#### `getSignedInStaff`
+Report the staff identity behind the current Mindbody credential. Takes no parameters.
+
+It reads the signed-in login's email from `/connect/userinfo` with the current bearer token (the source login in shared mode, the caller's stored token in per-user mode), then reads `GET /staff/staff` (cached 60 minutes) and matches rows by `Email`, case-insensitively after trimming.
+
+**Returns:** `{ staffId, firstName, lastName, displayName, email, siteId, userType, matchCount: 1 }` when exactly one row matches. With zero or several matches it returns `{ siteId, userType, matchCount, reason }` and no ID, never a guess. It never returns another staff member's email or name.
+
 #### `getTeacherSchedule`
 Get a teacher's complete schedule.
 
