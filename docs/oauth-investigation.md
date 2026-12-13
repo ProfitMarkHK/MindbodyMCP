@@ -27,9 +27,9 @@ staff and site claims, the email is in userinfo only and is not marked verified,
 claim carries the v6 staff ID. **Update 2026-12-10:** the kept refresh token was accepted 27.2 hours
 after its last rotation (Q5: yes), rotating again and unlocking client data; a fresh Web sign-in
 then showed that a second use of an old refresh token is accepted (Q3), and that `sub` is
-unchanged across a refresh (Q4). A production sign-in on 2026-12-11 gave the same answers; only the
-24-hour lifetime there (Q5) is still to be measured. See "Web client, refresh and key-only reads
-(2026-12-08)".
+unchanged across a refresh (Q4). A production sign-in on 2026-12-11 gave the same answers, and its
+kept refresh token was still accepted 48.5 hours later (Q5, 2026-12-13). See "Web client, refresh
+and key-only reads (2026-12-08)".
 
 This investigation gathers the evidence that
 the [beta deployment model](beta-smoke.md#beta-deployment-model) names as the condition for a hosted,
@@ -271,7 +271,7 @@ probe answers each with one command (see "Operator steps").
 | Q2 | Does a `refresh_token` grant return a new access token, and a new refresh token (rotation)? | **yes to both: it rotates** (sandbox 2026-12-08; production 2026-12-11) |
 | Q3 | After a refresh, is the old refresh token accepted or refused on a second use? | **accepted** (sandbox 2026-12-10; production 2026-12-11): the second use answered HTTP 200 and rotated again, so the reuse did not revoke the newer token |
 | Q4 | Do the refreshed token's `UserType`, `SubscriberId` and `sub` equal the original's? | **yes to all three** (sandbox 2026-12-08/10; production 2026-12-11) |
-| Q5 | Is the refresh token still accepted 24 hours later? What lifetime does the response state? | **yes on the sandbox: accepted 27.2 hours after its last rotation** (2026-12-10); production not yet measured (kept 2026-12-11, test after 24 h); no lifetime is stated beyond `expires_in=3600` for the access token |
+| Q5 | Is the refresh token still accepted 24 hours later? What lifetime does the response state? | **yes on both sites**: sandbox accepted 27.2 hours after its last rotation (2026-12-10); production accepted 48.5 hours after it was kept (2026-12-13); no lifetime is stated beyond `expires_in=3600` for the access token |
 | Q6 | Do the access token, id_token or `/connect/userinfo` carry `email` and `email_verified`? Is the email the login name inside `UniqueSubscriberClaim`? | **`email` in userinfo only; no `email_verified` anywhere; the email equals the login name** (sandbox 2026-12-08; production 2026-12-11) |
 | Q7 | Is the ID inside `UniqueSubscriberClaim` the staff ID in `CreatedBy` of a contact log written with the same token? | **no, and no other access-token claim holds it** (2026-12-08) |
 | Q8 | Does discovery list a revocation endpoint, and which token-endpoint auth methods and grants? | measured, below |
@@ -304,9 +304,9 @@ production site (staff login, `staff=true`, `subscriberId` the production site I
 flow: the token response held a refresh token; the refresh rotated and kept `UserType`,
 `SubscriberId` and `sub`; the old refresh token was accepted on a second use; `email` appeared
 only in userinfo, unverified and equal to the login name; and the token read `/client/clients`,
-`/site/sites` and `/staff/staff` without `/usertoken/issue`. The production refresh token is kept
-in the OS store for its site, so its 24-hour lifetime (Q5) can be measured the same way after
-2026-12-12.
+`/site/sites` and `/staff/staff` without `/usertoken/issue`. The production refresh token was kept
+in the OS store for its site; 48.5 hours later it was still accepted (Q5, 2026-12-13), rotated
+again, and the new access token read the same endpoints.
 
 ### Q1 to Q7: Web client sign-in (sandbox, measured 2026-12-08)
 
@@ -552,8 +552,8 @@ Record each answer in the table at the top of this section, with the date.
    test"). Formula notes cannot show it: they name the appointment's staff member.
 3. **Give the Web OAuth client a real HTTPS callback** for hosted use. The client exists and gets a
    refresh token on the sandbox and on production (2026-12-11); it still redirects to a public test
-   page. Q3, Q4 and Q5 are answered on the sandbox (2026-12-10), and Q1 to Q4 and Q6 on production
-   (2026-12-11). Open: Q5 on production, and the hosted callback. A hosted
+   page. Q1 to Q6 are answered on the sandbox (2026-12-10) and on production (2026-12-11, Q5
+   2026-12-13). Open: the hosted callback. A hosted
    callback is an infrastructure change, which the beta deployment model rules out until an
    operator approves a hosted channel.
 4. Decide the token-store design (encrypted, per-user, refresh under a per-user lock). Refresh tokens
