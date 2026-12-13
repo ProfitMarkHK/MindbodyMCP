@@ -3,6 +3,7 @@ import axios from 'axios';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mindbodyAuth, MindbodyAuthError } from '../src/api/auth.js';
@@ -41,6 +42,7 @@ function storedToken(accessToken: string): StoredMindbodyToken {
     expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
     subject: 'mindbody-user-1',
     siteId: '-99',
+    clientId: 'mindbody-oauth-client-1',
   };
 }
 
@@ -379,6 +381,8 @@ describe('startup refuses invalid auth mode combinations', () => {
     const env: Record<string, string> = {
       ...buildStubEnv({ apiUrl: 'http://127.0.0.1:1', scratchDir }),
       [AUTH_MODE_ENV]: 'per-user',
+      MINDBODY_TOKEN_STORE_DIR: join(scratchDir, 'tokens'),
+      MINDBODY_TOKEN_STORE_KEY: Buffer.from(randomBytes(32)).toString('base64'),
     };
     delete env.MINDBODY_SOURCE_NAME;
     delete env.MINDBODY_SOURCE_PASSWORD;

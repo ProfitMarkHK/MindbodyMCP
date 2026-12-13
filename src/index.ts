@@ -29,6 +29,8 @@ import {
 import { installReadOnlyGuards } from './api/readOnlyTransport.js';
 import { assertCallerCredential } from './api/auth.js';
 import { assertAuthModeCombinations, currentAuthMode, isPerUserAuthMode, type AuthMode } from './api/authMode.js';
+import { EncryptedFileTokenStore, tokenStoreSettingsForAuthMode } from './api/fileTokenStore.js';
+import type { TokenStore } from './api/tokenStore.js';
 import { resolveSseAuthToken } from './sseAuth.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings, type DnsRebindingSettings } from './sseServer.js';
 import { startHttpServer, createAccessJwtVerifier } from './httpServer.js';
@@ -1807,7 +1809,7 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
   process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
 }
 
-async function startHttp(config: { port?: number, host?: string }) {
+async function startHttp(config: { port?: number, host?: string }, tokenStore?: TokenStore) {
   const env = process.env;
   const parseList = (value: string | undefined) =>
     value?.split(',').map((s) => s.trim()).filter(Boolean);
@@ -1826,6 +1828,7 @@ async function startHttp(config: { port?: number, host?: string }) {
       allowUnauthenticated,
       allowedHosts: parseList(env.MCP_ALLOWED_HOSTS),
       version: env.MCP_SERVER_VERSION || '2.0.0',
+      tokenStore,
     });
   } catch (error) {
     console.error(errorMessage(error));
@@ -1847,6 +1850,11 @@ async function startStdioServer() {
   console.error('Mindbody MCP Server v2.0 started (STDIO) - Complete yoga studio management');
 }
 
+function resolveCallerTokenStore(): EncryptedFileTokenStore | undefined {
+  const settings = tokenStoreSettingsForAuthMode(currentAuthMode());
+  return settings ? new EncryptedFileTokenStore(settings) : undefined;
+}
+
 async function main() {
   const config = parseArgs();
 
@@ -1861,11 +1869,19 @@ async function main() {
     process.exit(1);
   }
 
+  let callerTokens: EncryptedFileTokenStore | undefined;
+  try {
+    callerTokens = resolveCallerTokenStore();
+  } catch (error) {
+    console.error(errorMessage(error));
+    process.exit(1);
+  }
+
   console.error('Starting Mindbody MCP Server v2.0');
   console.error(`Transport: ${config.transport.toUpperCase()}`);
   
   if (config.transport === 'http') {
-    await startHttp(config);
+    await startHttp(config, callerTokens);
   } else if (config.transport === 'sse') {
     await startSSEServer(config);
   } else {

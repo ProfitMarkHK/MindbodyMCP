@@ -4,6 +4,7 @@ export interface StoredMindbodyToken {
   expiresAt: string;
   subject: string;
   siteId: string;
+  clientId: string;
 }
 
 export interface TokenStore {

@@ -27,8 +27,10 @@ only the HTTP transport and Railway.
   heartbeat. Do not add telemetry or a keep-alive, or the service never sleeps.
   (The 5-minute cache sweep timer sends no packets and does not matter.)
 - Static outbound IPs keep a service awake; leave that feature off.
-- Sleep or restart loses only in-memory caches and the Mindbody user token, which
-  are re-fetched on demand.
+- Sleep or restart loses only in-memory caches and the shared Mindbody user token, which are
+  re-fetched on demand. In per-user mode a signed-in caller's token is kept on the volume (see
+  [Per-user token store and App Sleeping](#per-user-token-store-and-app-sleeping)), so a sleep,
+  restart or deploy does not force a new sign-in.
 - **Deploys and restarts drain.** On SIGTERM the server stops accepting new
   connections and lets in-flight requests (a checkout, a booking) finish for up to
   25 s (`SHUTDOWN_GRACE_MS`) before cutting them, because a write dropped
@@ -59,6 +61,45 @@ only the HTTP transport and Railway.
 4. Pricing map: attach a volume at e.g. `/data`, set `MINDBODY_PRICING_MAP_DIR=/data`,
    and set `RAILWAY_RUN_UID=0` (the image runs as non-root). Run one replica.
    Whether a volume works with Serverless is not confirmed; test a sleep/wake cycle.
+5. Per-user token store (only with `MINDBODY_AUTH_MODE=per-user`): on the same
+   volume, set `MINDBODY_TOKEN_STORE_DIR` to a directory there (for example
+   `/data/tokens`), `MINDBODY_TOKEN_STORE_KEY` (base64, 32 bytes; generate it
+   once with `openssl rand -base64 32` and keep it in 1Password) and
+   `MINDBODY_OAUTH_CLIENT_ID` (the Web OAuth client's public ID). Run one
+   replica, as for the pricing map.
+
+## Per-user token store and App Sleeping
+
+`MINDBODY_AUTH_MODE=per-user` keeps each caller's Mindbody token in one
+AES-256-GCM-encrypted file under `MINDBODY_TOKEN_STORE_DIR`, named by a hash of
+`(site, sub)` and carrying the OAuth client ID and every caller who shares that
+staff login. The volume is what makes a sign-in survive App Sleeping, a restart
+or a deploy; without it every caller signs in again after each one. A record that
+cannot be decrypted or parsed (a rotated key, a truncated file) is removed and
+read as absent, so the caller gets the sign-in message instead of a crashed
+server. A changed `MINDBODY_OAUTH_CLIENT_ID` makes every record miss; the server
+reports that as a mass sign-out, not as a caller who never signed in.
+
+**One instance, one writer.** The store assumes exactly one server replica and no
+other process (a laptop CLI, a second worker) sharing the same record. The
+per-caller refresh lock is process-local, so two replicas could refresh one
+caller at the same time. Cross-process locking or compare-and-swap is #181.
+
+**Accepted risks.**
+
+- The refresh token is a long-lived bearer credential. A second use of an old
+  refresh token is accepted (measured), so theft is silent and does not revoke
+  the chain. The trust boundary is the volume file plus the platform-held key.
+  There is no manual revoke path yet; the operator removal script is #168.
+- Losing or replacing the volume, or rotating the key, signs every user out at
+  once. A changed OAuth client ID does the same. That is by design: the record is
+  then unreadable or unusable rather than half-trusted.
+
+**Manual check owed (#167): not yet run.** On a real Railway service with the
+volume attached and App Sleeping on, a record written before a sleep must still
+be read after the wake. Whether volumes and sleeping work together is exactly
+what this check decides; until it is recorded here with its date and result,
+treat the persistence as unverified on Railway.
 
 ## Cloudflare Access with Google Workspace
 
