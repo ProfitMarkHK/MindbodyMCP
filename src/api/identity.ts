@@ -1,10 +1,9 @@
 import axios from 'axios';
 import { errorMessage } from '../utils/errors.js';
-import { IDENTITY_BASE_URL } from './oauthSignIn.js';
+import { decodeTokenClaims, IDENTITY_BASE_URL } from './oauthSignIn.js';
 
 export interface MindbodyLoginIdentity {
   email: string;
-  userType?: string;
 }
 
 function jsonObject(value: unknown): Record<string, unknown> {
@@ -15,6 +14,10 @@ function claimValue(claims: Record<string, unknown>, name: string): string | und
   const key = Object.keys(claims).find((entry) => entry.toLowerCase() === name.toLowerCase());
   const value = key ? claims[key] : undefined;
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+}
+
+export function userTypeFromToken(accessToken: string): string | undefined {
+  return claimValue(decodeTokenClaims(accessToken) ?? {}, 'UserType');
 }
 
 export async function readLoginIdentity(
@@ -42,5 +45,5 @@ export async function readLoginIdentity(
   const email = claimValue(claims, 'email');
   if (!email) throw new Error('Mindbody identity lookup returned no email for the signed-in login');
 
-  return { email, userType: claimValue(claims, 'UserType') };
+  return { email };
 }

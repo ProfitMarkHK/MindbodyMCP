@@ -351,10 +351,11 @@ describe('renewal after a 401', () => {
     expect(api.requests.filter((request) => request.authorization === bearer(staffClaims({ marker: 'renewed' })))).toHaveLength(5);
   });
 
-  it('does not refresh or replay a 401 that reports a permission failure', async () => {
+  it('refreshes and replays once on a 401 that reports a permission failure, then fails on the second 401', async () => {
     const idp = await startIdentityProvider();
     const tokens = new InMemoryTokenStore();
     tokens.set(CALLER, tokenFor());
+    idp.respond(() => tokenAnswer(staffClaims({ marker: 'renewed' })));
     const api = await startRecorder(() => ({
       status: 401,
       body: { Error: { Code: 'DeniedAccess', Message: 'not a token problem' } },
@@ -365,8 +366,8 @@ describe('renewal after a 401', () => {
     ).catch((caught: unknown) => caught);
 
     expect((error as Error).message).toBe('Mindbody API Error: not a token problem (Code: DeniedAccess)');
-    expect(idp.tokenRequests).toHaveLength(0);
-    expect(api.requests).toHaveLength(1);
+    expect(idp.tokenRequests).toHaveLength(1);
+    expect(api.requests).toHaveLength(2);
   });
 
   it('does not replay a POST that answers 502 after a successful refresh', async () => {

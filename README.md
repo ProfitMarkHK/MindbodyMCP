@@ -161,7 +161,7 @@ The server provides the tools below, grouped by category:
 - `getResources` - Manage resources. Only the documented filters are sent (`locationIds`, `programIds`, `resourceIds`, `scheduleTypes`, `includeInactive`); the endpoint has no session-type or date filter
 - `getSessionTypes` - List session types
 - `getStaff` - View all staff members. `sessionTypeId` and `locationId` are **single** ids — the API has no plural form — and only narrow when `startDateTime` is also given
-- `getSignedInStaff` - Report the staff identity behind the current Mindbody credential (read-only): the login email from `/connect/userinfo`, matched case-insensitively against the cached staff list. Returns the staff ID, name, email, site and user type only when exactly one staff member matches; with none or several it returns the match count and a reason, never a guess. It never returns another staff member's details
+- `getSignedInStaff` - Report the staff identity behind the current Mindbody credential (read-only): the login email from `/connect/userinfo`, matched case-insensitively against the cached staff list. Returns the staff ID, name, email, site and user type only when exactly one staff member matches; with none or several it returns the match count and a reason, never a guess. It never returns another staff member's details. In shared mode, Mindbody accepting a v6 `/usertoken/issue` token at `/connect/userinfo` is unverified (only OAuth access tokens were measured); the hosted rollout (#170) checks it
 - `getTeacherSchedule` - Teacher schedules
 - `getActivationCode` - Get the site activation code
 

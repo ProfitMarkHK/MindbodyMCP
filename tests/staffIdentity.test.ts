@@ -18,7 +18,13 @@ const MANAGED_ENV = [
   'MINDBODY_SOURCE_PASSWORD',
 ] as const;
 
-const SHARED_BEARER = 'shared-source-access-token';
+const encodePart = (value: Record<string, unknown>): string =>
+  Buffer.from(JSON.stringify(value)).toString('base64url');
+
+const encodeJwt = (claims: Record<string, unknown>): string =>
+  `${encodePart({ alg: 'none', typ: 'JWT' })}.${encodePart(claims)}.stub-signature`;
+
+const SHARED_BEARER = encodeJwt({ UserType: 'MindbodyAccountStaff', sub: 'shared-source-sub' });
 const CALLER = 'alice@example.com';
 const CALLER_BEARER = 'caller-access-token';
 
@@ -56,7 +62,7 @@ async function startIdentityServer(): Promise<IdentityServer> {
   const requests: IdentityRequest[] = [];
   let answer: { status: number; body: unknown } = {
     status: 200,
-    body: { email: ADA.Email, UserType: 'MindbodyAccountStaff' },
+    body: { email: ADA.Email },
   };
   const server = http.createServer((req, res) => {
     requests.push({
@@ -165,7 +171,7 @@ describe('getSignedInStaffTool', () => {
     const identity = await startIdentityServer();
     const post = withSharedTokenIssue();
     try {
-      identity.respond({ status: 200, body: { email: '  ADA@Example.INVALID ', UserType: 'MindbodyAccountStaff' } });
+      identity.respond({ status: 200, body: { email: '  ADA@Example.INVALID ' } });
       const { client, reads } = staffClient([CHARLES, ADA]);
 
       const result = await getSignedInStaffTool(client, new SimpleCache(5), identity.url);
@@ -196,11 +202,27 @@ describe('getSignedInStaffTool', () => {
     }
   });
 
+  it("reports the bearer token's userType even when userinfo names another", async () => {
+    const identity = await startIdentityServer();
+    const post = withSharedTokenIssue();
+    try {
+      identity.respond({ status: 200, body: { email: ADA.Email, UserType: 'MindbodyUniversalConsumer' } });
+      const { client } = staffClient([ADA]);
+
+      const result = await getSignedInStaffTool(client, new SimpleCache(5), identity.url);
+
+      expect(result.userType).toBe('MindbodyAccountStaff');
+    } finally {
+      post.mockRestore();
+      await identity.stop();
+    }
+  });
+
   it('returns no ID and a reason when no staff row carries the login email', async () => {
     const identity = await startIdentityServer();
     const post = withSharedTokenIssue();
     try {
-      identity.respond({ status: 200, body: { email: 'nobody@example.invalid', UserType: 'MindbodyAccountStaff' } });
+      identity.respond({ status: 200, body: { email: 'nobody@example.invalid' } });
       const { client } = staffClient([CHARLES, ADA]);
 
       const result = await getSignedInStaffTool(client, new SimpleCache(5), identity.url);
@@ -287,6 +309,7 @@ describe('getSignedInStaffTool', () => {
       );
 
       expect(result.staffId).toBe(42);
+      expect(result.userType).toBeUndefined();
       expect(identity.requests[0].authorization).toBe(`Bearer ${CALLER_BEARER}`);
       expect(post).not.toHaveBeenCalled();
     } finally {

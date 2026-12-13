@@ -1,6 +1,6 @@
 import { mindbodyAuth } from '../api/auth.js';
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
-import { readLoginIdentity } from '../api/identity.js';
+import { readLoginIdentity, userTypeFromToken } from '../api/identity.js';
 import { IDENTITY_BASE_URL } from '../api/oauthSignIn.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 
@@ -59,13 +59,20 @@ export async function getSignedInStaffTool(
   identityUrl: string = IDENTITY_BASE_URL
 ): Promise<SignedInStaffIdentity> {
   const siteId = process.env.MINDBODY_SITE_ID?.trim() ?? '';
-  const login = await readLoginIdentity(await mindbodyAuth.getUserToken(), identityUrl);
+  const accessToken = await mindbodyAuth.getUserToken();
+  const login = await readLoginIdentity(accessToken, identityUrl);
+  const userType = userTypeFromToken(accessToken);
   const wanted = login.email.toLowerCase();
   const staff = await staffDirectory(client, cache);
   const matches = staff.filter((row) => normalizedEmail(row.Email) === wanted);
 
   if (matches.length !== 1) {
-    return { siteId, userType: login.userType, matchCount: matches.length, reason: noMatchReason(matches.length) };
+    return {
+      siteId,
+      ...(userType ? { userType } : {}),
+      matchCount: matches.length,
+      reason: noMatchReason(matches.length),
+    };
   }
 
   const [match] = matches;
@@ -76,7 +83,7 @@ export async function getSignedInStaffTool(
     displayName: text(match.DisplayName),
     email: text(match.Email),
     siteId,
-    userType: login.userType,
+    ...(userType ? { userType } : {}),
     matchCount: 1,
   };
 }
