@@ -24,6 +24,8 @@ const MANAGED_ENV = [
   'MCP_ALLOW_UNAUTHENTICATED',
 ] as const;
 
+const WEB_CLIENT_AUTH = 'stub-web-secret';
+
 function snapshotEnv(): Record<string, string | undefined> {
   return Object.fromEntries(MANAGED_ENV.map((key) => [key, process.env[key]]));
 }
@@ -383,6 +385,9 @@ describe('startup refuses invalid auth mode combinations', () => {
       [AUTH_MODE_ENV]: 'per-user',
       MINDBODY_TOKEN_STORE_DIR: join(scratchDir, 'tokens'),
       MINDBODY_TOKEN_STORE_KEY: Buffer.from(randomBytes(32)).toString('base64'),
+      MINDBODY_OAUTH_CLIENT_ID: 'stub-web-client',
+      MINDBODY_OAUTH_CLIENT_SECRET: WEB_CLIENT_AUTH,
+      MINDBODY_OAUTH_REDIRECT_URI: 'https://mcp.example.com/oauth/callback',
     };
     delete env.MINDBODY_SOURCE_NAME;
     delete env.MINDBODY_SOURCE_PASSWORD;

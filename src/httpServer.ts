@@ -5,7 +5,8 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { runWithCacheScope, sharedLoginScope, type CacheScope } from './cache/scope.js';
 import { runWithCaller } from './api/callerContext.js';
 import { callerTokenStore, type TokenStore } from './api/tokenStore.js';
-import { SIGN_IN_PATH } from './api/authMode.js';
+import { SIGN_IN_CALLBACK_PATH, SIGN_IN_PATH } from './api/authMode.js';
+import type { OAuthSignIn, SignInPage } from './api/oauthSignIn.js';
 
 export interface AccessRefusal {
   refuse: string;
@@ -62,6 +63,7 @@ export interface HttpServerOptions {
   version?: string;
   cacheScopeFor?: (caller: string) => CacheScope;
   tokenStore?: TokenStore;
+  signIn?: OAuthSignIn;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -144,6 +146,37 @@ async function handleMcpRequest(
   }
 }
 
+async function handleSignInRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  signIn: OAuthSignIn,
+  who: string,
+  path: string
+): Promise<void> {
+  if (req.method !== 'GET') {
+    json(res, 405, { error: 'Method Not Allowed' }, { Allow: 'GET' });
+    return;
+  }
+  if (path === SIGN_IN_PATH) {
+    console.error(`[auth] sign-in started client=${who}`);
+    res.writeHead(302, { Location: signIn.start(who), 'Cache-Control': 'no-store' });
+    res.end();
+    return;
+  }
+  const params = new URL(req.url ?? '/', 'http://localhost').searchParams;
+  let answer: SignInPage;
+  try {
+    answer = await signIn.callback(who, params);
+  } catch {
+    console.error(`[auth] sign-in request failed client=${who}`);
+    json(res, 500, { error: 'Internal server error' });
+    return;
+  }
+  console.error(`[auth] sign-in callback client=${who} status=${answer.status}`);
+  res.writeHead(answer.status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(answer.html);
+}
+
 export function createHttpServer(opts: HttpServerOptions): http.Server {
   const { verifyAccessJwt, allowUnauthenticated } = opts;
   if (verifyAccessJwt && allowUnauthenticated) {
@@ -164,6 +197,15 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
     }
 
     if (rejectInvalidHost(req, res, opts)) return;
+
+    const signIn = opts.signIn;
+    if (path === SIGN_IN_PATH || path === SIGN_IN_CALLBACK_PATH) {
+      if (!signIn) return json(res, 404, { error: 'Not Found' });
+      const who = await requireCaller(req, res, verifyAccessJwt);
+      if (who === undefined) return;
+      await handleSignInRequest(req, res, signIn, who, path);
+      return;
+    }
 
     if (path !== '/mcp') return json(res, 404, { error: 'Not Found' });
 
@@ -213,7 +255,8 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<http.Ser
     httpServer.listen(opts.port, opts.host, () => resolve());
   });
   console.error(`Mindbody MCP Server (HTTP) listening on ${opts.host}:${opts.port}`);
-  console.error(`MCP endpoint: /mcp   Health check: /health   Auth: ${opts.verifyAccessJwt ? 'Cloudflare Access JWT' : 'NONE (loopback only)'}`);
+  const signInRoute = opts.signIn ? `   Sign-in: ${SIGN_IN_PATH}` : '';
+  console.error(`MCP endpoint: /mcp   Health check: /health   Auth: ${opts.verifyAccessJwt ? 'Cloudflare Access JWT' : 'NONE (loopback only)'}${signInRoute}`);
 
   const shutdown = (signal: string) => {
     console.error(`Shutting down HTTP server (${signal}), draining in-flight requests...`);

@@ -22,7 +22,7 @@ export const WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
   'setSessionTypeService',
 ]);
 
-export const AUTH_WRITE_PATHS: ReadonlySet<string> = new Set(['/usertoken/issue', '/usertoken/renew']);
+export const AUTH_WRITE_PATHS: ReadonlySet<string> = new Set(['/usertoken/issue', '/usertoken/renew', '/connect/token']);
 
 const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -167,6 +167,6 @@ export function assertMethodAllowed(
   if (!readOnly || isAllowedInReadOnly(method, url)) return;
   const verb = (method ?? 'GET').toUpperCase();
   throw new ReadOnlyModeError(
-    `${READ_ONLY_ENV} is active: refusing ${verb} ${url ?? ''}. Read-only mode allows only GET, HEAD and OPTIONS to Mindbody, plus POST /usertoken/issue and /usertoken/renew`
+    `${READ_ONLY_ENV} is active: refusing ${verb} ${url ?? ''}. Read-only mode allows only GET, HEAD and OPTIONS to Mindbody, plus the auth POSTs /usertoken/issue, /usertoken/renew and /connect/token`
   );
 }

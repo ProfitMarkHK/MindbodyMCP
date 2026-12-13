@@ -61,12 +61,14 @@ only the HTTP transport and Railway.
 4. Pricing map: attach a volume at e.g. `/data`, set `MINDBODY_PRICING_MAP_DIR=/data`,
    and set `RAILWAY_RUN_UID=0` (the image runs as non-root). Run one replica.
    Whether a volume works with Serverless is not confirmed; test a sleep/wake cycle.
-5. Per-user token store (only with `MINDBODY_AUTH_MODE=per-user`): on the same
-   volume, set `MINDBODY_TOKEN_STORE_DIR` to a directory there (for example
-   `/data/tokens`), `MINDBODY_TOKEN_STORE_KEY` (base64, 32 bytes; generate it
-   once with `openssl rand -base64 32` and keep it in 1Password) and
-   `MINDBODY_OAUTH_CLIENT_ID` (the Web OAuth client's public ID). Run one
-   replica, as for the pricing map.
+5. Per-user token store and sign-in (only with `MINDBODY_AUTH_MODE=per-user`): on
+   the same volume, set `MINDBODY_TOKEN_STORE_DIR` to a directory there (for
+   example `/data/tokens`), `MINDBODY_TOKEN_STORE_KEY` (base64, 32 bytes;
+   generate it once with `openssl rand -base64 32` and keep it in 1Password),
+   `MINDBODY_OAUTH_CLIENT_ID` (the Web OAuth client's public ID),
+   `MINDBODY_OAUTH_CLIENT_SECRET` (that client's secret; never logged) and
+   `MINDBODY_OAUTH_REDIRECT_URI=https://<hostname>/oauth/callback` (the URL
+   registered on the client). Run one replica, as for the pricing map.
 
 ## Per-user token store and App Sleeping
 
@@ -79,6 +81,14 @@ cannot be decrypted or parsed (a rotated key, a truncated file) is removed and
 read as absent, so the caller gets the sign-in message instead of a crashed
 server. A changed `MINDBODY_OAUTH_CLIENT_ID` makes every record miss; the server
 reports that as a mass sign-out, not as a caller who never signed in.
+
+A caller signs in at `https://<hostname>/oauth/start`, behind the same
+Cloudflare Access application as `/mcp`. The route redirects to Mindbody's staff
+sign-in for `MINDBODY_SITE_ID`; `/oauth/callback` receives the code and stores
+the token for the caller's Access email, after checking that the token is a staff
+token for this site. `MINDBODY_OAUTH_REDIRECT_URI` must be exactly the callback
+URL registered on the Web OAuth client. Both routes answer 404 when the auth mode
+is `shared`.
 
 **One instance, one writer.** The store assumes exactly one server replica and no
 other process (a laptop CLI, a second worker) sharing the same record. The

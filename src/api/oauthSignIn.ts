@@ -1,0 +1,265 @@
+import { createHash, randomBytes } from 'node:crypto';
+import axios from 'axios';
+import { AUTH_MODE_ENV } from './authMode.js';
+import { OAUTH_CLIENT_ID_ENV } from './fileTokenStore.js';
+import type { StoredMindbodyToken, TokenStore } from './tokenStore.js';
+
+export const OAUTH_WEB_CLIENT_AUTH_ENV = 'MINDBODY_OAUTH_CLIENT_SECRET';
+export const OAUTH_REDIRECT_URI_ENV = 'MINDBODY_OAUTH_REDIRECT_URI';
+export const IDENTITY_BASE_URL = 'https://signin.mindbodyonline.com';
+export const SIGN_IN_SCOPE = 'openid email profile Mindbody.Api.Public.v6 offline_access';
+export const STAFF_USER_TYPE = 'MindbodyAccountStaff';
+export const SIGN_IN_STATE_TTL_MS = 10 * 60 * 1000;
+
+const FALLBACK_TOKEN_LIFETIME_SECONDS = 3600;
+
+export interface OAuthSignInSettings {
+  siteId: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  tokens: TokenStore;
+  identityUrl?: string;
+  now?: () => number;
+}
+
+export interface SignInPage {
+  status: number;
+  html: string;
+}
+
+export type TokenCheck = 'user type' | 'site' | 'subject';
+
+export type TokenCheckResult = { subject: string } | { failures: TokenCheck[] };
+
+interface PendingSignIn {
+  accessEmail: string;
+  verifier: string;
+  nonce: string;
+  createdAt: number;
+}
+
+interface TokenGrant {
+  accessToken: string;
+  refreshToken: string;
+  expiresInSeconds: number;
+}
+
+type ExchangeResult = { grant: TokenGrant } | { failure: string };
+
+interface ResolvedSettings {
+  siteId: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  tokens: TokenStore;
+  identityUrl: string;
+  now: () => number;
+}
+
+const CHECK_DETAIL: Record<TokenCheck, string> = {
+  'user type': 'the token is not a Mindbody staff token',
+  site: 'the token was issued for a different Mindbody site',
+  subject: 'the token carries no subject',
+};
+
+const randomValue = (): string => randomBytes(32).toString('base64url');
+
+export function pkceChallenge(verifier: string): string {
+  return createHash('sha256').update(verifier).digest('base64url');
+}
+
+function claim(claims: Record<string, unknown> | undefined, name: string): string | undefined {
+  if (!claims) return undefined;
+  const key = Object.keys(claims).find((entry) => entry.toLowerCase() === name.toLowerCase());
+  const value = key ? claims[key] : undefined;
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+}
+
+export function decodeTokenClaims(token: string): Record<string, unknown> | undefined {
+  try {
+    const payload = token.split('.')[1];
+    if (!payload) return undefined;
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as unknown;
+    return decoded && typeof decoded === 'object' && !Array.isArray(decoded)
+      ? (decoded as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function checkStaffToken(claims: Record<string, unknown> | undefined, siteId: string): TokenCheckResult {
+  const subject = claim(claims, 'sub');
+  const failures: TokenCheck[] = [];
+  if (claim(claims, 'UserType') !== STAFF_USER_TYPE) failures.push('user type');
+  if (claim(claims, 'SubscriberId') !== siteId) failures.push('site');
+  if (!subject) failures.push('subject');
+  return subject && failures.length === 0 ? { subject } : { failures };
+}
+
+function page(status: number, title: string, detail: string): SignInPage {
+  return {
+    status,
+    html: `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>${title}</title></head>
+<body><h1>${title}</h1><p>${detail}</p></body>
+</html>`,
+  };
+}
+
+function refusalPage(failures: TokenCheck[]): SignInPage {
+  const named = failures.map((failure) => `the ${failure} check failed: ${CHECK_DETAIL[failure]}`);
+  return page(403, 'Mindbody sign-in refused', `${named.join('; ')}. Nothing was stored.`);
+}
+
+function jsonObject(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+}
+
+function tokenGrant(body: Record<string, unknown> | undefined): TokenGrant | undefined {
+  const accessToken = body?.access_token;
+  if (typeof accessToken !== 'string' || accessToken === '') return undefined;
+  const expiresIn = Number(body?.expires_in);
+  return {
+    accessToken,
+    refreshToken: typeof body?.refresh_token === 'string' ? body.refresh_token : '',
+    expiresInSeconds:
+      Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : FALLBACK_TOKEN_LIFETIME_SECONDS,
+  };
+}
+
+async function requestToken(url: string, form: URLSearchParams): Promise<{ status: number; body: Record<string, unknown> | undefined }> {
+  const response = await axios.post(url, form.toString(), {
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    validateStatus: () => true,
+  });
+  return { status: response.status, body: jsonObject(response.data) };
+}
+
+export class OAuthSignIn {
+  private readonly settings: ResolvedSettings;
+  private readonly pending = new Map<string, PendingSignIn>();
+
+  constructor(settings: OAuthSignInSettings) {
+    this.settings = {
+      ...settings,
+      identityUrl: (settings.identityUrl ?? IDENTITY_BASE_URL).replace(/\/+$/, ''),
+      now: settings.now ?? (() => Date.now()),
+    };
+  }
+
+  start(caller: string): string {
+    this.prune();
+    const state = randomValue();
+    const verifier = randomValue();
+    const nonce = randomValue();
+    this.pending.set(state, { accessEmail: caller, verifier, nonce, createdAt: this.settings.now() });
+    return this.authorizeUrl(state, verifier, nonce);
+  }
+
+  async callback(caller: string, params: URLSearchParams): Promise<SignInPage> {
+    const pending = this.take(params.get('state'));
+    if (!pending) return page(400, 'Mindbody sign-in link is invalid or expired', 'Start again at /oauth/start.');
+    if (pending.accessEmail !== caller) {
+      return page(403, 'Mindbody sign-in refused', 'This sign-in was started by a different caller. Nothing was stored.');
+    }
+    if (params.get('error')) {
+      return page(400, 'Mindbody sign-in was not completed', 'The identity provider did not complete the sign-in.');
+    }
+    const code = params.get('code');
+    if (!code) return page(400, 'Mindbody sign-in was not completed', 'The callback carried no authorization code.');
+    const exchanged = await this.exchange(code, pending.verifier);
+    if ('failure' in exchanged) return page(400, 'Mindbody sign-in failed', exchanged.failure);
+    const check = checkStaffToken(decodeTokenClaims(exchanged.grant.accessToken), this.settings.siteId);
+    if ('failures' in check) {
+      this.settings.tokens.delete(caller);
+      return refusalPage(check.failures);
+    }
+    this.settings.tokens.set(caller, this.storedToken(exchanged.grant, check.subject));
+    return page(200, 'Mindbody sign-in complete', 'Your staff token is stored. You can return to your MCP client.');
+  }
+
+  private authorizeUrl(state: string, verifier: string, nonce: string): string {
+    const url = new URL(`${this.settings.identityUrl}/connect/authorize`);
+    const query = url.searchParams;
+    query.set('client_id', this.settings.clientId);
+    query.set('redirect_uri', this.settings.redirectUri);
+    query.set('response_type', 'code');
+    query.set('response_mode', 'query');
+    query.set('scope', SIGN_IN_SCOPE);
+    query.set('state', state);
+    query.set('nonce', nonce);
+    query.set('code_challenge', pkceChallenge(verifier));
+    query.set('code_challenge_method', 'S256');
+    query.set('staff', 'true');
+    query.set('subscriberId', this.settings.siteId);
+    return url.toString();
+  }
+
+  private take(state: string | null): PendingSignIn | undefined {
+    if (!state) return undefined;
+    const pending = this.pending.get(state);
+    if (!pending) return undefined;
+    this.pending.delete(state);
+    return this.settings.now() - pending.createdAt > SIGN_IN_STATE_TTL_MS ? undefined : pending;
+  }
+
+  private prune(): void {
+    const now = this.settings.now();
+    for (const [state, pending] of this.pending) {
+      if (now - pending.createdAt > SIGN_IN_STATE_TTL_MS) this.pending.delete(state);
+    }
+  }
+
+  private async exchange(code: string, verifier: string): Promise<ExchangeResult> {
+    const form = new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: this.settings.redirectUri,
+      client_id: this.settings.clientId,
+      client_secret: this.settings.clientSecret,
+      code_verifier: verifier,
+      subscriberId: this.settings.siteId,
+    });
+    let answer: { status: number; body: Record<string, unknown> | undefined };
+    try {
+      answer = await requestToken(`${this.settings.identityUrl}/connect/token`, form);
+    } catch {
+      return { failure: 'The identity provider could not be reached.' };
+    }
+    if (answer.status < 200 || answer.status >= 300) {
+      return { failure: `The identity provider refused the code (HTTP ${answer.status}).` };
+    }
+    const grant = tokenGrant(answer.body);
+    return grant ? { grant } : { failure: 'The identity provider answered without an access token.' };
+  }
+
+  private storedToken(grant: TokenGrant, subject: string): StoredMindbodyToken {
+    return {
+      accessToken: grant.accessToken,
+      refreshToken: grant.refreshToken,
+      expiresAt: new Date(this.settings.now() + grant.expiresInSeconds * 1000).toISOString(),
+      subject,
+      siteId: this.settings.siteId,
+      clientId: this.settings.clientId,
+    };
+  }
+}
+
+function required(env: NodeJS.ProcessEnv, name: string): string {
+  const value = env[name]?.trim();
+  if (!value) throw new Error(`${name} must be set when ${AUTH_MODE_ENV}=per-user`);
+  return value;
+}
+
+export function resolveOAuthSignInSettings(env: NodeJS.ProcessEnv, tokens: TokenStore): OAuthSignInSettings {
+  return {
+    siteId: required(env, 'MINDBODY_SITE_ID'),
+    clientId: required(env, OAUTH_CLIENT_ID_ENV),
+    clientSecret: required(env, OAUTH_WEB_CLIENT_AUTH_ENV),
+    redirectUri: required(env, OAUTH_REDIRECT_URI_ENV),
+    tokens,
+  };
+}

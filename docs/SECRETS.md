@@ -327,4 +327,12 @@ new key makes every stored record unreadable, so each caller signs in again.
 Unreadable records are removed as they are read; delete the token store directory
 to clear them at once. Losing or replacing the volume does the same.
 
+Per-user sign-in also reads the Web OAuth client's secret
+(`MINDBODY_OAUTH_CLIENT_SECRET`) and its registered callback URL
+(`MINDBODY_OAUTH_REDIRECT_URI`) as platform variables beside
+`MINDBODY_OAUTH_CLIENT_ID`. The secret is sent only to Mindbody's token
+endpoint; no log line or sign-in page contains the secret, the authorization
+code, a token or the state value. Rotating it means signing in again, and the
+callback URL must also be updated on the client in the developer portal.
+
 No command prints a token.

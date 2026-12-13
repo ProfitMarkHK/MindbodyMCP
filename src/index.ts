@@ -30,6 +30,7 @@ import { installReadOnlyGuards } from './api/readOnlyTransport.js';
 import { assertCallerCredential } from './api/auth.js';
 import { assertAuthModeCombinations, currentAuthMode, isPerUserAuthMode, type AuthMode } from './api/authMode.js';
 import { EncryptedFileTokenStore, tokenStoreSettingsForAuthMode } from './api/fileTokenStore.js';
+import { OAuthSignIn, resolveOAuthSignInSettings } from './api/oauthSignIn.js';
 import type { TokenStore } from './api/tokenStore.js';
 import { resolveSseAuthToken } from './sseAuth.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings, type DnsRebindingSettings } from './sseServer.js';
@@ -137,7 +138,7 @@ Transports:
 Auth mode:
   MINDBODY_AUTH_MODE=shared (default) or per-user. per-user requires the http
   transport behind Cloudflare Access and serves no caller without a stored
-  Mindbody token.
+  Mindbody token. Sign-in is served at /oauth/start and /oauth/callback.
 
 See README.md for full setup and tool documentation.`;
 
@@ -1809,7 +1810,7 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
   process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
 }
 
-async function startHttp(config: { port?: number, host?: string }, tokenStore?: TokenStore) {
+async function startHttp(config: { port?: number, host?: string }, tokenStore?: TokenStore, signIn?: OAuthSignIn) {
   const env = process.env;
   const parseList = (value: string | undefined) =>
     value?.split(',').map((s) => s.trim()).filter(Boolean);
@@ -1829,6 +1830,7 @@ async function startHttp(config: { port?: number, host?: string }, tokenStore?: 
       allowedHosts: parseList(env.MCP_ALLOWED_HOSTS),
       version: env.MCP_SERVER_VERSION || '2.0.0',
       tokenStore,
+      signIn,
     });
   } catch (error) {
     console.error(errorMessage(error));
@@ -1855,6 +1857,12 @@ function resolveCallerTokenStore(): EncryptedFileTokenStore | undefined {
   return settings ? new EncryptedFileTokenStore(settings) : undefined;
 }
 
+function resolveSignIn(mode: AuthMode, tokens: TokenStore | undefined): OAuthSignIn | undefined {
+  if (mode !== 'per-user') return undefined;
+  if (!tokens) throw new Error('per-user sign-in needs the caller token store');
+  return new OAuthSignIn(resolveOAuthSignInSettings(process.env, tokens));
+}
+
 async function main() {
   const config = parseArgs();
 
@@ -1870,8 +1878,10 @@ async function main() {
   }
 
   let callerTokens: EncryptedFileTokenStore | undefined;
+  let signIn: OAuthSignIn | undefined;
   try {
     callerTokens = resolveCallerTokenStore();
+    signIn = resolveSignIn(authMode, callerTokens);
   } catch (error) {
     console.error(errorMessage(error));
     process.exit(1);
@@ -1881,7 +1891,7 @@ async function main() {
   console.error(`Transport: ${config.transport.toUpperCase()}`);
   
   if (config.transport === 'http') {
-    await startHttp(config, callerTokens);
+    await startHttp(config, callerTokens, signIn);
   } else if (config.transport === 'sse') {
     await startSSEServer(config);
   } else {

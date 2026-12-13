@@ -1,5 +1,6 @@
 export const AUTH_MODE_ENV = 'MINDBODY_AUTH_MODE';
 export const SIGN_IN_PATH = '/oauth/start';
+export const SIGN_IN_CALLBACK_PATH = '/oauth/callback';
 
 export type AuthMode = 'shared' | 'per-user';
 
