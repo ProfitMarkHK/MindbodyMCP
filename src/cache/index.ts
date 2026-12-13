@@ -1,6 +1,15 @@
-import { currentCacheScope } from './scope.js';
+import { cacheIsBypassed, currentCacheScope } from './scope.js';
 
-export { runWithCacheScope, currentCacheScope, sharedLoginScope, SOURCE_USER_PRINCIPAL, type CacheScope } from './scope.js';
+export {
+  runWithCacheScope,
+  runWithCacheScopeOrBypass,
+  runWithoutCache,
+  cacheIsBypassed,
+  currentCacheScope,
+  sharedLoginScope,
+  SOURCE_USER_PRINCIPAL,
+  type CacheScope,
+} from './scope.js';
 
 interface CacheEntry<T> {
   data: T;
@@ -23,10 +32,12 @@ export class SimpleCache {
   }
 
   set<T>(key: string, value: T, ttlMinutes?: number): void {
+    if (cacheIsBypassed()) return;
     this.store(scopedKey(key, false), value, ttlMinutes);
   }
 
   get<T>(key: string): T | null {
+    if (cacheIsBypassed()) return null;
     return this.lookup<T>(scopedKey(key, false));
   }
 
@@ -35,22 +46,27 @@ export class SimpleCache {
   }
 
   delete(key: string): void {
+    if (cacheIsBypassed()) return;
     this.cache.delete(scopedKey(key, false));
   }
 
   setSiteWide<T>(key: string, value: T, ttlMinutes?: number): void {
+    if (cacheIsBypassed()) return;
     this.store(scopedKey(key, true), value, ttlMinutes);
   }
 
   getSiteWide<T>(key: string): T | null {
+    if (cacheIsBypassed()) return null;
     return this.lookup<T>(scopedKey(key, true));
   }
 
   deleteSiteWide(key: string): void {
+    if (cacheIsBypassed()) return;
     this.cache.delete(scopedKey(key, true));
   }
 
   clear(): void {
+    if (cacheIsBypassed()) return;
     this.cache.clear();
   }
 

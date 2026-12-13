@@ -36,6 +36,7 @@ import type { TokenStore } from './api/tokenStore.js';
 import { resolveSseAuthToken } from './sseAuth.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings, type DnsRebindingSettings } from './sseServer.js';
 import { startHttpServer, createAccessJwtVerifier } from './httpServer.js';
+import { cacheScopeForAuthMode } from './cache/callerScope.js';
 import {
   getClassesTool,
   getClassDescriptionsTool,
@@ -1835,6 +1836,7 @@ async function startHttp(
       allowUnauthenticated,
       allowedHosts: parseList(env.MCP_ALLOWED_HOSTS),
       version: env.MCP_SERVER_VERSION || '2.0.0',
+      cacheScopeFor: cacheScopeForAuthMode(authMode, tokenStore),
       tokenStore,
       renewal,
       signIn,

@@ -7,7 +7,10 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createAccessJwtVerifier, createHttpServer, gracefulClose, trackConnections, type HttpServerOptions } from '../src/httpServer.js';
-import { currentCacheScope, SOURCE_USER_PRINCIPAL } from '../src/cache/scope.js';
+import { currentCacheScope, sharedLoginScope, SOURCE_USER_PRINCIPAL } from '../src/cache/scope.js';
+import { SimpleCache, runWithCacheScope } from '../src/cache/index.js';
+import { cacheScopeForAuthMode } from '../src/cache/callerScope.js';
+import { InMemoryTokenStore, type StoredMindbodyToken } from '../src/api/tokenStore.js';
 import { currentCaller } from '../src/api/callerContext.js';
 
 const TEAM = 'studio.cloudflareaccess.com';
@@ -329,6 +332,80 @@ describe('cache scope per request', () => {
   it('carries the scope chosen for the caller into the tool handler', async () => {
     const seen = await scopeSeenByTool({ cacheScopeFor: (caller) => ({ siteId: '42', principal: `per-user:${caller}` }) });
     expect(seen).toEqual({ siteId: '42', principal: 'per-user:anonymous' });
+  });
+});
+
+describe('cache scope from the caller token', () => {
+  const CALLER = 'alice@example.com';
+  const storedToken: StoredMindbodyToken = {
+    accessToken: 'alice-token',
+    refreshToken: 'alice-refresh',
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    subject: 'mindbody-login-a',
+    siteId: '-99',
+    clientId: 'mindbody-oauth-client-1',
+  };
+
+  function cacheEchoServer(cache: SimpleCache): Server {
+    const server = new Server({ name: 'cache', version: '0.0.0' }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [{ name: 'cache', description: 'cache', inputSchema: { type: 'object', properties: {} } }],
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async () => {
+      const before = cache.get('k');
+      cache.set('k', 'written');
+      return {
+        content: [
+          { type: 'text', text: JSON.stringify({ scope: currentCacheScope(), before, after: cache.get('k') }) },
+        ],
+      };
+    });
+    return server;
+  }
+
+  async function cacheSeenByTool(tokens: InMemoryTokenStore, cache: SimpleCache) {
+    const svc = await listen({
+      verifyAccessJwt: async () => CALLER,
+      cacheScopeFor: cacheScopeForAuthMode('per-user', tokens),
+      createServer: () => cacheEchoServer(cache),
+    });
+    try {
+      const client = new Client({ name: 't', version: '0' });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${svc.base}/mcp`)));
+      const result = await client.callTool({ name: 'cache', arguments: {} });
+      await client.close();
+      return JSON.parse((result.content as Array<{ text: string }>)[0].text) as {
+        scope: { siteId: string; principal: string };
+        before: unknown;
+        after: unknown;
+      };
+    } finally {
+      svc.stop();
+    }
+  }
+
+  it("keys a request's cache by the caller's stored token subject", async () => {
+    const tokens = new InMemoryTokenStore();
+    tokens.set(CALLER, storedToken);
+    const cache = new SimpleCache(5);
+    runWithCacheScope({ siteId: '-99', principal: 'mindbody-login-a' }, () => cache.set('k', 'alice view'));
+
+    const seen = await cacheSeenByTool(tokens, cache);
+
+    expect(seen.scope).toEqual({ siteId: '-99', principal: 'mindbody-login-a' });
+    expect(seen.before).toBe('alice view');
+  });
+
+  it('bypasses the cache when the caller has no stored token', async () => {
+    const tokens = new InMemoryTokenStore();
+    const cache = new SimpleCache(5);
+    runWithCacheScope(sharedLoginScope(), () => cache.set('k', 'shared view'));
+
+    const seen = await cacheSeenByTool(tokens, cache);
+
+    expect(seen.before).toBeNull();
+    expect(seen.after).toBeNull();
+    expect(runWithCacheScope(sharedLoginScope(), () => cache.get('k'))).toBe('shared view');
   });
 });
 

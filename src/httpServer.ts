@@ -2,7 +2,7 @@ import http from 'node:http';
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { runWithCacheScope, sharedLoginScope, type CacheScope } from './cache/scope.js';
+import { runWithCacheScopeOrBypass, sharedLoginScope, type CacheScope } from './cache/scope.js';
 import { runWithCaller, type CallerRenewal } from './api/callerContext.js';
 import { callerTokenStore, type TokenStore } from './api/tokenStore.js';
 import { SIGN_IN_CALLBACK_PATH, SIGN_IN_PATH } from './api/authMode.js';
@@ -61,7 +61,7 @@ export interface HttpServerOptions {
   allowUnauthenticated?: boolean;
   allowedHosts?: string[];
   version?: string;
-  cacheScopeFor?: (caller: string) => CacheScope;
+  cacheScopeFor?: (caller: string) => CacheScope | undefined;
   tokenStore?: TokenStore;
   renewal?: CallerRenewal;
   signIn?: OAuthSignIn;
@@ -128,13 +128,13 @@ async function handleMcpRequest(
     void server?.close();
   });
   try {
-    const scope = (opts.cacheScopeFor ?? sharedLoginScope)(who);
+    const scope = opts.cacheScopeFor ? opts.cacheScopeFor(who) : sharedLoginScope();
     const tokens = opts.tokenStore ?? callerTokenStore;
     server = opts.createServer();
     transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     const connected = { server, transport };
     await runWithCaller({ caller: who, tokens, renewal: opts.renewal }, () =>
-      runWithCacheScope(scope, async () => {
+      runWithCacheScopeOrBypass(scope, async () => {
         await connected.server.connect(connected.transport);
         await connected.transport.handleRequest(req, res);
       })
