@@ -1,5 +1,6 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
 import { mindbodyAuth, MindbodyAuthError } from './auth.js';
+import { isPerUserAuthMode } from './authMode.js';
 import { errorMessage } from '../utils/errors.js';
 import { assertMethodAllowed, isReadOnlyMode } from '../readOnly.js';
 import { PAGED_GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
@@ -72,7 +73,7 @@ export class MindbodyApiClient implements IMindbodyClient {
   private async retryOnceWithFreshTokenAfter401(error: any): Promise<unknown> {
     if (error.response?.status !== 401 || error.config._retried) throw error;
     error.config._retried = true;
-    mindbodyAuth.resetTokenState();
+    if (!isPerUserAuthMode()) mindbodyAuth.resetTokenState();
     Object.assign(error.config.headers, await mindbodyAuth.getAuthHeaders());
     return this.client.request(error.config);
   }

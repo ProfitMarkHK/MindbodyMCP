@@ -1,5 +1,7 @@
 import axios from 'axios';
 import { errorMessage } from '../utils/errors.js';
+import { isPerUserAuthMode, SIGN_IN_PATH } from './authMode.js';
+import { callerAccessToken, currentCaller } from './callerContext.js';
 
 type IsoInstant = string;
 
@@ -36,6 +38,22 @@ function tokenExpiry(expires: IsoInstant | undefined): Date {
   return new Date(new Date(expires).getTime() - EXPIRY_SAFETY_MARGIN_MS);
 }
 
+function perUserAccessToken(): string {
+  const token = callerAccessToken();
+  if (!token) {
+    const caller = currentCaller()?.caller;
+    throw new MindbodyAuthError(
+      `No Mindbody credential is stored for ${caller ?? 'this caller'}; sign in at ${SIGN_IN_PATH}`
+    );
+  }
+  return token;
+}
+
+export function assertCallerCredential(): void {
+  if (!isPerUserAuthMode()) return;
+  perUserAccessToken();
+}
+
 function tokenErrorMessage(error: unknown): string {
   const status = axios.isAxiosError(error) ? error.response?.status : undefined;
   const mindbodyMessage = axios.isAxiosError(error) ? error.response?.data?.Error?.Message : undefined;
@@ -59,6 +77,8 @@ class MindbodyAuth {
   }
 
   async getUserToken(): Promise<string> {
+    if (isPerUserAuthMode()) return perUserAccessToken();
+
     if (!this.hasSourceCredentials()) {
       throw new MindbodyAuthError(
         'MINDBODY_SOURCE_NAME and MINDBODY_SOURCE_PASSWORD must be set; refusing to call Mindbody without a user token'

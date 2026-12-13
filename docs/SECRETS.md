@@ -104,6 +104,8 @@ MINDBODY_SOURCE_NAME=op://<vault>/<prod-item-name>/SOURCE_NAME
 MINDBODY_SOURCE_PASSWORD=op://<vault>/<prod-item-name>/SOURCE_PASSWORD
 ```
 
+With `MINDBODY_AUTH_MODE=per-user` the server never reads the two source credentials or calls `/usertoken/issue`, so a ref file needs only `MINDBODY_API_KEY` and `MINDBODY_SITE_ID`. Each caller's Mindbody token belongs to the server's token store, never to a ref file.
+
 The sandbox template uses `op://<vault>/<sandbox-item>/<FIELD>` placeholders
 and omits `MINDBODY_SITE_ID`: `scripts/dev-sandbox.ts` pins the site to `-99`
 regardless of the environment. It also sets

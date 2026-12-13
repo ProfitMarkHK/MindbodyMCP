@@ -59,7 +59,7 @@ it needs no secret file. See [Secrets and local 1Password tooling](docs/SECRETS.
 Hosted production needs no secret file either: the platform injects plain
 variables.
 
-Point the four `MINDBODY_*` variables at your 1Password item as `op://` references — in your shell (see [1Password setup](#1password-setup)) or in a gitignored references file such as `.env.op-refs`:
+Point the four `MINDBODY_*` variables at your 1Password item as `op://` references — in your shell (see [1Password setup](#1password-setup)) or in a gitignored references file such as `.env.op-refs` (the default shared auth mode; `MINDBODY_AUTH_MODE=per-user` needs only the API key and site, see below):
 
 ```bash
 MINDBODY_API_KEY=op://<vault>/<item>/<api-key-field>
@@ -70,11 +70,13 @@ MINDBODY_SOURCE_PASSWORD=op://<vault>/<item>/<source-password-field>
 
 Those are references, not values. A real credential belongs in no file in this project: not an env file, a compose file or a client config. If you keep a references file, it stays out of version control and is only meaningful in front of `op run --env-file <file>`.
 
-**Without 1Password:** `op run` only injects environment variables, so any mechanism that sets the four `MINDBODY_*` variables works. Put literal values in your MCP client's `env` block or export them in your shell, and launch the server directly instead of through `op run`. Keep literal credentials out of version control; the server also loads a `.env` file from its working directory if one exists.
+**Without 1Password:** `op run` only injects environment variables, so any mechanism that sets the Mindbody variables works. Put literal values in your MCP client's `env` block or export them in your shell, and launch the server directly instead of through `op run`. Keep literal credentials out of version control; the server also loads a `.env` file from its working directory if one exists.
 
-Everything the server reads beyond the four credentials is optional and non-secret, and [`.env.example`](.env.example) lists it — dates and timezone behaviour, cache TTL, transport, DNS-rebinding protection and the Cloudflare Access variables. Do not copy that template into `.env` and fill it with credentials.
+Everything the server reads beyond the Mindbody credentials is optional and non-secret, and [`.env.example`](.env.example) lists it — dates and timezone behaviour, cache TTL, transport, DNS-rebinding protection and the Cloudflare Access variables. Do not copy that template into `.env` and fill it with credentials.
 
 Read-only mode is on by default, for every site including the sandbox (`-99`), so the server cannot write to Mindbody or to the local pricing map unless you opt in. This is a breaking change: a launch that needs writes must say so. The sandbox launchers (`dev:sandbox`, `launch:sandbox` and the sandbox sidecar) set `MCP_READ_ONLY=false` unless it is already set, so they keep writing on `-99`. `MCP_READ_ONLY=true|1|false|0` (case-insensitive) overrides the default; empty counts as unset, and any other value refuses startup. The flags `--read-only` (alias `--no-writes`) and `--allow-writes` override the environment, cannot be combined, and log one stderr line naming the flag, the incoming `MCP_READ_ONLY` and the resulting mode. Inbound MCP traffic (`POST /mcp`, SSE message POSTs) is unaffected; only write tool calls are refused. `tools/list` marks reads `readOnlyHint: true` and writes `readOnlyHint: false, destructiveHint: true`; the hints are advisory and the server enforces the mode. In read-only mode the server hides and rejects the write tools, and only `GET`, `HEAD` and `OPTIONS` reach Mindbody, plus the internal `POST /usertoken/issue` and `/usertoken/renew`. `launch:prod` always starts read-only, whatever `MCP_READ_ONLY` the shell holds; writing to a production site through it needs `--allow-writes --confirm-prod-writes`, each of which requires the other.
+
+`MINDBODY_AUTH_MODE` chooses the auth model once per process. `shared` (the default) is the behaviour above: one source login for the whole process, and `MINDBODY_SOURCE_NAME`/`MINDBODY_SOURCE_PASSWORD` are required. `per-user` resolves the Mindbody credential per request from a token store keyed by the verified caller, so the source credentials are neither required nor read and `/usertoken/issue` is never called. It needs the `http` transport behind Cloudflare Access, and refuses `stdio`, `sse`, `MCP_ALLOW_UNAUTHENTICATED` and headless callers (Access service tokens, identified by `common_name` with no email). This release ships the store interface and an in-memory store only: there is no sign-in yet (`/oauth/start` and `/oauth/callback` come in a later slice), so every tool refuses in `per-user` mode, and it must not be deployed before cache keying. Any value other than `shared` or `per-user` refuses startup.
 
 ### Dates and timezones
 

@@ -8,6 +8,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createAccessJwtVerifier, createHttpServer, gracefulClose, trackConnections, type HttpServerOptions } from '../src/httpServer.js';
 import { currentCacheScope, SOURCE_USER_PRINCIPAL } from '../src/cache/scope.js';
+import { currentCaller } from '../src/api/callerContext.js';
 
 const TEAM = 'studio.cloudflareaccess.com';
 const AUD = 'aud-tag-123';
@@ -33,6 +34,7 @@ const mcpHeaders = { 'Content-Type': 'application/json', Accept: 'application/js
 
 describe('Cloudflare Access JWT', () => {
   let verify: ReturnType<typeof createAccessJwtVerifier>;
+  let perUserVerify: ReturnType<typeof createAccessJwtVerifier>;
   let privateKey: CryptoKey;
   let publicKey: CryptoKey;
   let rs384Key: CryptoKey;
@@ -46,6 +48,12 @@ describe('Cloudflare Access JWT', () => {
     rs384Key = trustedRs384Pair.privateKey;
     const jwk384 = { ...(await exportJWK(trustedRs384Pair.publicKey)), alg: 'RS384', kid: 'k384' };
     verify = createAccessJwtVerifier({ teamDomain: TEAM, aud: AUD, keys: createLocalJWKSet({ keys: [jwk, jwk384] }) });
+    perUserVerify = createAccessJwtVerifier({
+      teamDomain: TEAM,
+      aud: AUD,
+      keys: createLocalJWKSet({ keys: [jwk, jwk384] }),
+      perUser: true,
+    });
     sign = (claims = { email: 'sam@studio.example' }, o = {}) => {
       const jwt = new SignJWT(claims)
         .setProtectedHeader({ alg: o.alg ?? 'RS256', kid: o.alg === 'RS384' ? 'k384' : 'k256' })
@@ -65,6 +73,27 @@ describe('Cloudflare Access JWT', () => {
   it('identifies a service token (empty sub, no email) by common_name, not as unauthenticated', async () => {
     expect(await verify(await sign({ common_name: 'ci-bot.access', sub: '' }))).toBe('ci-bot.access');
     expect(await verify(await sign({ sub: '' }))).toBe('cloudflare-access');
+  });
+
+  it('refuses a service token in per-user mode as a headless caller', async () => {
+    const refusal = await perUserVerify(await sign({ common_name: 'ci-bot.access', sub: '' }));
+    expect(refusal).toMatchObject({ refuse: expect.stringContaining('headless callers are not supported') });
+    expect(await perUserVerify(await sign({ email: 'sam@studio.example' }))).toBe('sam@studio.example');
+  });
+
+  it('answers a headless caller with 403 and the headless-caller message in per-user mode', async () => {
+    const perUserSvc = await listen({ verifyAccessJwt: perUserVerify });
+    try {
+      const res = await fetch(`${perUserSvc.base}/mcp`, {
+        method: 'POST',
+        headers: { ...mcpHeaders, 'Cf-Access-Jwt-Assertion': await sign({ common_name: 'ci-bot.access', sub: '' }) },
+        body: jsonRpc('tools/list'),
+      });
+      expect(res.status).toBe(403);
+      expect(await res.text()).toContain('headless callers are not supported');
+    } finally {
+      perUserSvc.stop();
+    }
   });
 
   it('rejects wrong aud, issuer, signer, expired, missing exp, wrong alg and garbage', async () => {
@@ -300,5 +329,43 @@ describe('cache scope per request', () => {
   it('carries the scope chosen for the caller into the tool handler', async () => {
     const seen = await scopeSeenByTool({ cacheScopeFor: (caller) => ({ siteId: '42', principal: `per-user:${caller}` }) });
     expect(seen).toEqual({ siteId: '42', principal: 'per-user:anonymous' });
+  });
+});
+
+describe('caller context per request', () => {
+  function callerEchoServer(): Server {
+    const server = new Server({ name: 'caller', version: '0.0.0' }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [{ name: 'caller', description: 'caller', inputSchema: { type: 'object', properties: {} } }],
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async () => ({
+      content: [{ type: 'text', text: currentCaller()?.caller ?? 'none' }],
+    }));
+    return server;
+  }
+
+  async function callerSeenByTool(opts: Partial<HttpServerOptions>): Promise<string> {
+    const svc = await listen({ createServer: callerEchoServer, ...opts });
+    try {
+      const client = new Client({ name: 't', version: '0' });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(`${svc.base}/mcp`), {
+          requestInit: { headers: { 'Cf-Access-Jwt-Assertion': 'verified-by-stub' } },
+        })
+      );
+      const result = await client.callTool({ name: 'caller', arguments: {} });
+      await client.close();
+      return (result.content as Array<{ text: string }>)[0].text;
+    } finally {
+      svc.stop();
+    }
+  }
+
+  it('carries the verified caller into the tool handler', async () => {
+    expect(await callerSeenByTool({ verifyAccessJwt: async () => 'sam@studio.example' })).toBe('sam@studio.example');
+  });
+
+  it('names an unauthenticated caller as anonymous', async () => {
+    expect(await callerSeenByTool({ allowUnauthenticated: true })).toBe('anonymous');
   });
 });
