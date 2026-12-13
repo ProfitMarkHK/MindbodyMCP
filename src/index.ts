@@ -227,7 +227,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       {
         name: 'getSignedInStaff',
         description:
-          'Report the staff identity behind the current Mindbody credential. Reads the login email from /connect/userinfo, then matches it case-insensitively against GET /staff/staff (cached 60 minutes). Returns staffId, firstName, lastName, displayName, email, userType and siteId only when exactly one staff member matches; with none or several it returns matchCount and a reason and no ID. Never returns another staff member\'s details. Read-only, works in shared and per-user auth mode.',
+          'Report the staff identity behind the current Mindbody credential. Reads the login email from /connect/userinfo, then matches it case-insensitively against GET /staff/staff (cached 60 minutes). Returns staffId, firstName, lastName, displayName, email, userType and siteId only when exactly one staff member matches; userType comes from the bearer token and is omitted when it is not a decodable JWT. With none or several matches it returns matchCount and a reason and no ID. Never returns another staff member\'s details. Read-only, works in shared and per-user auth mode.',
         inputSchema: { type: 'object', properties: {} },
       },
       
