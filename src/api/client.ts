@@ -29,6 +29,13 @@ export function assertPagedGet(method: string | undefined, url: string | undefin
 
 const REPLAYABLE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+const NON_AUTH_401_CODES = new Set([
+  'deniedaccess',
+  'invalidpermissionconfiguration',
+  'invalidparameter',
+  'missingrequiredfields',
+]);
+
 const isReplayable = (config: AxiosRequestConfig | undefined): boolean =>
   REPLAYABLE_METHODS.has((config?.method ?? 'GET').toUpperCase());
 
@@ -36,6 +43,24 @@ function isMindbodyErrorBody(value: unknown): value is { Error: { Message?: stri
   if (typeof value !== 'object' || value === null) return false;
   const err = (value as { Error?: unknown }).Error;
   return typeof err === 'object' && err !== null;
+}
+
+function reportsAuthFailure(error: any): boolean {
+  const code = error.response?.data?.Error?.Code;
+  if (typeof code !== 'string' || code.trim() === '') return true;
+  return !NON_AUTH_401_CODES.has(code.trim().toLowerCase());
+}
+
+function headerValue(headers: Record<string, unknown> | undefined, name: string): string {
+  if (!headers) return '';
+  const key = Object.keys(headers).find((entry) => entry.toLowerCase() === name.toLowerCase());
+  const value = key ? headers[key] : undefined;
+  return typeof value === 'string' ? value : '';
+}
+
+function bearerToken(headers: Record<string, unknown> | undefined): string {
+  const header = headerValue(headers, 'authorization');
+  return header.toLowerCase().startsWith('bearer ') ? header.slice('bearer '.length) : '';
 }
 
 async function attachAuthHeaders<C extends AxiosRequestConfig>(config: C): Promise<C> {
@@ -72,9 +97,16 @@ export class MindbodyApiClient implements IMindbodyClient {
 
   private async retryOnceWithFreshTokenAfter401(error: any): Promise<unknown> {
     if (error.response?.status !== 401 || error.config._retried) throw error;
-    error.config._retried = true;
-    if (!isPerUserAuthMode()) mindbodyAuth.resetTokenState();
-    Object.assign(error.config.headers, await mindbodyAuth.getAuthHeaders());
+    if (isPerUserAuthMode()) {
+      if (!reportsAuthFailure(error)) throw error;
+      error.config._retried = true;
+      const usedAccessToken = bearerToken(error.config.headers);
+      error.config.headers.Authorization = `Bearer ${await mindbodyAuth.renewCallerToken(usedAccessToken)}`;
+    } else {
+      error.config._retried = true;
+      mindbodyAuth.resetTokenState();
+      Object.assign(error.config.headers, await mindbodyAuth.getAuthHeaders());
+    }
     return this.client.request(error.config);
   }
 

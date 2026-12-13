@@ -3,7 +3,7 @@ import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { runWithCacheScope, sharedLoginScope, type CacheScope } from './cache/scope.js';
-import { runWithCaller } from './api/callerContext.js';
+import { runWithCaller, type CallerRenewal } from './api/callerContext.js';
 import { callerTokenStore, type TokenStore } from './api/tokenStore.js';
 import { SIGN_IN_CALLBACK_PATH, SIGN_IN_PATH } from './api/authMode.js';
 import type { OAuthSignIn, SignInPage } from './api/oauthSignIn.js';
@@ -63,6 +63,7 @@ export interface HttpServerOptions {
   version?: string;
   cacheScopeFor?: (caller: string) => CacheScope;
   tokenStore?: TokenStore;
+  renewal?: CallerRenewal;
   signIn?: OAuthSignIn;
 }
 
@@ -132,7 +133,7 @@ async function handleMcpRequest(
     server = opts.createServer();
     transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     const connected = { server, transport };
-    await runWithCaller({ caller: who, tokens }, () =>
+    await runWithCaller({ caller: who, tokens, renewal: opts.renewal }, () =>
       runWithCacheScope(scope, async () => {
         await connected.server.connect(connected.transport);
         await connected.transport.handleRequest(req, res);
