@@ -852,6 +852,10 @@ Mindbody takes and returns dates and times as the site's local time with no UTC 
 
 ## Best Practices
 
+### Async code
+- A promise-returning call is never a bare statement: `await` it, `return` it, assign it, or mark a deliberate discard with `void`.
+- G14 fails a bare `client.*`, `mindbodyClient.*` or `fetchAllPages(...)` call in `src/`. Other promise-returning calls are left to review (Gates 4 and 4b); see `docs/quality-gates.md` and [#180](https://github.com/ProfitMarkHK/MindbodyMCP/issues/180).
+
 ### Searching
 - Use exact names when known for better performance
 - Provide date ranges to limit data returned

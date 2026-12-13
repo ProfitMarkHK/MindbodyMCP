@@ -160,6 +160,10 @@ This enables unit testing without mocking the global client.
 - **Allowed exceptions:** shebangs, `// @ts-expect-error` in `tests/fixtures/gate13/` (Gate 13 counts them), PowerShell `<# .SYNOPSIS #>` help blocks, the generated header of `src/api/specPaths.ts`, and comment text that is test data. Config and deployment files (YAML, `Dockerfile`, `.env.example`, nginx) are out of scope.
 - **No ADRs and no `CONTEXT.md`.** Do not create `docs/adr/` or decision records. A decision lives in the code and tests that enforce it; the reasoning a reader needs goes in the document listed above that owns the subject. See `docs/agents/domain.md`.
 
+### No floating promises
+- **A promise-returning call is never a bare statement.** `await` it, `return` it, assign it, or mark a deliberate discard with `void`.
+- **G14 enforces the common forms in `src/`:** a bare `client.*`, `mindbodyClient.*` or `fetchAllPages(...)` call fails the review gate. **The rest is review's job** (Gates 4 and 4b), not a broader text rule: a heuristic that guesses which other calls return promises produces false positives and false confidence. See [`docs/quality-gates.md`](docs/quality-gates.md) and [#180](https://github.com/ProfitMarkHK/MindbodyMCP/issues/180).
+
 ### Tool File Organization
 - **One import surface per domain** - Each domain (class, client, sales, etc.) has one module, or a named-export barrel
 - **Split by aspect past ~200 lines** - Keep files focused and readable. When a domain outgrows the guide, split it into aspect modules and keep the barrel as the public surface (see `clientManagement.ts` → `clientProfile.ts`, `clientAccount.ts`, `clientActivity.ts`)
