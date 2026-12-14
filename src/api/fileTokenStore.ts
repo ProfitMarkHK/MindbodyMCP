@@ -315,7 +315,7 @@ export class EncryptedFileTokenStore implements TokenStore {
     if (this.clientChangeReported) return;
     this.clientChangeReported = true;
     console.error(
-      `[auth] stored Mindbody tokens were issued to a different OAuth client than ${OAUTH_CLIENT_ID_ENV}; every caller must sign in again`
+      '[auth] a stored token was issued to a different OAuth client; signing out (the configured client ID changed), so every caller must sign in again'
     );
   }
 
