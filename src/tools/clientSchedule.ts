@@ -54,6 +54,65 @@ function bookingKind(visit: any, cls: any): ClientBookingKind {
   return 'class';
 }
 
+function asRecord(value: any): any {
+  return value ?? {};
+}
+
+function orUndefined<T>(value: T | null | undefined): T | undefined {
+  return value ?? undefined;
+}
+
+function appointmentStatus(visit: any): string | undefined {
+  const appointmentId = positiveId(visit.AppointmentId);
+  return appointmentId === undefined ? undefined : orUndefined(visit.AppointmentStatus);
+}
+
+function bookingState(kind: ClientBookingKind, visit: any): SeatState | undefined {
+  return kind === 'appointment' ? undefined : seatState(visit);
+}
+
+function toBooking(
+  visit: any,
+  classes: Map<number, any>,
+  locations: Map<number, string>,
+  staff: Map<number, string>
+): ClientBooking {
+  const v = asRecord(visit);
+  const classId = positiveId(v.ClassId);
+  const cls = classId === undefined ? undefined : classes.get(classId);
+  const description = asRecord(asRecord(cls).ClassDescription);
+  const program = asRecord(description.Program);
+  const waitlistEntryId = optionalNumber(v.WaitlistInfo?.WaitlistId);
+  const kind = bookingKind(v, cls);
+  return {
+    kind,
+    visitId: Number(v.Id),
+    classId,
+    classScheduleId: positiveId(asRecord(cls).ClassScheduleId),
+    appointmentId: positiveId(v.AppointmentId),
+    appointmentStatus: appointmentStatus(v),
+    startDateTime: v.StartDateTime,
+    endDateTime: v.EndDateTime,
+    name: orUndefined(v.Name),
+    staffId: optionalNumber(v.StaffId),
+    staffName: nameFor(staff, v.StaffId),
+    locationId: optionalNumber(v.LocationId),
+    locationName: nameFor(locations, v.LocationId),
+    serviceId: optionalNumber(v.ServiceId),
+    serviceName: orUndefined(v.ServiceName),
+    productId: optionalNumber(v.ProductId),
+    programId: optionalNumber(program.Id),
+    programName: orUndefined(program.Name),
+    sessionTypeId: optionalNumber(description.SessionType?.Id),
+    state: bookingState(kind, v),
+    signedIn: Boolean(v.SignedIn),
+    lateCancelled: Boolean(v.LateCancelled),
+    missed: Boolean(v.Missed),
+    isWaitlisted: waitlistEntryId !== undefined,
+    waitlistEntryId,
+  };
+}
+
 export async function getClientScheduleTool(
   clientId: string,
   startDate?: string,
@@ -76,41 +135,7 @@ export async function getClientScheduleTool(
     wantsStaff ? staffNames(client, cache) : new Map<number, string>(),
   ]);
 
-  const bookings = visits.map((visit): ClientBooking => {
-    const classId = positiveId(visit?.ClassId);
-    const appointmentId = positiveId(visit?.AppointmentId);
-    const cls = classId === undefined ? undefined : classes.get(classId);
-    const program = cls?.ClassDescription?.Program;
-    const waitlistEntryId = optionalNumber(visit?.WaitlistInfo?.WaitlistId);
-    const kind = bookingKind(visit, cls);
-    return {
-      kind,
-      visitId: Number(visit?.Id),
-      classId,
-      classScheduleId: positiveId(cls?.ClassScheduleId),
-      appointmentId,
-      appointmentStatus: appointmentId === undefined ? undefined : visit?.AppointmentStatus ?? undefined,
-      startDateTime: visit?.StartDateTime,
-      endDateTime: visit?.EndDateTime,
-      name: visit?.Name ?? undefined,
-      staffId: optionalNumber(visit?.StaffId),
-      staffName: nameFor(staff, visit?.StaffId),
-      locationId: optionalNumber(visit?.LocationId),
-      locationName: nameFor(locations, visit?.LocationId),
-      serviceId: optionalNumber(visit?.ServiceId),
-      serviceName: visit?.ServiceName ?? undefined,
-      productId: optionalNumber(visit?.ProductId),
-      programId: optionalNumber(program?.Id),
-      programName: program?.Name ?? undefined,
-      sessionTypeId: optionalNumber(cls?.ClassDescription?.SessionType?.Id),
-      state: kind === 'appointment' ? undefined : seatState(visit),
-      signedIn: Boolean(visit?.SignedIn),
-      lateCancelled: Boolean(visit?.LateCancelled),
-      missed: Boolean(visit?.Missed),
-      isWaitlisted: waitlistEntryId !== undefined,
-      waitlistEntryId,
-    };
-  });
+  const bookings = visits.map((visit) => toBooking(visit, classes, locations, staff));
   bookings.sort((a, b) => String(a.startDateTime).localeCompare(String(b.startDateTime)));
 
   return { bookings, totalBookings: bookings.length };

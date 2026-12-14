@@ -19,6 +19,37 @@ import { seatState } from './seatState.js';
 
 const DEFAULT_CLASS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
+function staffNameFrom(staff: any): string {
+  return staff?.Name || `${staff?.FirstName || ''} ${staff?.LastName || ''}`.trim() || '';
+}
+
+function optionalStaffName(staff: any): string | undefined {
+  if (!staff) return undefined;
+  return staff.Name || `${staff.FirstName ?? ''} ${staff.LastName ?? ''}`.trim() || undefined;
+}
+
+function staffDisplayName(staff: any): string {
+  return staff?.DisplayName || `${staff?.FirstName || ''} ${staff?.LastName || ''}`.trim();
+}
+
+function formattedClass(cls: Class) {
+  return {
+    id: cls.Id,
+    name: cls.ClassDescription?.Name || '',
+    description: cls.ClassDescription?.Description || '',
+    instructor: staffNameFrom(cls.Staff),
+    startTime: cls.StartDateTime,
+    endTime: cls.EndDateTime,
+    location: cls.Location?.Name || '',
+    spotsAvailable: cls.MaxCapacity - cls.TotalBooked,
+    totalSpots: cls.MaxCapacity,
+    isWaitlistAvailable: cls.IsWaitlistAvailable,
+    isCanceled: cls.IsCanceled,
+    substitute: cls.Substitute,
+    virtualStreamLink: (cls as any).VirtualStreamLink,
+  };
+}
+
 export async function getClassesTool(
   startDate?: string,
   endDate?: string,
@@ -74,21 +105,7 @@ export async function getClassesTool(
     cache.set(cacheKey, cached);
   }
 
-  const formattedClasses = cached.map((cls) => ({
-    id: cls.Id,
-    name: cls.ClassDescription?.Name || '',
-    description: cls.ClassDescription?.Description || '',
-    instructor: cls.Staff?.Name || `${cls.Staff?.FirstName || ''} ${cls.Staff?.LastName || ''}`.trim() || '',
-    startTime: cls.StartDateTime,
-    endTime: cls.EndDateTime,
-    location: cls.Location?.Name || '',
-    spotsAvailable: cls.MaxCapacity - cls.TotalBooked,
-    totalSpots: cls.MaxCapacity,
-    isWaitlistAvailable: cls.IsWaitlistAvailable,
-    isCanceled: cls.IsCanceled,
-    substitute: cls.Substitute,
-    virtualStreamLink: (cls as any).VirtualStreamLink,
-  }));
+  const formattedClasses = cached.map(formattedClass);
 
   const summary = {
     totalClasses: formattedClasses.filter(c => !c.isCanceled).length,
@@ -146,6 +163,31 @@ export async function getClassDescriptionsTool(
   };
 }
 
+function classBookingPayload(
+  clientId: string,
+  classId: number,
+  requirePayment: boolean,
+  waitlist: boolean,
+  test?: boolean
+) {
+  return {
+    ClientId: clientId,
+    ClassId: classId,
+    RequirePayment: requirePayment,
+    Waitlist: waitlist,
+    ...(test === true ? { Test: true } : {}),
+  };
+}
+
+function bookedClassResult(response: any, waitlist: boolean) {
+  return {
+    success: true,
+    visitId: response.Visit?.Id,
+    serviceId: response.Visit?.ServiceId ?? undefined,
+    message: waitlist ? 'Successfully added to waitlist' : 'Successfully booked class',
+  };
+}
+
 export async function addClientToClassTool(
   clientId: string,
   classId: number,
@@ -166,13 +208,10 @@ export async function addClientToClassTool(
   }
 
   try {
-    const response = await client.post<any>('/class/addclienttoclass', {
-      ClientId: clientId,
-      ClassId: classId,
-      RequirePayment: requirePayment,
-      Waitlist: waitlist,
-      ...(test === true ? { Test: true } : {}),
-    });
+    const response = await client.post<any>(
+      '/class/addclienttoclass',
+      classBookingPayload(clientId, classId, requirePayment, waitlist, test)
+    );
 
     if (test === true) {
       return {
@@ -184,12 +223,7 @@ export async function addClientToClassTool(
 
     cache.clear();
 
-    return {
-      success: true,
-      visitId: response.Visit?.Id,
-      serviceId: response.Visit?.ServiceId ?? undefined,
-      message: waitlist ? 'Successfully added to waitlist' : 'Successfully booked class',
-    };
+    return bookedClassResult(response, waitlist);
   } catch (error: unknown) {
     return {
       success: false,
@@ -341,6 +375,29 @@ export async function removeClientFromClassTool(
 
 const WAITLIST_FILTERS_ONE_REQUIRED = ['classScheduleIds', 'classIds', 'clientIds'] as const;
 
+function clientDisplayName(clientObject: any): string | undefined {
+  if (!(clientObject?.FirstName || clientObject?.LastName)) return undefined;
+  return `${clientObject.FirstName ?? ''} ${clientObject.LastName ?? ''}`.trim();
+}
+
+function waitlistEntry(entry: any) {
+  const classDescription = entry.ClassSchedule?.ClassDescription;
+  const clientObject = entry.Client;
+  return {
+    id: entry.Id,
+    classId: entry.ClassId,
+    className: classDescription?.Name,
+    classDate: entry.ClassDate,
+    classScheduleId: entry.ClassSchedule?.Id,
+    clientId: clientObject?.Id,
+    clientName: clientDisplayName(clientObject),
+    enrollmentDateForward: entry.EnrollmentDateForward,
+    requestDatetime: entry.RequestDateTime,
+    visitRefNo: entry.VisitRefNo,
+    web: entry.Web,
+  };
+}
+
 export async function getWaitlistEntriesTool(
   classScheduleIds?: number[],
   classIds?: number[],
@@ -386,31 +443,24 @@ export async function getWaitlistEntriesTool(
     'WaitlistEntries'
   );
 
-  const entries = entryRows.map((entry: any) => {
-    const classDescription = entry.ClassSchedule?.ClassDescription;
-    const clientObject = entry.Client;
-    const clientName =
-      clientObject?.FirstName || clientObject?.LastName
-        ? `${clientObject.FirstName ?? ''} ${clientObject.LastName ?? ''}`.trim()
-        : undefined;
-    return {
-      id: entry.Id,
-      classId: entry.ClassId,
-      className: classDescription?.Name,
-      classDate: entry.ClassDate,
-      classScheduleId: entry.ClassSchedule?.Id,
-      clientId: clientObject?.Id,
-      clientName,
-      enrollmentDateForward: entry.EnrollmentDateForward,
-      requestDatetime: entry.RequestDateTime,
-      visitRefNo: entry.VisitRefNo,
-      web: entry.Web,
-    };
-  });
+  const entries = entryRows.map(waitlistEntry);
 
   return {
     entries,
     totalEntries: entries.length,
+  };
+}
+
+function substitutedClass(updated: any) {
+  if (!updated) return undefined;
+  const staff = updated.Staff;
+  return {
+    id: updated.Id,
+    name: updated.ClassDescription?.Name,
+    teacherId: staff?.Id,
+    teacherName: optionalStaffName(staff),
+    substitute: updated.Substitute,
+    startTime: updated.StartDateTime,
   };
 }
 
@@ -439,26 +489,10 @@ export async function substituteClassTeacherTool(
 
     cache.clear();
 
-    const staff = response.Class?.Staff;
-    const teacherName =
-      staff?.Name ||
-      (staff?.FirstName || staff?.LastName
-        ? `${staff.FirstName ?? ''} ${staff.LastName ?? ''}`.trim()
-        : undefined);
-
     return {
       success: true,
       message: 'Successfully substituted teacher',
-      updatedClass: response.Class
-        ? {
-            id: response.Class.Id,
-            name: response.Class.ClassDescription?.Name,
-            teacherId: staff?.Id,
-            teacherName,
-            substitute: response.Class.Substitute,
-            startTime: response.Class.StartDateTime,
-          }
-        : undefined,
+      updatedClass: substitutedClass(response.Class),
     };
   } catch (error: unknown) {
     return {
@@ -477,6 +511,21 @@ const SCHEDULE_DAYS_IN_CLASS_SCHEDULE_FLAG_ORDER = [
   'Friday',
   'Saturday',
 ] as const;
+
+function classSchedule(schedule: any) {
+  return {
+    id: schedule.Id,
+    className: schedule.ClassDescription?.Name || '',
+    instructor: staffNameFrom(schedule.Staff),
+    location: schedule.Location?.Name || '',
+    days: SCHEDULE_DAYS_IN_CLASS_SCHEDULE_FLAG_ORDER.filter((day) => schedule[`Day${day}`] === true),
+    startTime: schedule.StartTime,
+    endTime: schedule.EndTime,
+    startDate: schedule.StartDate,
+    endDate: schedule.EndDate,
+    isAvailable: schedule.IsAvailable,
+  };
+}
 
 export async function getClassSchedulesTool(
   locationIds?: number[],
@@ -511,22 +560,65 @@ export async function getClassSchedulesTool(
     'ClassSchedules'
   );
 
-  const schedules = scheduleRows.map((schedule: any) => ({
-    id: schedule.Id,
-    className: schedule.ClassDescription?.Name || '',
-    instructor: schedule.Staff?.Name || `${schedule.Staff?.FirstName || ''} ${schedule.Staff?.LastName || ''}`.trim() || '',
-    location: schedule.Location?.Name || '',
-    days: SCHEDULE_DAYS_IN_CLASS_SCHEDULE_FLAG_ORDER.filter((day) => schedule[`Day${day}`] === true),
-    startTime: schedule.StartTime,
-    endTime: schedule.EndTime,
-    startDate: schedule.StartDate,
-    endDate: schedule.EndDate,
-    isAvailable: schedule.IsAvailable,
-  }));
+  const schedules = scheduleRows.map(classSchedule);
 
   return {
     schedules,
     totalSchedules: schedules.length,
+  };
+}
+
+function classVisitTitle(response: any): string {
+  return response.Class?.ClassDescription?.Name || '';
+}
+
+function classVisitLocation(response: any): string {
+  return response.Class?.Location?.Name || '';
+}
+
+function classVisitInfo(response: any, classId: number) {
+  return {
+    id: response.Class?.Id || classId,
+    name: classVisitTitle(response),
+    instructor: staffDisplayName(response.Class?.Staff),
+    startTime: response.Class?.StartDateTime,
+    endTime: response.Class?.EndDateTime,
+    location: classVisitLocation(response),
+  };
+}
+
+function serviceIdentity(visit: any) {
+  return {
+    serviceName: visit.ServiceName ?? visit.Service?.Name,
+    serviceId: visit.ServiceId ?? visit.Service?.Id,
+  };
+}
+
+function classVisit(visit: any, classId: number, locations: Map<number, string>) {
+  return {
+    id: visit.Id,
+    classId: visit.ClassId || classId,
+    clientId: visit.ClientId,
+    clientUniqueId: visit.ClientUniqueId,
+    staffId: visit.StaffId,
+    startDateTime: visit.StartDateTime,
+    endDateTime: visit.EndDateTime,
+    signedIn: visit.SignedIn || false,
+    webSignup: visit.WebSignup || false,
+    makeUp: visit.MakeUp || false,
+    lateCancel: visit.LateCancelled || false,
+    ...serviceIdentity(visit),
+    locationId: visit.LocationId,
+    locationName: locations.get(visit.LocationId as number),
+  };
+}
+
+function visitSummary(visits: Array<{ signedIn: boolean; lateCancel: boolean; webSignup: boolean }>) {
+  return {
+    totalSignedIn: visits.filter((v) => v.signedIn).length,
+    totalNotSignedIn: visits.filter((v) => !v.signedIn && !v.lateCancel).length,
+    totalLateCancels: visits.filter((v) => v.lateCancel).length,
+    totalWebSignups: visits.filter((v) => v.webSignup).length,
   };
 }
 
@@ -576,14 +668,7 @@ export async function getClassVisitsTool(
     },
   });
 
-  const classInfo = {
-    id: response.Class?.Id || classId,
-    name: response.Class?.ClassDescription?.Name || '',
-    instructor: response.Class?.Staff?.DisplayName || `${response.Class?.Staff?.FirstName || ''} ${response.Class?.Staff?.LastName || ''}`.trim() || '',
-    startTime: response.Class?.StartDateTime,
-    endTime: response.Class?.EndDateTime,
-    location: response.Class?.Location?.Name || '',
-  };
+  const classInfo = classVisitInfo(response, classId);
 
   const rawVisits: any[] = response.Class?.Visits || [];
   const anyVisitHasLocationId = rawVisits.some((v: any) => typeof v?.LocationId === 'number');
@@ -591,30 +676,8 @@ export async function getClassVisitsTool(
     ? await locationNames(client, cache)
     : new Map<number, string>();
 
-  const visits = rawVisits.map((visit: any) => ({
-    id: visit.Id,
-    classId: visit.ClassId || classId,
-    clientId: visit.ClientId,
-    clientUniqueId: visit.ClientUniqueId,
-    staffId: visit.StaffId,
-    startDateTime: visit.StartDateTime,
-    endDateTime: visit.EndDateTime,
-    signedIn: visit.SignedIn || false,
-    webSignup: visit.WebSignup || false,
-    makeUp: visit.MakeUp || false,
-    lateCancel: visit.LateCancelled || false,
-    serviceName: visit.ServiceName ?? visit.Service?.Name,
-    serviceId: visit.ServiceId ?? visit.Service?.Id,
-    locationId: visit.LocationId,
-    locationName: locations.get(visit.LocationId as number),
-  }));
-
-  const summary = {
-    totalSignedIn: visits.filter((v: any) => v.signedIn).length,
-    totalNotSignedIn: visits.filter((v: any) => !v.signedIn && !v.lateCancel).length,
-    totalLateCancels: visits.filter((v: any) => v.lateCancel).length,
-    totalWebSignups: visits.filter((v: any) => v.webSignup).length,
-  };
+  const visits = rawVisits.map((visit: any) => classVisit(visit, classId, locations));
+  const summary = visitSummary(visits);
 
   return {
     classInfo,

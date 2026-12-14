@@ -102,6 +102,9 @@ export function buildSmokeChildEnv(
     MINDBODY_SOURCE_NAME: resolved.MINDBODY_SOURCE_NAME,
     MINDBODY_SOURCE_PASSWORD: resolved.MINDBODY_SOURCE_PASSWORD,
     MINDBODY_API_URL: resolved.MINDBODY_API_URL,
+    MCP_READ_ONLY: parentEnv.MCP_READ_ONLY?.trim()
+      ? parentEnv.MCP_READ_ONLY!
+      : (resolved.MCP_READ_ONLY ?? 'false'),
   };
 
   for (const key of CHILD_ENV_ALLOW) {

@@ -117,6 +117,66 @@ function summarise(
   return [...byStaff.values()].sort((a, b) => b.productTotal - a.productTotal || a.staffId - b.staffId);
 }
 
+function repFilterSet(ids?: number[]): Set<number> | undefined {
+  return ids?.length ? new Set(ids) : undefined;
+}
+
+function clientFilterSet(ids?: string[]): Set<string> | undefined {
+  return ids?.length ? new Set(ids.map(String)) : undefined;
+}
+
+function saleMatchesRep(sale: MappedSale, repFilter?: Set<number>): boolean {
+  return !repFilter || (sale.salesRepId !== undefined && repFilter.has(sale.salesRepId));
+}
+
+function saleMatchesClient(sale: MappedSale, clientFilter?: Set<string>): boolean {
+  return !clientFilter || (sale.clientId !== undefined && clientFilter.has(String(sale.clientId)));
+}
+
+function withSoldItemsOnly(sales: MappedSale[]): MappedSale[] {
+  return sales
+    .map((s) => ({ ...s, items: s.items.filter((i) => i.isService === false) }))
+    .filter((s) => s.items.length > 0);
+}
+
+function mappedSales(
+  rows: Sale[],
+  saleTime: (stamp: string | undefined) => string | undefined,
+  options: GetSalesOptions
+): MappedSale[] {
+  const repFilter = repFilterSet(options.salesRepIds);
+  const clientFilter = clientFilterSet(options.clientIds);
+  const sales = rows
+    .map((s) => mapSale(s, saleTime))
+    .filter((s, i) => s.items.length > 0 || (rows[i].PurchasedItems ?? []).length === 0)
+    .filter((s) => saleMatchesRep(s, repFilter))
+    .filter((s) => saleMatchesClient(s, clientFilter));
+  return options.productsOnly ? withSoldItemsOnly(sales) : sales;
+}
+
+function addToSet<T>(map: Map<string, Set<T>>, key: string, value: T): void {
+  const set = map.get(key) ?? new Set<T>();
+  set.add(value);
+  map.set(key, set);
+}
+
+function recordAppointmentStaff(map: Map<string, Set<number>>, apt: any): void {
+  const staffId = apt.StaffId ?? apt.Staff?.Id;
+  if (!apt.ClientId || staffId === undefined || !apt.StartDateTime) return;
+  addToSet(map, clientDayKey(apt.ClientId, String(apt.StartDateTime)), staffId);
+}
+
+function staffByClientDay(appointments: any[]): Map<string, Set<number>> {
+  const map = new Map<string, Set<number>>();
+  for (const apt of appointments) recordAppointmentStaff(map, apt);
+  return map;
+}
+
+function appointmentStaffFor(sale: MappedSale, staffDays: Map<string, Set<number>>): number[] {
+  if (!sale.clientId || !sale.saleDateTime) return [];
+  return [...(staffDays.get(clientDayKey(sale.clientId, sale.saleDateTime)) ?? [])];
+}
+
 export async function getSalesTool(
   options: GetSalesOptions = {},
   client: IMindbodyClient = mindbodyClient,
@@ -134,19 +194,8 @@ export async function getSalesTool(
     { ignoreTotalResults: true }
   );
 
-  const repFilter = options.salesRepIds?.length ? new Set(options.salesRepIds) : undefined;
-  const clientFilter = options.clientIds?.length ? new Set(options.clientIds.map(String)) : undefined;
   const saleTime = await saleStampConverter(rows.map((s) => s.SaleDateTime), client, cache);
-  let sales = rows
-    .map((s) => mapSale(s, saleTime))
-    .filter((s, i) => s.items.length > 0 || (rows[i].PurchasedItems ?? []).length === 0)
-    .filter((s) => !repFilter || (s.salesRepId !== undefined && repFilter.has(s.salesRepId)))
-    .filter((s) => !clientFilter || (s.clientId !== undefined && clientFilter.has(String(s.clientId))));
-  if (options.productsOnly) {
-    sales = sales
-      .map((s) => ({ ...s, items: s.items.filter((i) => i.isService === false) }))
-      .filter((s) => s.items.length > 0);
-  }
+  const sales = mappedSales(rows, saleTime, options);
 
   const names = await getStaffNames({ client, cache });
   const bySalesRep = summarise(
@@ -164,18 +213,9 @@ export async function getSalesTool(
     { StartDate: start, EndDate: end },
     'Appointments'
   );
-  const staffByClientDay = new Map<string, Set<number>>();
-  for (const apt of appointments) {
-    const staffId = apt.StaffId ?? apt.Staff?.Id;
-    if (!apt.ClientId || staffId === undefined || !apt.StartDateTime) continue;
-    const key = clientDayKey(apt.ClientId, String(apt.StartDateTime));
-    (staffByClientDay.get(key) ?? staffByClientDay.set(key, new Set()).get(key)!).add(staffId);
-  }
+  const staffDays = staffByClientDay(appointments);
   const productSales = sales.filter((s) => soldProductLines(s).length > 0);
-  const staffFor = (s: MappedSale) =>
-    s.clientId && s.saleDateTime
-      ? [...(staffByClientDay.get(clientDayKey(s.clientId, s.saleDateTime)) ?? [])]
-      : [];
+  const staffFor = (s: MappedSale) => appointmentStaffFor(s, staffDays);
 
   return {
     ...result,

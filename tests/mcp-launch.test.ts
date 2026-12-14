@@ -16,6 +16,7 @@ import {
   buildInjectSpec,
   buildLaunchPlan,
   defaultLaunchContext,
+  devRunEnv,
   launch,
   parseLaunchArgs,
   parseRefFile,
@@ -156,6 +157,40 @@ describe("dev-run secret pointers", () => {
       }));
       expect(serverTemplate).not.toContain("MB_OAUTH_CLIENT_SECRET");
       expect(serverRunner.calls[2].env?.MB_OAUTH_CLIENT_SECRET).toBeUndefined();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("dev-run client type", () => {
+  it("infers web only when a client secret is configured, and lets an explicit type win", () => {
+    expect(devRunEnv({}, {})).toEqual({});
+    expect(devRunEnv({ ["MB_OAUTH_CLIENT_SECRET"]: "shell-secret" }, {})).toEqual({ MB_OAUTH_CLIENT_TYPE: "web" });
+    expect(devRunEnv({}, { ["MB_OAUTH_CLIENT_SECRET"]: "op://v/oauth/secret" })).toEqual({ MB_OAUTH_CLIENT_TYPE: "web" });
+    expect(devRunEnv({ MB_OAUTH_CLIENT_TYPE: "native" }, { ["MB_OAUTH_CLIENT_SECRET"]: "op://v/oauth/secret" })).toEqual({
+      MB_OAUTH_CLIENT_TYPE: "native",
+    });
+    expect(devRunEnv({ MB_OAUTH_CLIENT_TYPE: " web " }, {})).toEqual({ MB_OAUTH_CLIENT_TYPE: "web" });
+  });
+
+  it("passes web to the dev child and leaves the server launch untouched", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-launch-client-type-"));
+    try {
+      writeRefFile(home, "sandbox", `${SANDBOX_REFS}\nMB_OAUTH_CLIENT_SECRET=op://v/oauth/secret\n`);
+      const devRunner = recordingRunner([
+        { exitCode: 0, stdout: SAT, stderr: "" },
+        { exitCode: 0, stdout: `${SANDBOX_VALUES}MB_OAUTH_CLIENT_SECRET=resolved-secret\n`, stderr: "" },
+      ]);
+      await launch("sandbox", context(home, { runner: devRunner }), { script: "scripts/oauth-probe.ts", args: ["--refresh-stored"] });
+      expect(devRunner.calls[2].env?.MB_OAUTH_CLIENT_TYPE).toBe("web");
+
+      const serverRunner = recordingRunner([
+        { exitCode: 0, stdout: SAT, stderr: "" },
+        { exitCode: 0, stdout: SANDBOX_VALUES, stderr: "" },
+      ]);
+      await launch("sandbox", context(home, { runner: serverRunner }));
+      expect(serverRunner.calls[2].env?.MB_OAUTH_CLIENT_TYPE).toBeUndefined();
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

@@ -53,37 +53,61 @@ function mapDir(): string | undefined {
 }
 
 export function validatePricingMap(raw: unknown, siteId: string): PricingMap {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new PricingMapError('pricing map must be a JSON object');
-  }
-  const { siteId: fileSiteId, staff, sessionTypeServices } = raw as Record<string, unknown>;
+  const record = asPricingRecord(raw);
+  const fileSiteId = record.siteId;
   if (String(fileSiteId) !== siteId) {
     throw new PricingMapError(`pricing map is for site ${String(fileSiteId)}, not the configured site ${siteId}`);
   }
-  const staffOut: Record<string, StylistTier> = {};
+  return {
+    siteId,
+    staff: validateStaffTiers(record.staff),
+    sessionTypeServices: validateSessionTypeServices(record.sessionTypeServices),
+  };
+}
+
+function asPricingRecord(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new PricingMapError('pricing map must be a JSON object');
+  }
+  return raw as Record<string, unknown>;
+}
+
+function validateStaffTiers(staff: unknown): Record<string, StylistTier> {
+  const out: Record<string, StylistTier> = {};
   for (const [id, tier] of Object.entries((staff ?? {}) as Record<string, unknown>)) {
     if (!/^\d+$/.test(id)) throw new PricingMapError(`staff key "${id}" is not a numeric staff ID`);
-    staffOut[id] = assertTier(tier, `staff ${id}`);
+    out[id] = assertTier(tier, `staff ${id}`);
   }
-  const sessionOut: PricingMap['sessionTypeServices'] = {};
+  return out;
+}
+
+function validateSessionTypeServices(sessionTypeServices: unknown): PricingMap['sessionTypeServices'] {
+  const out: PricingMap['sessionTypeServices'] = {};
   for (const [sessionTypeId, tiers] of Object.entries((sessionTypeServices ?? {}) as Record<string, unknown>)) {
-    if (!/^\d+$/.test(sessionTypeId)) {
-      throw new PricingMapError(`session type key "${sessionTypeId}" is not numeric`);
-    }
-    if (typeof tiers !== 'object' || tiers === null) {
-      throw new PricingMapError(`session type ${sessionTypeId} must map titles to service IDs`);
-    }
-    const entry: Partial<Record<StylistTier, number>> = {};
-    for (const [tier, serviceId] of Object.entries(tiers as Record<string, unknown>)) {
-      assertTier(tier, `session type ${sessionTypeId}`);
-      if (!Number.isInteger(serviceId) || (serviceId as number) <= 0) {
-        throw new PricingMapError(`session type ${sessionTypeId} / ${tier}: service ID must be a positive integer`);
-      }
-      entry[tier as StylistTier] = serviceId as number;
-    }
-    sessionOut[sessionTypeId] = entry;
+    out[sessionTypeId] = validateSessionTypeEntry(sessionTypeId, tiers);
   }
-  return { siteId, staff: staffOut, sessionTypeServices: sessionOut };
+  return out;
+}
+
+function validateSessionTypeEntry(
+  sessionTypeId: string,
+  tiers: unknown
+): Partial<Record<StylistTier, number>> {
+  if (!/^\d+$/.test(sessionTypeId)) {
+    throw new PricingMapError(`session type key "${sessionTypeId}" is not numeric`);
+  }
+  if (typeof tiers !== 'object' || tiers === null) {
+    throw new PricingMapError(`session type ${sessionTypeId} must map titles to service IDs`);
+  }
+  const entry: Partial<Record<StylistTier, number>> = {};
+  for (const [tier, serviceId] of Object.entries(tiers as Record<string, unknown>)) {
+    assertTier(tier, `session type ${sessionTypeId}`);
+    if (!Number.isInteger(serviceId) || (serviceId as number) <= 0) {
+      throw new PricingMapError(`session type ${sessionTypeId} / ${tier}: service ID must be a positive integer`);
+    }
+    entry[tier as StylistTier] = serviceId as number;
+  }
+  return entry;
 }
 
 function assertTier(value: unknown, where: string): StylistTier {

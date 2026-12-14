@@ -424,6 +424,29 @@ const g12: CheckDef = {
   },
 };
 
+function neighbour(lines: string[], start: number, step: number): string | undefined {
+  for (let i = start; i >= 0 && i < lines.length; i += step) {
+    const text = lines[i].trim();
+    if (text === "" || text.startsWith("//") || text.startsWith("*") || text.startsWith("/*")) continue;
+    return text;
+  }
+  return undefined;
+}
+
+function barePromiseLines(lines: string[]): number[] {
+  const hits: number[] = [];
+  lines.forEach((line, i) => {
+    if (!/^\s*(?:fetchAllPages|mindbodyClient\.[A-Za-z_$][\w$]*|client\.[A-Za-z_$][\w$]*)\s*\(/.test(line)) return;
+    if (/\.(?:catch|then|finally)\s*\(/.test(line)) return;
+    const before = neighbour(lines, i - 1, -1);
+    if (before !== undefined && /(?:[=([,:?]|&&|\|\||\?\?|=>|\.|\breturn|\bawait|\byield)\s*$/.test(before)) return;
+    const after = neighbour(lines, i + 1, 1);
+    if (after !== undefined && after.startsWith(".")) return;
+    hits.push(i + 1);
+  });
+  return hits;
+}
+
 const g14: CheckDef = {
   id: "G14",
   title: "ignored-result lint",
@@ -466,10 +489,25 @@ const g14: CheckDef = {
         });
       }
     }
+    for (const f of repo.files.filter((x) => /^src\/.+\.ts$/.test(x))) {
+      const text = repo.read(f);
+      if (text == null) continue;
+      for (const line of barePromiseLines(text.split("\n"))) {
+        violations.push({
+          file: f,
+          line,
+          key: `src-floating|${f}|${line}`,
+          message: "a promise-returning call is a bare statement, so a rejection is unhandled (await it, return it, or mark the discard with void)",
+        });
+      }
+    }
     return {
       violations,
-      summary: `${repo.files.filter((x) => /^scripts\/[^/]+\.sh$/.test(x)).length} shell and ${repo.files.filter((x) => /^scripts\/[^/]+\.ts$/.test(x)).length} TypeScript script(s)`,
-      notes: ["spawn (asynchronous) results are not checked (Phase 1 covers spawnSync and PowerShell natives)"],
+      summary: `${repo.files.filter((x) => /^scripts\/[^/]+\.sh$/.test(x)).length} shell and ${repo.files.filter((x) => /^scripts\/[^/]+\.ts$/.test(x)).length} TypeScript script(s), ${repo.files.filter((x) => /^src\/.+\.ts$/.test(x)).length} source file(s)`,
+      notes: [
+        "spawn (asynchronous) results are not checked (Phase 1 covers spawnSync and PowerShell natives)",
+        "in src/, only bare `client.*`, `mindbodyClient.*` and `fetchAllPages(...)` statements are checked; other promise-returning calls are not detected",
+      ],
     };
   },
 };

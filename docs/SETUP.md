@@ -76,6 +76,19 @@ MINDBODY_SOURCE_PASSWORD=op://<vault>/<item>/<source-password-field>
 
 Store the four values in a 1Password item once, then use references everywhere. `.env.example` lists the optional, non-secret settings instead: site timezone and late-cancel windows, `MINDBODY_API_URL`, `CACHE_TTL_MINUTES`, transport, DNS-rebinding and Cloudflare Access variables. Do not copy that template into `.env` and fill it with credentials.
 
+### Without 1Password
+
+Not everyone has 1Password, and it is not required: `op` only injects environment variables before launch, and the server reads nothing else. Set the same four variables as plain values in your shell or in your MCP client's `env` block, then start the server directly (`bun run src/index.ts`) instead of through `op run`:
+
+```env
+MINDBODY_API_KEY=<your api key>
+MINDBODY_SITE_ID=<your site id>
+MINDBODY_SOURCE_NAME=<your source name>
+MINDBODY_SOURCE_PASSWORD=<your source password>
+```
+
+Any other mechanism that puts the values in the server process's environment works too. The server also loads a `.env` file from its working directory, but a client `env` block or your shell is easier to keep out of version control. Never commit literal credentials to this or any repository, and remember read-only mode is on by default: set `MCP_READ_ONLY=false` only if you want the write tools.
+
 ### Getting Mindbody Credentials
 
 1. **Sign up for Mindbody Developer Account**
@@ -91,6 +104,10 @@ Store the four values in a 1Password item once, then use references everywhere. 
    - In your app settings, create source credentials
    - These are different from your developer login
    - Save the username and password
+   - The source user also needs a **staff/owner link to the site**, which web sign-in
+     establishes. Without it `POST /usertoken/issue` refuses with `403` "Staff user was not
+     found for this site" and every data tool fails while `tools/list` and `GET /site/sites`
+     still look healthy. See [Authentication Errors](#authentication-errors).
 
 4. **Get Site ID**
    - For testing: Use `-99` (sandbox)
@@ -119,6 +136,7 @@ op run -- bun run test:tool
 |-------|----------|
 | "Missing required environment variable" | Check that all the required variables are set, and that `op run` resolved the references rather than passing `op://` strings through |
 | "401 Unauthorized" | Verify your API credentials are correct |
+| "Mindbody user token request failed (403): Staff user was not found for this site" | Not a credential typo — the source user is not linked to the site. Sign it in through Mindbody's web sign-in, once; see [Authentication Errors](#authentication-errors) |
 | "Teacher not found" | Normal for sandbox - try a different name or check your site |
 | "Connection refused" | Check internet connection and firewall settings |
 
@@ -316,6 +334,28 @@ In Claude Desktop:
    - Log into Partner Portal
    - Verify API key is active
    - Check rate limits haven't been exceeded
+
+3. **`403` from the user token (`StaffMemberNotFound`)**
+   - Symptom: `Mindbody user token request failed (403): Staff user was not found for this
+     site` on `POST /usertoken/issue`, while `tools/list` and `GET /site/sites` answer normally
+     and every data tool fails.
+   - Cause: the source user has no staff/owner link to the site in the `SiteId` header. The
+     credentials and API key are usually fine — do not rotate them first, and never work around
+     the refusal by dropping the token or sending the API key alone.
+   - Fix: sign that same source email and password in through Mindbody's web sign-in, then
+     retry. Scripted route: `bun run mb:web-login` (`scripts/mb-web-login.ts`), run under
+     `op run` so the password stays in the child environment.
+   - Manual route on the sandbox (`-99`, "API Sandbox Site"): open
+     `clients.mindbodyonline.com/classic/home?studioid=-99` and choose **Staff sign-in**, not the
+     consumer "Sign In" — the consumer button authorizes the same host with `staff=False` and is
+     the wrong door for a source account. Submit the source credentials on
+     `signin.mindbodyonline.com`, whose page says "This sign-in is for staff only". On success the
+     browser lands in the site `-99` business dashboard and `POST /usertoken/issue` answers `200`
+     on the next call.
+   - Clear both fields before typing: a password manager can prefill a different account, and
+     submitting that signs in the wrong user.
+   - Verified 2026-12-11 on site `-99`: sign-in alone cleared the refusal — no password reset, no
+     lockout message, same credentials. Recurrences: 2026-11-15, 11-24, 11-27, 12-02, 12-11.
 
 ### Performance Issues
 

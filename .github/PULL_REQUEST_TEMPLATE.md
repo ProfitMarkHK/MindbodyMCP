@@ -20,6 +20,10 @@ Brief description of what this PR does.
 - [ ] Added/updated tests as needed
 - [ ] All tests passing
 
+## Gate evidence (Gate 9)
+- [ ] `bun run check` was run on this diff before review. Final `RESULT:` line:
+- Diff covered (head commit hash, or a hash of `git diff`):
+
 ## Checklist
 - [ ] My code follows the style guidelines of this project
 - [ ] I have performed a self-review of my code

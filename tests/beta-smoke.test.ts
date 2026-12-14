@@ -266,6 +266,22 @@ describe('beta smoke configuration', () => {
     expect(Object.keys(child).filter((key) => key.startsWith('MINDBODY_TEST_'))).toEqual([]);
   });
 
+  it('forwards MCP_READ_ONLY without changing its value', () => {
+    const resolved = resolveSandboxEnv(env);
+    for (const value of ['true', 'false', '1', '0', 'TRUE', 'FALSE', 'yes', 'ture']) {
+      const child = buildSmokeChildEnv(resolved, { MCP_READ_ONLY: value }, '/tmp/scratch');
+      expect(child.MCP_READ_ONLY).toBe(value);
+    }
+  });
+
+  it('keeps the sandbox read-only default when MCP_READ_ONLY is unset or empty', () => {
+    const resolved = resolveSandboxEnv(env);
+    for (const value of [undefined, '', '   ']) {
+      const child = buildSmokeChildEnv(resolved, { MCP_READ_ONLY: value }, '/tmp/scratch');
+      expect(child.MCP_READ_ONLY).toBe('false');
+    }
+  });
+
   it('pins the SDK default environment to no MINDBODY variables', () => {
     const inherited = getDefaultEnvironment();
     expect(Object.keys(inherited).filter((key) => key.startsWith('MINDBODY'))).toEqual([]);

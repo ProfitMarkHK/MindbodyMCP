@@ -16,7 +16,7 @@ import {
 } from '../utils/lateCancel.js';
 import { getSiteTimeZone, siteDateString, siteDateStringPlusDays, siteLocalToEpochMs } from '../utils/siteTime.js';
 import { cancelAppointmentsTool, lookupAppointmentsForClient, ownedAppointmentRow } from './appointmentManagement.js';
-import { buildImpact, readSnapshot, resolvePayingService, type CancelImpact } from './cancelImpact.js';
+import { buildImpact, readSnapshot, resolvePayingService, type CancelImpact, type ServiceRef } from './cancelImpact.js';
 import { removeClientFromClassTool } from './classManagement.js';
 import { DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS, getClientScheduleTool, type ClientBooking } from './clientSchedule.js';
 import { cancelEnrollmentVisitsTool } from './enrollmentManagement.js';
@@ -120,21 +120,45 @@ function padToSeconds(value: string): string {
   return value.length === 16 ? `${value}:00` : value;
 }
 
+const ID_FIELDS = ['classId', 'appointmentId', 'visitId', 'classScheduleId'] as const;
+
+function locatorError(req: CancelClientBookingRequest): string | null {
+  const given = LOCATORS.filter((key) => req[key] !== undefined);
+  if (given.length !== 1) {
+    return `exactly one of ${LOCATORS.join(', ')} is required (got ${given.length === 0 ? 'none' : given.join(', ')})`;
+  }
+  return null;
+}
+
+function idFieldError(key: (typeof ID_FIELDS)[number], value: number | undefined): string | null {
+  if (value !== undefined && !isPositiveInteger(value)) return `${key} must be a positive integer`;
+  return null;
+}
+
+function startDateTimeError(req: CancelClientBookingRequest): string | null {
+  if (req.startDateTime === undefined) return null;
+  if (typeof req.startDateTime === 'string' && START_DATE_TIME.test(req.startDateTime)) return null;
+  return 'startDateTime must be site-local YYYY-MM-DDTHH:MM[:SS] with no offset';
+}
+
+function classScheduleIdError(req: CancelClientBookingRequest): string | null {
+  if (req.classScheduleId !== undefined && req.startDateTime === undefined) {
+    return 'classScheduleId narrows a startDateTime match and needs startDateTime';
+  }
+  return null;
+}
+
 function requestErrors(req: CancelClientBookingRequest): string[] {
   const errors: string[] = [];
   if (typeof req.clientId !== 'string' || req.clientId.trim() === '') errors.push('clientId is required');
-  const given = LOCATORS.filter((key) => req[key] !== undefined);
-  if (given.length !== 1) {
-    errors.push(`exactly one of ${LOCATORS.join(', ')} is required (got ${given.length === 0 ? 'none' : given.join(', ')})`);
+  const locator = locatorError(req);
+  if (locator) errors.push(locator);
+  for (const key of ID_FIELDS) {
+    const error = idFieldError(key, req[key]);
+    if (error) errors.push(error);
   }
-  for (const key of ['classId', 'appointmentId', 'visitId', 'classScheduleId'] as const) {
-    if (req[key] !== undefined && !isPositiveInteger(req[key])) errors.push(`${key} must be a positive integer`);
-  }
-  if (req.startDateTime !== undefined && !(typeof req.startDateTime === 'string' && START_DATE_TIME.test(req.startDateTime))) {
-    errors.push('startDateTime must be site-local YYYY-MM-DDTHH:MM[:SS] with no offset');
-  }
-  if (req.classScheduleId !== undefined && req.startDateTime === undefined) {
-    errors.push('classScheduleId narrows a startDateTime match and needs startDateTime');
+  for (const error of [startDateTimeError(req), classScheduleIdError(req)]) {
+    if (error) errors.push(error);
   }
   return errors;
 }
@@ -208,6 +232,66 @@ async function windowFor(
   return resolveLateCancelWindow(await bookingContext(booking, clientId, client, cache), config);
 }
 
+interface DecisionBase {
+  requested?: boolean;
+  windowHours?: number;
+  windowSource?: string;
+  hoursUntilStart: number;
+}
+
+function decideRequestedLate(
+  base: DecisionBase,
+  startMs: number,
+  nowMs: number,
+  resolution: WindowResolution,
+  window?: LateCancelWindow
+): { decision: CancelDecision } | { refusal: string; decision: CancelDecision } {
+  const refusal = window
+    ? lateCancelWindowRefusal(startMs, nowMs, window.hours, window.source)
+    : (resolution as { refusal: string }).refusal;
+  const decision: CancelDecision = { ...base, mode: 'late', reason: 'lateCancel: true was requested' };
+  return refusal ? { refusal, decision } : { decision };
+}
+
+function decideWithoutWindow(
+  base: DecisionBase,
+  resolution: WindowResolution,
+  rulesConfigured: boolean
+): { decision: CancelDecision } | { refusal: string; decision: CancelDecision } {
+  if ('unmatched' in resolution && resolution.unmatched) {
+    return {
+      decision: {
+        ...base,
+        mode: 'normal',
+        reason: rulesConfigured
+          ? `no rule in MINDBODY_LATE_CANCEL_WINDOW_RULES matches and ${LATE_CANCEL_WINDOW_ENV} is unset, so the cancellation is not treated as late`
+          : 'MINDBODY_LATE_CANCEL_WINDOW_HOURS is unset, so no cancellation is treated as late',
+      },
+    };
+  }
+  const refusal = `${(resolution as { refusal: string }).refusal} (lateCancel was omitted, and neither late nor normal can be chosen safely: pass lateCancel explicitly)`;
+  return { refusal, decision: { ...base, mode: 'normal', reason: 'the late-cancel window could not be decided' } };
+}
+
+function decideInsideWindow(
+  base: DecisionBase,
+  startMs: number,
+  nowMs: number,
+  window: LateCancelWindow
+): { decision: CancelDecision } {
+  const inside = lateCancelWindowRefusal(startMs, nowMs, window.hours, window.source) === null;
+  const of = window.source === LATE_CANCEL_WINDOW_ENV ? '' : ` of ${window.source}`;
+  return {
+    decision: {
+      ...base,
+      mode: inside ? 'late' : 'normal',
+      reason: inside
+        ? `starts in ${base.hoursUntilStart}h, inside the ${window.hours}h late-cancel window${of}`
+        : `starts in ${base.hoursUntilStart}h, outside the ${window.hours}h late-cancel window${of}`,
+    },
+  };
+}
+
 function decide(
   req: CancelClientBookingRequest,
   startMs: number,
@@ -217,43 +301,17 @@ function decide(
 ): { decision: CancelDecision } | { refusal: string; decision: CancelDecision } {
   const hoursUntilStart = Math.round(((startMs - nowMs) / 3_600_000) * 100) / 100;
   const window = 'window' in resolution ? resolution.window : undefined;
-  const base = { requested: req.lateCancel, windowHours: window?.hours, windowSource: window?.source, hoursUntilStart };
+  const base: DecisionBase = { requested: req.lateCancel, windowHours: window?.hours, windowSource: window?.source, hoursUntilStart };
   if (req.lateCancel === false) {
     return { decision: { ...base, mode: 'normal', reason: 'lateCancel: false was requested' } };
   }
   if (req.lateCancel === true) {
-    const refusal = window
-      ? lateCancelWindowRefusal(startMs, nowMs, window.hours, window.source)
-      : (resolution as { refusal: string }).refusal;
-    const decision: CancelDecision = { ...base, mode: 'late', reason: 'lateCancel: true was requested' };
-    return refusal ? { refusal, decision } : { decision };
+    return decideRequestedLate(base, startMs, nowMs, resolution, window);
   }
   if (!window) {
-    if ('unmatched' in resolution && resolution.unmatched) {
-      return {
-        decision: {
-          ...base,
-          mode: 'normal',
-          reason: rulesConfigured
-            ? `no rule in MINDBODY_LATE_CANCEL_WINDOW_RULES matches and ${LATE_CANCEL_WINDOW_ENV} is unset, so the cancellation is not treated as late`
-            : 'MINDBODY_LATE_CANCEL_WINDOW_HOURS is unset, so no cancellation is treated as late',
-        },
-      };
-    }
-    const refusal = `${(resolution as { refusal: string }).refusal} (lateCancel was omitted, and neither late nor normal can be chosen safely: pass lateCancel explicitly)`;
-    return { refusal, decision: { ...base, mode: 'normal', reason: 'the late-cancel window could not be decided' } };
+    return decideWithoutWindow(base, resolution, rulesConfigured);
   }
-  const inside = lateCancelWindowRefusal(startMs, nowMs, window.hours, window.source) === null;
-  const of = window.source === LATE_CANCEL_WINDOW_ENV ? '' : ` of ${window.source}`;
-  return {
-    decision: {
-      ...base,
-      mode: inside ? 'late' : 'normal',
-      reason: inside
-        ? `starts in ${hoursUntilStart}h, inside the ${window.hours}h late-cancel window${of}`
-        : `starts in ${hoursUntilStart}h, outside the ${window.hours}h late-cancel window${of}`,
-    },
-  };
+  return decideInsideWindow(base, startMs, nowMs, window);
 }
 
 function delegateMessage(result: any): string {
@@ -263,26 +321,32 @@ function delegateMessage(result: any): string {
   return [result?.message, ...reasons].filter(Boolean).join(': ');
 }
 
-export async function cancelClientBookingTool(
-  req: CancelClientBookingRequest,
-  client: IMindbodyClient = mindbodyClient,
-  cache: SimpleCache = classCache
-): Promise<CancelClientBookingResult> {
-  const errors = requestErrors(req);
-  if (errors.length > 0) return refused(`Request rejected; nothing was cancelled: ${errors.join('; ')}.`);
-
+function lateCancelPolicy(req: CancelClientBookingRequest): { refusal?: string; config: LateCancelConfig } {
   const loaded = lateCancelConfig();
-  if (req.lateCancel !== false) {
-    const configRefusal = 'error' in loaded ? loaded.error : req.lateCancel === true ? lateCancelConfigRefusal(loaded) : null;
-    if (configRefusal) return refused(`${configRefusal}. Nothing was cancelled.`);
-  }
-  const lateConfig: LateCancelConfig = 'config' in loaded ? loaded.config : { rules: [] };
+  const config: LateCancelConfig = 'config' in loaded ? loaded.config : { rules: [] };
+  if (req.lateCancel === false) return { config };
+  const refusal = 'error' in loaded ? loaded.error : req.lateCancel === true ? lateCancelConfigRefusal(loaded) : null;
+  return refusal ? { refusal, config } : { config };
+}
 
+interface CancellationContext {
+  timeZone: string;
+  startDate: string;
+  endDate: string;
+  bookings: ClientBooking[];
+  nowMs: number;
+}
+
+async function resolveCancellationContext(
+  req: CancelClientBookingRequest,
+  client: IMindbodyClient,
+  cache: SimpleCache
+): Promise<{ context: CancellationContext } | { refusal: CancelClientBookingResult }> {
   let timeZone: string;
   try {
     timeZone = await getSiteTimeZone(client, cache);
   } catch (error: unknown) {
-    return refused(`Could not determine the site timezone; nothing was cancelled: ${errorMessage(error, 'unknown error')}`);
+    return { refusal: refused(`Could not determine the site timezone; nothing was cancelled: ${errorMessage(error, 'unknown error')}`) };
   }
 
   const now = new Date();
@@ -293,59 +357,117 @@ export async function cancelClientBookingTool(
   try {
     ({ bookings } = await getClientScheduleTool(req.clientId, startDate, endDate, client, cache));
   } catch (error: unknown) {
-    return refused(`Could not read the client's schedule; nothing was cancelled: ${errorMessage(error, 'unknown error')}`);
+    return { refusal: refused(`Could not read the client's schedule; nothing was cancelled: ${errorMessage(error, 'unknown error')}`) };
   }
+  return { context: { timeZone, startDate, endDate, bookings, nowMs: now.getTime() } };
+}
 
-  const nowMs = now.getTime();
-  const matched = bookings.filter((row) => matchesLocator(row, req));
-  const cancellable = matched.filter((row) => notCancellableReason(row, nowMs, timeZone) === null);
-  if (cancellable.length === 0) {
-    if (matched.length === 0) {
-      return refused(`No booking for client ${req.clientId} matches the locator between ${startDate} and ${endDate}; nothing was cancelled.`);
-    }
-    const reasons = matched.map((row) => `${describe(row)} ${notCancellableReason(row, nowMs, timeZone)}`);
-    return refused(`No cancellable booking matches; nothing was cancelled: ${reasons.join('; ')}.`, { candidates: matched });
+function noCancellableBooking(
+  matched: ClientBooking[],
+  context: CancellationContext,
+  clientId: string
+): CancelClientBookingResult {
+  if (matched.length === 0) {
+    return refused(`No booking for client ${clientId} matches the locator between ${context.startDate} and ${context.endDate}; nothing was cancelled.`);
   }
-  if (cancellable.length > 1) {
-    return refused(
-      `${cancellable.length} bookings match; nothing was cancelled. Narrow the request with classId, appointmentId or visitId.`,
-      { candidates: cancellable }
-    );
-  }
+  const reasons = matched.map((row) => `${describe(row)} ${notCancellableReason(row, context.nowMs, context.timeZone)}`);
+  return refused(`No cancellable booking matches; nothing was cancelled: ${reasons.join('; ')}.`, { candidates: matched });
+}
+
+function ambiguousBooking(cancellable: ClientBooking[]): CancelClientBookingResult {
+  return refused(
+    `${cancellable.length} bookings match; nothing was cancelled. Narrow the request with classId, appointmentId or visitId.`,
+    { candidates: cancellable }
+  );
+}
+
+async function selectCancellationTarget(
+  req: CancelClientBookingRequest,
+  context: CancellationContext,
+  lateConfig: LateCancelConfig,
+  client: IMindbodyClient,
+  cache: SimpleCache
+): Promise<{ booking: ClientBooking; decision: CancelDecision } | { refusal: CancelClientBookingResult }> {
+  const matched = context.bookings.filter((row) => matchesLocator(row, req));
+  const cancellable = matched.filter((row) => notCancellableReason(row, context.nowMs, context.timeZone) === null);
+  if (cancellable.length === 0) return { refusal: noCancellableBooking(matched, context, req.clientId) };
+  if (cancellable.length > 1) return { refusal: ambiguousBooking(cancellable) };
 
   const booking = cancellable[0];
-  const startMs = siteLocalToEpochMs(String(booking.startDateTime), timeZone);
+  const startMs = siteLocalToEpochMs(String(booking.startDateTime), context.timeZone);
   const resolution: WindowResolution = req.lateCancel === false
     ? { refusal: LATE_CANCEL_WINDOW_UNKNOWN, unmatched: true }
     : await windowFor(booking, req.clientId, lateConfig, client, cache);
-  const decided = decide(req, startMs, nowMs, resolution, lateConfig.rules.length > 0);
+  const decided = decide(req, startMs, context.nowMs, resolution, lateConfig.rules.length > 0);
   const { decision } = decided;
-  const mode = decision.mode;
   if ('refusal' in decided) {
-    return refused(`${decided.refusal}. Nothing was cancelled.`, { mode, booking, decision });
+    return { refusal: refused(`${decided.refusal}. Nothing was cancelled.`, { mode: decision.mode, booking, decision }) };
   }
+  return { booking, decision };
+}
 
-  const late = mode === 'late';
-  const sendEmail = req.sendEmail ?? false;
+async function observeBefore(
+  booking: ClientBooking,
+  clientId: string,
+  observe: boolean,
+  client: IMindbodyClient,
+  cache: SimpleCache
+) {
+  const serviceRef = observe ? await resolvePayingService(booking, clientId, client, cache) : undefined;
+  const before = serviceRef ? await readSnapshot(clientId, serviceRef.serviceId, client, cache) : undefined;
+  return { serviceRef, before };
+}
 
-  const observe = req.observeBalance === true;
-  const serviceRef = observe ? await resolvePayingService(booking, req.clientId, client, cache) : undefined;
-  const before = serviceRef ? await readSnapshot(req.clientId, serviceRef.serviceId, client, cache) : undefined;
-
-  const recorder = recordingClient(client);
-  let tool: CancelDelegate;
-  let toolResult: any;
+async function sendCancellation(
+  booking: ClientBooking,
+  req: CancelClientBookingRequest,
+  late: boolean,
+  sendEmail: boolean,
+  recorder: IMindbodyClient,
+  cache: SimpleCache
+): Promise<{ tool: CancelDelegate; toolResult: any }> {
   if (booking.kind === 'appointment') {
-    tool = 'cancelAppointments';
-    toolResult = await cancelAppointmentsTool(req.clientId, [booking.appointmentId!], late, sendEmail, undefined, recorder.client, cache);
-  } else if (booking.kind === 'enrollment') {
-    tool = 'cancelEnrollmentVisits';
-    toolResult = await cancelEnrollmentVisitsTool(req.clientId, [booking.visitId], late, sendEmail, recorder.client, cache);
-  } else {
-    tool = 'removeClientFromClass';
-    toolResult = await removeClientFromClassTool(req.clientId, booking.classId!, late, recorder.client, cache, sendEmail);
+    return {
+      tool: 'cancelAppointments',
+      toolResult: await cancelAppointmentsTool(req.clientId, [booking.appointmentId!], late, sendEmail, undefined, recorder, cache),
+    };
   }
+  if (booking.kind === 'enrollment') {
+    return {
+      tool: 'cancelEnrollmentVisits',
+      toolResult: await cancelEnrollmentVisitsTool(req.clientId, [booking.visitId], late, sendEmail, recorder, cache),
+    };
+  }
+  return {
+    tool: 'removeClientFromClass',
+    toolResult: await removeClientFromClassTool(req.clientId, booking.classId!, late, recorder, cache, sendEmail),
+  };
+}
 
+async function readAfter(
+  before: Awaited<ReturnType<typeof readSnapshot>> | undefined,
+  post: PostRecord | undefined,
+  serviceRef: ServiceRef | undefined,
+  clientId: string,
+  client: IMindbodyClient,
+  cache: SimpleCache
+): Promise<Awaited<ReturnType<typeof readSnapshot>> | undefined> {
+  if (!before || !post || before.error) return undefined;
+  return readSnapshot(clientId, serviceRef.serviceId, client, cache);
+}
+
+async function executeCancellation(
+  booking: ClientBooking,
+  decision: CancelDecision,
+  req: CancelClientBookingRequest,
+  client: IMindbodyClient,
+  cache: SimpleCache
+) {
+  const late = decision.mode === 'late';
+  const sendEmail = req.sendEmail ?? false;
+  const observed = await observeBefore(booking, req.clientId, req.observeBalance === true, client, cache);
+  const recorder = recordingClient(client);
+  const { tool, toolResult } = await sendCancellation(booking, req, late, sendEmail, recorder.client, cache);
   const post = recorder.posts.at(-1);
   const receipt: CancelReceipt = {
     tool,
@@ -356,40 +478,66 @@ export async function cancelClientBookingTool(
     sentAt: post?.sentAt,
     toolResult,
   };
-  const after = before && post && !before.error ? await readSnapshot(req.clientId, serviceRef!.serviceId, client, cache) : undefined;
-  const impact = before ? buildImpact(serviceRef!, before, after) : undefined;
+  const after = await readAfter(observed.before, post, observed.serviceRef, req.clientId, client, cache);
+  const impact = observed.before ? buildImpact(observed.serviceRef, observed.before, after) : undefined;
+  return { mode: decision.mode, booking, decision, receipt, impact, post, late };
+}
+
+interface ReconcileOutcome {
+  reconcile: CancelReconcile;
+  failed: boolean;
+}
+
+async function reconcileBooking(
+  req: CancelClientBookingRequest,
+  context: CancellationContext,
+  booking: ClientBooking,
+  client: IMindbodyClient,
+  cache: SimpleCache
+): Promise<ReconcileOutcome> {
+  const readAt = new Date().toISOString();
+  try {
+    const { bookings: after } = await getClientScheduleTool(req.clientId, context.startDate, context.endDate, client, cache);
+    return { reconcile: { readAt, booking: after.find((row) => sameBooking(row, booking)) ?? null }, failed: false };
+  } catch (error: unknown) {
+    return { reconcile: { readAt, booking: null, error: errorMessage(error, 'unknown error') }, failed: true };
+  }
+}
+
+async function reportCancellation(
+  execution: Awaited<ReturnType<typeof executeCancellation>>,
+  req: CancelClientBookingRequest,
+  context: CancellationContext,
+  client: IMindbodyClient,
+  cache: SimpleCache
+): Promise<CancelClientBookingResult> {
+  const { mode, booking, decision, receipt, impact, post, late } = execution;
   const common = { mode, booking, decision, receipt, ...(impact ? { impact } : {}) };
-  const what = `${late ? 'late' : 'normal'} cancel of ${describe(booking)} via ${tool}`;
+  const what = `${late ? 'late' : 'normal'} cancel of ${describe(booking)} via ${receipt.tool}`;
 
   if (!post) {
-    return refused(`${tool} refused the ${what}: ${delegateMessage(toolResult)}`, common);
+    return refused(`${receipt.tool} refused the ${what}: ${delegateMessage(receipt.toolResult)}`, common);
   }
   if (post.error === undefined) {
     return { success: true, outcome: 'cancelled', ...common, message: `Done: ${what}.` };
   }
 
-  const readAt = new Date().toISOString();
-  let reconcile: CancelReconcile;
-  try {
-    const { bookings: after } = await getClientScheduleTool(req.clientId, startDate, endDate, client, cache);
-    reconcile = { readAt, booking: after.find((row) => sameBooking(row, booking)) ?? null };
-  } catch (error: unknown) {
-    reconcile = { readAt, booking: null, error: errorMessage(error, 'unknown error') };
+  const outcome = await reconcileBooking(req, context, booking, client, cache);
+  if (outcome.failed) {
     return {
       success: false,
       outcome: 'unknown',
       ...common,
-      reconcile,
-      message: `The ${what} failed (${post.error}) and the schedule re-read failed too (${reconcile.error}); check the booking in Mindbody before retrying.`,
+      reconcile: outcome.reconcile,
+      message: `The ${what} failed (${post.error}) and the schedule re-read failed too (${outcome.reconcile.error}); check the booking in Mindbody before retrying.`,
     };
   }
-
-  if (stillBooked(reconcile.booking)) {
+  if (stillBooked(outcome.reconcile.booking)) {
     return {
       success: false,
       outcome: 'still-booked',
       ...common,
-      reconcile,
+      reconcile: outcome.reconcile,
       message: `The ${what} failed (${post.error}); the schedule re-read still shows the booking, so it was not cancelled.`,
     };
   }
@@ -397,7 +545,28 @@ export async function cancelClientBookingTool(
     success: true,
     outcome: 'cancelled',
     ...common,
-    reconcile,
+    reconcile: outcome.reconcile,
     message: `The ${what} reported a failure (${post.error}), but the schedule re-read no longer shows the booking as booked: it was cancelled.`,
   };
+}
+
+export async function cancelClientBookingTool(
+  req: CancelClientBookingRequest,
+  client: IMindbodyClient = mindbodyClient,
+  cache: SimpleCache = classCache
+): Promise<CancelClientBookingResult> {
+  const errors = requestErrors(req);
+  if (errors.length > 0) return refused(`Request rejected; nothing was cancelled: ${errors.join('; ')}.`);
+
+  const policy = lateCancelPolicy(req);
+  if (policy.refusal) return refused(`${policy.refusal}. Nothing was cancelled.`);
+
+  const resolved = await resolveCancellationContext(req, client, cache);
+  if ('refusal' in resolved) return resolved.refusal;
+
+  const target = await selectCancellationTarget(req, resolved.context, policy.config, client, cache);
+  if ('refusal' in target) return target.refusal;
+
+  const execution = await executeCancellation(target.booking, target.decision, req, client, cache);
+  return reportCancellation(execution, req, resolved.context, client, cache);
 }

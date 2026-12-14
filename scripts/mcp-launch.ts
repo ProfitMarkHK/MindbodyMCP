@@ -33,6 +33,12 @@ export function refFilePath(profile: Profile, env: NodeJS.ProcessEnv, home: stri
 
 export const DEV_RUN_REF_KEYS: ReadonlySet<string> = new Set(["MB_OAUTH_CLIENT_ID", "MB_OAUTH_CLIENT_SECRET"]);
 
+export function devRunEnv(env: NodeJS.ProcessEnv, refs: Record<string, string>): Record<string, string> {
+  const explicit = env.MB_OAUTH_CLIENT_TYPE?.trim();
+  if (explicit) return { MB_OAUTH_CLIENT_TYPE: explicit };
+  return env.MB_OAUTH_CLIENT_SECRET || refs.MB_OAUTH_CLIENT_SECRET ? { MB_OAUTH_CLIENT_TYPE: "web" } : {};
+}
+
 export function parseRefFile(text: string, extraKeys: ReadonlySet<string> = new Set()): Record<string, string> {
   const refs: Record<string, string> = {};
   for (const line of text.split(/\r?\n/)) {
@@ -224,7 +230,8 @@ export async function launch(
   const refs = readRefFile(profile, ctx.env, ctx.home, run ? DEV_RUN_REF_KEYS : undefined);
   const values = await resolveRefs(refs, await readSat(profile, ctx), ctx.runner);
   const readOnlyValue = readOnlyEnvForLaunch(profile, ctx.env, modeOptions);
-  return (await ctx.runner.run(buildLaunchPlan(profile, values, ctx.home, run, readOnlyValue))).exitCode;
+  const runEnv = run ? devRunEnv(ctx.env, refs) : {};
+  return (await ctx.runner.run(buildLaunchPlan(profile, { ...values, ...runEnv }, ctx.home, run, readOnlyValue))).exitCode;
 }
 
 if (import.meta.main) {

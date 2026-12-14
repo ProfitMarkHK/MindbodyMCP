@@ -1,12 +1,12 @@
 import http from 'node:http';
-import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
+import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { runWithCacheScope, sharedLoginScope, type CacheScope } from './cache/scope.js';
-import { runWithCaller } from './api/callerContext.js';
+import { runWithCaller, type CallerContext } from './api/callerContext.js';
 import { callerTokenStore, type TokenStore } from './api/tokenStore.js';
 import { AUTH_MODE_ENV, isPerUserAuthMode, SIGN_IN_PATH } from './api/authMode.js';
-import { CALLBACK_PATH, SignInFlow, type SignInOptions, type TokenCheck } from './api/signIn.js';
+import { CALLBACK_PATH, SignInFlow, type SignInOptions, type SignInOutcome, type TokenCheck } from './api/signIn.js';
 import { CallerTokenRefresher } from './api/tokenRefresh.js';
 
 export interface AccessRefusal {
@@ -14,6 +14,16 @@ export interface AccessRefusal {
 }
 
 export type AccessJwtVerifier = (jwt: string | undefined) => Promise<string | AccessRefusal | undefined>;
+
+function accessIdentity(payload: JWTPayload, perUser: boolean | undefined): string | AccessRefusal {
+  const email = typeof payload.email === 'string' && payload.email.trim() !== '' ? payload.email : undefined;
+  if (perUser && !email) {
+    return {
+      refuse: `Service tokens and other headless callers are not supported in per-user mode; sign in from a browser at ${SIGN_IN_PATH}`,
+    };
+  }
+  return String(payload.email || payload.common_name || payload.sub || 'cloudflare-access');
+}
 
 export function createAccessJwtVerifier(opts: {
   teamDomain: string;
@@ -32,13 +42,7 @@ export function createAccessJwtVerifier(opts: {
         algorithms: ['RS256'],
         requiredClaims: ['exp'],
       });
-      const email = typeof payload.email === 'string' && payload.email.trim() !== '' ? payload.email : undefined;
-      if (opts.perUser && !email) {
-        return {
-          refuse: `Service tokens and other headless callers are not supported in per-user mode; sign in from a browser at ${SIGN_IN_PATH}`,
-        };
-      }
-      return String(payload.email || payload.common_name || payload.sub || 'cloudflare-access');
+      return accessIdentity(payload, opts.perUser);
     } catch (error) {
       console.error(`[mcp] Access JWT rejected: ${(error as { code?: string }).code ?? (error as Error).name}`);
       return undefined;
@@ -158,6 +162,15 @@ async function finishSignIn(
     return page(res, 400, 'Sign-in failed', `The sign-in response is incomplete. Start again at ${SIGN_IN_PATH}.`);
   }
   const outcome = await flow.complete({ caller, state, code });
+  return respondToSignInOutcome(res, tokens, caller, outcome);
+}
+
+function respondToSignInOutcome(
+  res: http.ServerResponse,
+  tokens: TokenStore,
+  caller: string,
+  outcome: SignInOutcome
+): void {
   if (outcome.status === 'signed-in') {
     tokens.set(caller, outcome.token);
     console.error(`[mcp] OAuth sign-in completed caller=${caller}`);
@@ -180,6 +193,76 @@ async function finishSignIn(
   return page(res, 502, 'Sign-in failed', `Mindbody did not complete the sign-in. Try again at ${SIGN_IN_PATH}.`);
 }
 
+const requestPath = (req: http.IncomingMessage): string => (req.url ?? '').split('?')[0];
+
+const isHealthCheck = (path: string, method: string | undefined): boolean =>
+  path === '/health' && method === 'GET';
+
+function rejectInvalidHost(req: http.IncomingMessage, res: http.ServerResponse, opts: HttpServerOptions): boolean {
+  const hostHeader = req.headers.host ?? '';
+  if (opts.allowUnauthenticated && !LOOPBACK_HOSTS.has(hostnameOf(hostHeader))) {
+    json(res, 403, { error: 'Invalid Host header' });
+    return true;
+  }
+  if (opts.allowedHosts?.length && !opts.allowedHosts.includes(hostHeader)) {
+    json(res, 403, { error: 'Invalid Host header' });
+    return true;
+  }
+  return false;
+}
+
+async function requireCaller(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  verifyAccessJwt: AccessJwtVerifier | undefined,
+): Promise<string | undefined> {
+  if (!verifyAccessJwt) return 'anonymous';
+  const header = req.headers['cf-access-jwt-assertion'];
+  const verified = await verifyAccessJwt(Array.isArray(header) ? header[0] : header);
+  if (verified === undefined) {
+    json(res, 401, { error: 'Unauthorized' });
+    return undefined;
+  }
+  if (typeof verified !== 'string') {
+    json(res, 403, { error: verified.refuse });
+    return undefined;
+  }
+  return verified;
+}
+
+async function handleMcpRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  opts: HttpServerOptions,
+  caller: CallerContext,
+): Promise<void> {
+  const who = caller.caller;
+  console.error(`[mcp] ${new Date().toISOString()} POST /mcp client=${who}`);
+  let server: Server | undefined;
+  let transport: StreamableHTTPServerTransport | undefined;
+  res.on('close', () => {
+    void transport?.close();
+    void server?.close();
+  });
+  try {
+    const scope = (opts.cacheScopeFor ?? sharedLoginScope)(who);
+    server = opts.createServer();
+    transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const connected = { server, transport };
+    await runWithCaller(caller, () =>
+      runWithCacheScope(scope, async () => {
+        await connected.server.connect(connected.transport);
+        await connected.transport.handleRequest(req, res);
+      })
+    );
+  } catch (error) {
+    console.error('[mcp] request failed:', error);
+    if (!res.headersSent) {
+      json(res, 500, { jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null });
+    }
+  }
+}
+
 export function createHttpServer(opts: HttpServerOptions): http.Server {
   const { verifyAccessJwt, allowUnauthenticated } = opts;
   if (verifyAccessJwt && allowUnauthenticated) {
@@ -196,19 +279,13 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
   const refresh = opts.signIn ? new CallerTokenRefresher(opts.signIn) : undefined;
 
   return trackConnections(http.createServer(async (req, res) => {
-    const path = (req.url ?? '').split('?')[0];
+    const path = requestPath(req);
 
-    if (path === '/health' && req.method === 'GET') {
+    if (isHealthCheck(path, req.method)) {
       return json(res, 200, { status: 'healthy', server: 'mindbody-mcp', version: opts.version, transport: 'http' });
     }
 
-    const hostHeader = req.headers.host ?? '';
-    if (allowUnauthenticated && !LOOPBACK_HOSTS.has(hostnameOf(hostHeader))) {
-      return json(res, 403, { error: 'Invalid Host header' });
-    }
-    if (opts.allowedHosts?.length && !opts.allowedHosts.includes(hostHeader)) {
-      return json(res, 403, { error: 'Invalid Host header' });
-    }
+    if (rejectInvalidHost(req, res, opts)) return;
 
     if (signIn && (path === SIGN_IN_PATH || path === CALLBACK_PATH)) {
       return handleSignIn({ req, res, path, flow: signIn, verifyAccessJwt, tokens });
@@ -216,43 +293,14 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
 
     if (path !== '/mcp') return json(res, 404, { error: 'Not Found' });
 
-    let who = 'anonymous';
-    if (verifyAccessJwt) {
-      const header = req.headers['cf-access-jwt-assertion'];
-      const verified = await verifyAccessJwt(Array.isArray(header) ? header[0] : header);
-      if (verified === undefined) return json(res, 401, { error: 'Unauthorized' });
-      if (typeof verified !== 'string') return json(res, 403, { error: verified.refuse });
-      who = verified;
-    }
+    const who = await requireCaller(req, res, verifyAccessJwt);
+    if (who === undefined) return;
 
     if (req.method !== 'POST') {
       return json(res, 405, { error: 'Method Not Allowed' }, { Allow: 'POST' });
     }
 
-    console.error(`[mcp] ${new Date().toISOString()} POST /mcp client=${who}`);
-    let server: Server | undefined;
-    let transport: StreamableHTTPServerTransport | undefined;
-    res.on('close', () => {
-      void transport?.close();
-      void server?.close();
-    });
-    try {
-      const scope = (opts.cacheScopeFor ?? sharedLoginScope)(who);
-      server = opts.createServer();
-      transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-      const connected = { server, transport };
-      await runWithCaller({ caller: who, tokens, refresh }, () =>
-        runWithCacheScope(scope, async () => {
-          await connected.server.connect(connected.transport);
-          await connected.transport.handleRequest(req, res);
-        })
-      );
-    } catch (error) {
-      console.error('[mcp] request failed:', error);
-      if (!res.headersSent) {
-        json(res, 500, { jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null });
-      }
-    }
+    await handleMcpRequest(req, res, opts, { caller: who, tokens, refresh });
   }));
 }
 

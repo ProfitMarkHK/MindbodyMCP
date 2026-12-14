@@ -265,6 +265,36 @@ describe("G14 ignored-result lint", () => {
     const fixed = sandbox({ "scripts/op.ts": `export const script = "${cmd}; if ($LASTEXITCODE -ne 0) { throw 'x' }";\n` });
     expect(run(fixed, "G14")).toEqual([]);
   });
+
+  test("fails a bare promise call in src and passes every consumed form", () => {
+    const dir = sandbox({
+      "src/a.ts": [
+        "async function f(client: C) {",
+        "  client.get('/x');",
+        "  fetchAllPages(client, '/y');",
+        "  await client.get('/ok');",
+        "  return client.post('/ok');",
+        "  const r = client.get('/ok');",
+        "  void client.get('/ok');",
+        "  client.get('/ok').catch(report);",
+        "  const all = await Promise.all([",
+        "    client.get('/ok'),",
+        "  ]);",
+        "  client.get('/ok')",
+        "    .then(report);",
+        "  cache.get('k');",
+        "}",
+        "const r =",
+        "  client.get('/ok');",
+      ].join("\n"),
+    });
+    expect(run(dir, "G14").map((v) => v.line)).toEqual([2, 3]);
+  });
+
+  test("names the src promise violation and its file", () => {
+    const dir = sandbox({ "src/b.ts": "mindbodyClient.post('/x', {});\n" });
+    expect(run(dir, "G14")).toEqual([expect.objectContaining({ file: "src/b.ts", line: 1, key: "src-floating|src/b.ts|1" })]);
+  });
 });
 
 describe("G17 secret-in-docs lint", () => {

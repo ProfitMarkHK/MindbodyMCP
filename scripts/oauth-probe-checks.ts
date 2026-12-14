@@ -316,6 +316,10 @@ export function formatClaimComparison(label: string, before: Record<string, unkn
     const now = routingClaim(after, name);
     return `${name} same: ${yesNo(was !== undefined && was === now)} (${was ?? '(absent)'} -> ${now ?? '(absent)'})`;
   });
+  const subBefore = routingClaim(before, 'sub');
+  const subAfter = routingClaim(after, 'sub');
+  const subSame = subBefore === undefined || subAfter === undefined ? 'unmeasured' : yesNo(subBefore === subAfter);
+  parts.push(`sub same: ${subSame}`);
   return `Q4 ${label}: ${parts.join(' | ')}`;
 }
 

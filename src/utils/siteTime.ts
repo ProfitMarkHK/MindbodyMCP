@@ -10,25 +10,28 @@ export const SITE_TIMEZONE_ENV = 'MINDBODY_SITE_TIMEZONE';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const UTC_DAY_OFFSETS_EARLIEST_FIRST = [-1, 0, 1];
 
+function assertSiteNotRestricted(
+  siteId: string | number | undefined,
+  wanted: string | undefined,
+  configured: string | undefined
+): void {
+  if (siteId === undefined || configured === undefined) return;
+  if (process.env[SITE_RESTRICT_ENV] !== 'true') return;
+  if (wanted === configured) return;
+  throw new SiteSelectionError(
+    `this server is pinned to site ${configured}; refusing explicit siteId ${wanted} ` +
+      `(${SITE_RESTRICT_ENV} is set)`,
+    []
+  );
+}
+
 export async function fetchSiteInfo(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache,
   siteId?: string | number
 ): Promise<{ Sites: any[] }> {
   const wanted = siteId !== undefined ? String(siteId) : configuredSiteId();
-  const configured = configuredSiteId();
-  if (
-    siteId !== undefined &&
-    configured !== undefined &&
-    process.env[SITE_RESTRICT_ENV] === 'true' &&
-    wanted !== configured
-  ) {
-    throw new SiteSelectionError(
-      `this server is pinned to site ${configured}; refusing explicit siteId ${wanted} ` +
-        `(${SITE_RESTRICT_ENV} is set)`,
-      []
-    );
-  }
+  assertSiteNotRestricted(siteId, wanted, configuredSiteId());
   const cacheKey = wanted === undefined ? SITE_INFO_CACHE_KEY : `${SITE_INFO_CACHE_KEY}:${wanted}`;
   let cached = cache.getSiteWide<{ Sites: any[] }>(cacheKey);
   if (!cached) {
@@ -354,22 +357,36 @@ function parseOffset(token: string | undefined): number | undefined {
   return (token[0] === '-' ? -1 : 1) * (hours * 60 + minutes) * 60 * 1000;
 }
 
+function wallFromMatch(y: string, mo: string, d: string, h: string, mi: string, s: string | undefined): WallTime {
+  return {
+    year: Number(y), month: Number(mo), day: Number(d),
+    hour: Number(h), minute: Number(mi), second: s === undefined ? 0 : Number(s),
+  };
+}
+
+function dateInRange(wall: WallTime): boolean {
+  return (
+    wall.month >= 1 && wall.month <= 12 &&
+    wall.day >= 1 && wall.day <= daysInMonth(wall.year, wall.month)
+  );
+}
+
+function timeInRange(wall: WallTime): boolean {
+  return wall.hour <= 23 && wall.minute <= 59 && wall.second <= 59;
+}
+
+function fractionMsOf(frac: string | undefined): number {
+  return frac === undefined ? 0 : Math.floor(Number(`0.${frac}`) * 1000);
+}
+
 function parseLocal(input: string): ParsedLocal | null {
   const match = LOCAL_DATE_TIME.exec(input.trim());
   if (!match) return null;
   const [, y, mo, d, h, mi, s, frac, offset] = match;
-  const wall: WallTime = {
-    year: Number(y), month: Number(mo), day: Number(d),
-    hour: Number(h), minute: Number(mi), second: s === undefined ? 0 : Number(s),
-  };
-  const inRange =
-    wall.month >= 1 && wall.month <= 12 &&
-    wall.day >= 1 && wall.day <= daysInMonth(wall.year, wall.month) &&
-    wall.hour <= 23 && wall.minute <= 59 && wall.second <= 59;
+  const wall = wallFromMatch(y, mo, d, h, mi, s);
   const explicitOffsetMs = parseOffset(offset);
-  if (!inRange || Number.isNaN(explicitOffsetMs)) return null;
-  const fractionMs = frac === undefined ? 0 : Math.floor(Number(`0.${frac}`) * 1000);
-  return { wall, fractionMs, explicitOffsetMs };
+  if (!dateInRange(wall) || !timeInRange(wall) || Number.isNaN(explicitOffsetMs)) return null;
+  return { wall, fractionMs: fractionMsOf(frac), explicitOffsetMs };
 }
 
 function resolveWallTime(naiveMs: number, timeZone: string): number {

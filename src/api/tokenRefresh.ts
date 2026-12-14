@@ -17,6 +17,42 @@ export type CallerTokenResult =
   | { status: 'sign-in-required' }
   | { status: 'refresh-failed'; message: string };
 
+interface TokenEndpointReply {
+  status: number;
+  data: unknown;
+}
+
+interface TokenGrant {
+  payload: Record<string, unknown>;
+  accessToken: string;
+}
+
+function grantedToken(reply: TokenEndpointReply): TokenGrant | undefined {
+  if (reply.status !== 200 || !reply.data || typeof reply.data !== 'object') return undefined;
+  const payload = reply.data as Record<string, unknown>;
+  const accessToken = payload.access_token;
+  return typeof accessToken === 'string' && accessToken !== '' ? { payload, accessToken } : undefined;
+}
+
+function renewedToken(
+  stored: StoredMindbodyToken,
+  grant: TokenGrant,
+  claims: Record<string, unknown> | undefined,
+  now: number
+): StoredMindbodyToken {
+  const { payload, accessToken } = grant;
+  return {
+    accessToken,
+    refreshToken:
+      typeof payload.refresh_token === 'string' && payload.refresh_token !== ''
+        ? payload.refresh_token
+        : stored.refreshToken,
+    expiresAt: expiryFrom(payload, claims, now),
+    subject: String(claims?.sub ?? stored.subject),
+    siteId: String(claims?.SubscriberId ?? stored.siteId),
+  };
+}
+
 export class CallerTokenRefresher {
   private readonly now: () => number;
   private readonly tokenEndpoint: string;
@@ -74,46 +110,36 @@ export class CallerTokenRefresher {
     const stored = tokens.get(caller);
     if (!stored) return { status: 'sign-in-required' };
 
-    const body = new URLSearchParams({
-      grant_type: 'refresh_token',
-      refresh_token: stored.refreshToken,
-      scope: this.scope,
-      client_id: this.options.clientId,
-      client_secret: this.options.clientSecret,
-    });
-
-    let status: number;
-    let data: unknown;
+    let reply: TokenEndpointReply;
     try {
-      const response = await axios.post(this.tokenEndpoint, body.toString(), {
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        validateStatus: () => true,
-      });
-      status = response.status;
-      data = response.data;
+      reply = await this.postRefreshToken(stored.refreshToken);
     } catch (error: unknown) {
       return { status: 'refresh-failed', message: errorMessage(error) };
     }
 
-    const payload = data && typeof data === 'object' ? (data as Record<string, unknown>) : undefined;
-    const accessToken = typeof payload?.access_token === 'string' ? payload.access_token : '';
-    if (status !== 200 || !payload || !accessToken) return this.refuse(caller, tokens);
+    const grant = grantedToken(reply);
+    if (!grant) return this.refuse(caller, tokens);
 
-    const claims = decodeTokenClaims(accessToken);
+    const claims = decodeTokenClaims(grant.accessToken);
     if (failedTokenChecks(claims, this.options.siteId).length > 0) return this.refuse(caller, tokens);
 
-    const renewed: StoredMindbodyToken = {
-      accessToken,
-      refreshToken:
-        typeof payload.refresh_token === 'string' && payload.refresh_token !== ''
-          ? payload.refresh_token
-          : stored.refreshToken,
-      expiresAt: expiryFrom(payload, claims, this.now()),
-      subject: String(claims?.sub ?? stored.subject),
-      siteId: String(claims?.SubscriberId ?? stored.siteId),
-    };
-    tokens.set(caller, renewed);
-    return { status: 'ok', accessToken };
+    tokens.set(caller, renewedToken(stored, grant, claims, this.now()));
+    return { status: 'ok', accessToken: grant.accessToken };
+  }
+
+  private async postRefreshToken(refreshToken: string): Promise<TokenEndpointReply> {
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+      scope: this.scope,
+      client_id: this.options.clientId,
+      client_secret: this.options.clientSecret,
+    });
+    const response = await axios.post(this.tokenEndpoint, body.toString(), {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      validateStatus: () => true,
+    });
+    return { status: response.status, data: response.data };
   }
 
   private refuse(caller: string, tokens: TokenStore): CallerTokenResult {

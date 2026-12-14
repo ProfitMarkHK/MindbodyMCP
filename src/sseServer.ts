@@ -178,39 +178,52 @@ export function createSseRequestHandler(options: SseRequestHandlerOptions): SseR
     }
   };
 
-  const route = async (req: http.IncomingMessage, res: http.ServerResponse) => {
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': corsOrigin,
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Request-ID',
-        'Access-Control-Max-Age': '86400',
-      });
-      res.end();
-      return;
-    }
+  const writeJson = (res: http.ServerResponse, body: unknown) => {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': corsOrigin });
+    res.end(JSON.stringify(body));
+  };
 
-    if (req.url === '/health' && req.method === 'GET') {
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': corsOrigin });
-      res.end(JSON.stringify({
+  const respondToOptions = (req: http.IncomingMessage, res: http.ServerResponse): boolean => {
+    if (req.method !== 'OPTIONS') return false;
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': corsOrigin,
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Request-ID',
+      'Access-Control-Max-Age': '86400',
+    });
+    res.end();
+    return true;
+  };
+
+  const staticGetPayload = (req: http.IncomingMessage): unknown => {
+    if (req.method !== 'GET') return undefined;
+    if (req.url === '/health') {
+      return {
         status: 'healthy',
         server: 'mindbody-mcp',
         version: serverVersion,
         transport: 'sse',
         timestamp: new Date().toISOString(),
-      }));
-      return;
+      };
     }
-
-    if (req.url === '/info' && req.method === 'GET') {
-      res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': corsOrigin });
-      res.end(JSON.stringify({
+    if (req.url === '/info') {
+      return {
         name: serverName,
         version: serverVersion,
         description: 'Comprehensive MCP server for Mindbody API',
         capabilities: { tools: true, resources: false, prompts: false },
         transport: { type: 'sse', endpoint: SSE_PATH, cors: true },
-      }));
+      };
+    }
+    return undefined;
+  };
+
+  const route = async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    if (respondToOptions(req, res)) return;
+
+    const payload = staticGetPayload(req);
+    if (payload !== undefined) {
+      writeJson(res, payload);
       return;
     }
 

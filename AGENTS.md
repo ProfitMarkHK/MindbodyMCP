@@ -6,6 +6,10 @@ Guidance for AI coding agents (OpenCode, Claude Code, Copilot CLI) working in th
 pointer to it, for agents that discover instructions by that conventional path. Add new guidance
 here, never there.
 
+This file is for agents **working on** the server. If you were asked to **install or configure**
+the MCP server in a client, this is the wrong guide: read [`docs/SETUP.md`](docs/SETUP.md) for the
+step-by-step setup and [`README.md`](README.md) for client configuration examples instead.
+
 ## Quick Start
 
 ```bash
@@ -156,6 +160,10 @@ This enables unit testing without mocking the global client.
 - **Facts the code cannot express go to their home, not a comment:** observed Mindbody API behaviour and spec discrepancies (with their `C-n`/`D-n`/`E-n`/`F-n` id) to `docs/mindbody-spec-discrepancies.md` or `docs/API.md`; caller-visible tool behaviour to `Claude.md`; security reasons to `SECURITY.md` ("Design decisions") with a test that pins them; credentials and launch behaviour to `docs/SECRETS.md`; gates to `docs/quality-gates.md`. A deliberate deviation from the spec is a row in `docs/API.md` plus a test titled with its id (`D-5: …`), which `tests/deviation-records.test.ts` enforces.
 - **Allowed exceptions:** shebangs, `// @ts-expect-error` in `tests/fixtures/gate13/` (Gate 13 counts them), PowerShell `<# .SYNOPSIS #>` help blocks, the generated header of `src/api/specPaths.ts`, and comment text that is test data. Config and deployment files (YAML, `Dockerfile`, `.env.example`, nginx) are out of scope.
 - **No ADRs and no `CONTEXT.md`.** Do not create `docs/adr/` or decision records. A decision lives in the code and tests that enforce it; the reasoning a reader needs goes in the document listed above that owns the subject. See `docs/agents/domain.md`.
+
+### No floating promises
+- **A promise-returning call is never a bare statement.** `await` it, `return` it, assign it, or mark a deliberate discard with `void`.
+- **G14 enforces the common forms in `src/`:** a bare `client.*`, `mindbodyClient.*` or `fetchAllPages(...)` call fails the review gate. **The rest is review's job** (Gates 4 and 4b), not a broader text rule: a heuristic that guesses which other calls return promises produces false positives and false confidence. See [`docs/quality-gates.md`](docs/quality-gates.md) and [#180](https://github.com/ProfitMarkHK/MindbodyMCP/issues/180).
 
 ### Tool File Organization
 - **One import surface per domain** - Each domain (class, client, sales, etc.) has one module, or a named-export barrel
@@ -345,9 +353,9 @@ anything else, then re-run the probe.** A refusal while `GET /site/activationcod
 and `GET /site/sites` are both 200 is not a code defect, a 1Password error or a
 stale sidecar: the key and site are valid, so the source user is most likely
 missing its staff/site link on Mindbody's side. The fix is the site's own web
-sign-in as that same source user. It has happened four times (2026-11-15, 11-24,
-11-27, 12-02). Sign-in was used to recover it on 2026-11-27 and 2026-12-02; the
-2026-12-02 recovery is the one recorded in full in
+sign-in as that same source user. It has happened five times (2026-11-15, 11-24,
+11-27, 12-02, 12-11). Sign-in was used to recover it on 2026-11-27, 2026-12-02 and
+2026-12-11; the 2026-12-02 recovery is the one recorded in full in
 [`tests/live/README.md`](tests/live/README.md), which also documents the
 `DeniedAccess` variant. Sign-in is proven for `StaffMemberNotFound` only — the
 2026-11-24 `DeniedAccess` cleared through credential rotation — so a
@@ -389,6 +397,16 @@ Two things to know before running it:
   headless browser on 2026-12-02; `--headless` exists for a machine with no
   display and may need a rerun. If the page asks for a verification code, the
   script says so and waits for a person to finish it in the open window.
+
+A hand-driven recovery has a second, shorter entrance:
+`clients.mindbodyonline.com/classic/home?studioid=-99` offers **Staff sign-in**,
+which redirects to the same `signin.mindbodyonline.com` form with
+`subscriberId=-99` and `staff=true` ("This sign-in is for staff only"). The
+consumer "Sign In" beside it authorizes that host with `staff=False` and cannot
+sign a source account in. Clear any prefilled email and password before typing: a
+password manager may substitute another account and submit that. Either entrance
+lands in the site `-99` business dashboard, after which `/usertoken/issue`
+answers `200`; verified that way on 2026-12-11.
 
 The repair outlived the browser closing in both observed recoveries, so it looks
 server-side and no session has to be kept; the cause itself is unproven. On

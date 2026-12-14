@@ -36,6 +36,17 @@ async function cachedNameMap(
   return new Map(cached);
 }
 
+function clientNameEntries(items: any[]): Array<[string, string]> {
+  const entries: Array<[string, string]> = [];
+  for (const row of items) {
+    const id = row?.Id === undefined || row?.Id === null ? '' : String(row.Id);
+    const name = [row?.FirstName, row?.LastName].filter(Boolean).join(' ').trim();
+    if (!id || !name) continue;
+    entries.push([id, name]);
+  }
+  return entries;
+}
+
 async function buildClientMap(
   cacheKey: string,
   clientIds: string[],
@@ -44,19 +55,13 @@ async function buildClientMap(
   const client = deps.client ?? mindbodyClient;
   const cache = deps.cache ?? classCache;
 
-  let cached = cache.get<Array<[string, string]>>(cacheKey);
-  if (!cached) {
-    const { items } = await fetchClientsByIds<any>(client, {}, clientIds);
-    cached = [];
-    for (const row of items) {
-      const id = row?.Id === undefined || row?.Id === null ? '' : String(row.Id);
-      const name = [row?.FirstName, row?.LastName].filter(Boolean).join(' ').trim();
-      if (!id || !name) continue;
-      cached.push([id, name]);
-    }
-    cache.set(cacheKey, cached, 5);
-  }
-  return new Map(cached);
+  const cached = cache.get<Array<[string, string]>>(cacheKey);
+  if (cached) return new Map(cached);
+
+  const { items } = await fetchClientsByIds<any>(client, {}, clientIds);
+  const entries = clientNameEntries(items);
+  cache.set(cacheKey, entries, 5);
+  return new Map(entries);
 }
 
 export async function getLocationNames(
