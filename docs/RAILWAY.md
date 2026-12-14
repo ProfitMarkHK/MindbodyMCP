@@ -27,8 +27,10 @@ only the HTTP transport and Railway.
   heartbeat. Do not add telemetry or a keep-alive, or the service never sleeps.
   (The 5-minute cache sweep timer sends no packets and does not matter.)
 - Static outbound IPs keep a service awake; leave that feature off.
-- Sleep or restart loses only in-memory caches and the Mindbody user token, which
-  are re-fetched on demand.
+- Sleep or restart loses only in-memory caches and the shared Mindbody user token, which are
+  re-fetched on demand. In per-user mode a signed-in caller's token is kept on the volume (see
+  [Per-user token store and App Sleeping](#per-user-token-store-and-app-sleeping)), so a sleep,
+  restart or deploy does not force a new sign-in.
 - **Deploys and restarts drain.** On SIGTERM the server stops accepting new
   connections and lets in-flight requests (a checkout, a booking) finish for up to
   25 s (`SHUTDOWN_GRACE_MS`) before cutting them, because a write dropped
@@ -59,6 +61,88 @@ only the HTTP transport and Railway.
 4. Pricing map: attach a volume at e.g. `/data`, set `MINDBODY_PRICING_MAP_DIR=/data`,
    and set `RAILWAY_RUN_UID=0` (the image runs as non-root). Run one replica.
    Whether a volume works with Serverless is not confirmed; test a sleep/wake cycle.
+5. Per-user token store and sign-in (only with `MINDBODY_AUTH_MODE=per-user`): on
+   the same volume, set `MINDBODY_TOKEN_STORE_DIR` to a directory there (for
+   example `/data/tokens`), `MINDBODY_TOKEN_STORE_KEY` (base64, 32 bytes;
+   generate it once with `openssl rand -base64 32` and keep it in 1Password),
+   `MINDBODY_OAUTH_CLIENT_ID` (the Web OAuth client's public ID),
+   `MINDBODY_OAUTH_CLIENT_SECRET` (that client's secret; never logged) and
+   `MINDBODY_OAUTH_REDIRECT_URI=https://<hostname>/oauth/callback` (the URL
+   registered on the client). Run one replica, as for the pricing map.
+
+## Per-user token store and App Sleeping
+
+`MINDBODY_AUTH_MODE=per-user` keeps each caller's Mindbody token in one
+AES-256-GCM-encrypted file under `MINDBODY_TOKEN_STORE_DIR`, named by a hash of
+`(site, sub)` and carrying the OAuth client ID and every caller who shares that
+staff login. The volume is what makes a sign-in survive App Sleeping, a restart
+or a deploy; without it every caller signs in again after each one. A record that
+cannot be decrypted or parsed (a rotated key, a truncated file) is removed and
+read as absent, so the caller gets the sign-in message instead of a crashed
+server. A changed `MINDBODY_OAUTH_CLIENT_ID` makes every record miss; the server
+reports that as a mass sign-out, not as a caller who never signed in.
+
+A caller signs in at `https://<hostname>/oauth/start`, behind the same
+Cloudflare Access application as `/mcp`. The route redirects to Mindbody's staff
+sign-in for `MINDBODY_SITE_ID`; `/oauth/callback` receives the code and stores
+the token for the caller's Access email, after checking that the token is a staff
+token for this site. `MINDBODY_OAUTH_REDIRECT_URI` must be exactly the callback
+URL registered on the Web OAuth client. Both routes answer 404 when the auth mode
+is `shared`.
+
+**One instance, one writer.** The store assumes exactly one server replica and no
+other process (a laptop CLI, a second worker) sharing the same record. The
+per-caller refresh lock is process-local, so two replicas could refresh one
+caller at the same time. Cross-process locking or compare-and-swap is #181.
+
+**Accepted risks.**
+
+- The refresh token is a long-lived bearer credential. A second use of an old
+  refresh token is accepted (measured), so theft is silent and does not revoke
+  the chain. The trust boundary is the volume file plus the platform-held key.
+  An operator can remove one person's record (see [Removing a person](#removing-a-person)).
+- Losing or replacing the volume, or rotating the key, signs every user out at
+  once. A changed OAuth client ID does the same. That is by design: the record is
+  then unreadable or unusable rather than half-trusted.
+
+**Manual check owed (#167): not yet run.** On a real Railway service with the
+volume attached and App Sleeping on, a record written before a sleep must still
+be read after the wake. Whether volumes and sleeping work together is exactly
+what this check decides; until it is recorded here with its date and result,
+treat the persistence as unverified on Railway.
+
+## Removing a person
+
+Revoking someone in Cloudflare Access stops them reaching the server, but their
+Mindbody token stays on the volume until it is removed. Two steps, in this order:
+
+1. **Cloudflare Access first.** Remove the person from the Access policy, or
+   revoke their session, so they cannot reach `/mcp` or sign in again at
+   `/oauth/start`.
+2. **Then remove the stored token** with the operator script, from inside the
+   service where the volume is mounted:
+
+   ```bash
+   railway ssh --service mindbody-mcp -- bun run scripts/token-store-admin.ts --list
+   railway ssh --service mindbody-mcp -- bun run scripts/token-store-admin.ts person@example.com
+   ```
+
+   `--list` prints one line per stored caller, `email<TAB>expiry`, and never a
+   token or refresh token. The email form removes that person's record, or just
+   their entry when they share one staff login with someone else, and prints
+   whether a record was removed. An email with no record prints
+   `no record found …` and exits 0. The script reads `MINDBODY_TOKEN_STORE_DIR`
+   and `MINDBODY_TOKEN_STORE_KEY` from the service environment exactly as the
+   server does; a wrong key exits non-zero without changing any file.
+
+   A running server notices on its next read: the removed caller is treated as
+   unsigned and gets the sign-in message, with no restart. Run the script while
+   the service is idle (it sleeps after about five minutes without traffic) to
+   respect the one-writer rule above.
+
+Removing the stored token only deletes this server's copy; it does not revoke it
+at Mindbody's identity provider, so the person can still use Mindbody elsewhere.
+Revoking the token itself is a follow-up.
 
 ## Cloudflare Access with Google Workspace
 
@@ -143,4 +227,5 @@ offered, it needs:
   the server blocks its own writes, so callers can only read. In read-write mode
   any caller Cloudflare Access admits can check out and cancel. Per-user
   identity and attribution is a separate investigation.
-- Revoke a person's access in Cloudflare Access (policy or session).
+- Revoke a person's access in Cloudflare Access (policy or session), then remove
+  their stored token (see [Removing a person](#removing-a-person)).

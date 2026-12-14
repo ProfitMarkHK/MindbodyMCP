@@ -1,5 +1,6 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
 import { mindbodyAuth, MindbodyAuthError } from './auth.js';
+import { isPerUserAuthMode } from './authMode.js';
 import { errorMessage } from '../utils/errors.js';
 import { assertMethodAllowed, isReadOnlyMode } from '../readOnly.js';
 import { PAGED_GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
@@ -37,6 +38,18 @@ function isMindbodyErrorBody(value: unknown): value is { Error: { Message?: stri
   return typeof err === 'object' && err !== null;
 }
 
+function headerValue(headers: Record<string, unknown> | undefined, name: string): string {
+  if (!headers) return '';
+  const key = Object.keys(headers).find((entry) => entry.toLowerCase() === name.toLowerCase());
+  const value = key ? headers[key] : undefined;
+  return typeof value === 'string' ? value : '';
+}
+
+function bearerToken(headers: Record<string, unknown> | undefined): string {
+  const header = headerValue(headers, 'authorization');
+  return header.toLowerCase().startsWith('bearer ') ? header.slice('bearer '.length) : '';
+}
+
 async function attachAuthHeaders<C extends AxiosRequestConfig>(config: C): Promise<C> {
   Object.assign(config.headers ?? {}, await mindbodyAuth.getAuthHeaders());
   return config;
@@ -72,8 +85,13 @@ export class MindbodyApiClient implements IMindbodyClient {
   private async retryOnceWithFreshTokenAfter401(error: any): Promise<unknown> {
     if (error.response?.status !== 401 || error.config._retried) throw error;
     error.config._retried = true;
-    mindbodyAuth.resetTokenState();
-    Object.assign(error.config.headers, await mindbodyAuth.getAuthHeaders());
+    if (isPerUserAuthMode()) {
+      const usedAccessToken = bearerToken(error.config.headers);
+      error.config.headers.Authorization = `Bearer ${await mindbodyAuth.renewCallerToken(usedAccessToken)}`;
+    } else {
+      mindbodyAuth.resetTokenState();
+      Object.assign(error.config.headers, await mindbodyAuth.getAuthHeaders());
+    }
     return this.client.request(error.config);
   }
 

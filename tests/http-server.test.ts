@@ -7,7 +7,11 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createAccessJwtVerifier, createHttpServer, gracefulClose, trackConnections, type HttpServerOptions } from '../src/httpServer.js';
-import { currentCacheScope, SOURCE_USER_PRINCIPAL } from '../src/cache/scope.js';
+import { currentCacheScope, sharedLoginScope, SOURCE_USER_PRINCIPAL } from '../src/cache/scope.js';
+import { SimpleCache, runWithCacheScope } from '../src/cache/index.js';
+import { cacheScopeForAuthMode } from '../src/cache/callerScope.js';
+import { InMemoryTokenStore, type StoredMindbodyToken } from '../src/api/tokenStore.js';
+import { currentCaller } from '../src/api/callerContext.js';
 
 const TEAM = 'studio.cloudflareaccess.com';
 const AUD = 'aud-tag-123';
@@ -33,6 +37,7 @@ const mcpHeaders = { 'Content-Type': 'application/json', Accept: 'application/js
 
 describe('Cloudflare Access JWT', () => {
   let verify: ReturnType<typeof createAccessJwtVerifier>;
+  let perUserVerify: ReturnType<typeof createAccessJwtVerifier>;
   let privateKey: CryptoKey;
   let publicKey: CryptoKey;
   let rs384Key: CryptoKey;
@@ -46,6 +51,12 @@ describe('Cloudflare Access JWT', () => {
     rs384Key = trustedRs384Pair.privateKey;
     const jwk384 = { ...(await exportJWK(trustedRs384Pair.publicKey)), alg: 'RS384', kid: 'k384' };
     verify = createAccessJwtVerifier({ teamDomain: TEAM, aud: AUD, keys: createLocalJWKSet({ keys: [jwk, jwk384] }) });
+    perUserVerify = createAccessJwtVerifier({
+      teamDomain: TEAM,
+      aud: AUD,
+      keys: createLocalJWKSet({ keys: [jwk, jwk384] }),
+      perUser: true,
+    });
     sign = (claims = { email: 'sam@studio.example' }, o = {}) => {
       const jwt = new SignJWT(claims)
         .setProtectedHeader({ alg: o.alg ?? 'RS256', kid: o.alg === 'RS384' ? 'k384' : 'k256' })
@@ -65,6 +76,27 @@ describe('Cloudflare Access JWT', () => {
   it('identifies a service token (empty sub, no email) by common_name, not as unauthenticated', async () => {
     expect(await verify(await sign({ common_name: 'ci-bot.access', sub: '' }))).toBe('ci-bot.access');
     expect(await verify(await sign({ sub: '' }))).toBe('cloudflare-access');
+  });
+
+  it('refuses a service token in per-user mode as a headless caller', async () => {
+    const refusal = await perUserVerify(await sign({ common_name: 'ci-bot.access', sub: '' }));
+    expect(refusal).toMatchObject({ refuse: expect.stringContaining('headless callers are not supported') });
+    expect(await perUserVerify(await sign({ email: 'sam@studio.example' }))).toBe('sam@studio.example');
+  });
+
+  it('answers a headless caller with 403 and the headless-caller message in per-user mode', async () => {
+    const perUserSvc = await listen({ verifyAccessJwt: perUserVerify });
+    try {
+      const res = await fetch(`${perUserSvc.base}/mcp`, {
+        method: 'POST',
+        headers: { ...mcpHeaders, 'Cf-Access-Jwt-Assertion': await sign({ common_name: 'ci-bot.access', sub: '' }) },
+        body: jsonRpc('tools/list'),
+      });
+      expect(res.status).toBe(403);
+      expect(await res.text()).toContain('headless callers are not supported');
+    } finally {
+      perUserSvc.stop();
+    }
   });
 
   it('rejects wrong aud, issuer, signer, expired, missing exp, wrong alg and garbage', async () => {
@@ -300,5 +332,117 @@ describe('cache scope per request', () => {
   it('carries the scope chosen for the caller into the tool handler', async () => {
     const seen = await scopeSeenByTool({ cacheScopeFor: (caller) => ({ siteId: '42', principal: `per-user:${caller}` }) });
     expect(seen).toEqual({ siteId: '42', principal: 'per-user:anonymous' });
+  });
+});
+
+describe('cache scope from the caller token', () => {
+  const CALLER = 'alice@example.com';
+  const storedToken: StoredMindbodyToken = {
+    accessToken: 'alice-token',
+    refreshToken: 'alice-refresh',
+    expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    subject: 'mindbody-login-a',
+    siteId: '-99',
+    clientId: 'mindbody-oauth-client-1',
+  };
+
+  function cacheEchoServer(cache: SimpleCache): Server {
+    const server = new Server({ name: 'cache', version: '0.0.0' }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [{ name: 'cache', description: 'cache', inputSchema: { type: 'object', properties: {} } }],
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async () => {
+      const before = cache.get('k');
+      cache.set('k', 'written');
+      return {
+        content: [
+          { type: 'text', text: JSON.stringify({ scope: currentCacheScope(), before, after: cache.get('k') }) },
+        ],
+      };
+    });
+    return server;
+  }
+
+  async function cacheSeenByTool(tokens: InMemoryTokenStore, cache: SimpleCache) {
+    const svc = await listen({
+      verifyAccessJwt: async () => CALLER,
+      cacheScopeFor: cacheScopeForAuthMode('per-user', tokens),
+      createServer: () => cacheEchoServer(cache),
+    });
+    try {
+      const client = new Client({ name: 't', version: '0' });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${svc.base}/mcp`)));
+      const result = await client.callTool({ name: 'cache', arguments: {} });
+      await client.close();
+      return JSON.parse((result.content as Array<{ text: string }>)[0].text) as {
+        scope: { siteId: string; principal: string };
+        before: unknown;
+        after: unknown;
+      };
+    } finally {
+      svc.stop();
+    }
+  }
+
+  it("keys a request's cache by the caller's stored token subject", async () => {
+    const tokens = new InMemoryTokenStore();
+    tokens.set(CALLER, storedToken);
+    const cache = new SimpleCache(5);
+    runWithCacheScope({ siteId: '-99', principal: 'mindbody-login-a' }, () => cache.set('k', 'alice view'));
+
+    const seen = await cacheSeenByTool(tokens, cache);
+
+    expect(seen.scope).toEqual({ siteId: '-99', principal: 'mindbody-login-a' });
+    expect(seen.before).toBe('alice view');
+  });
+
+  it('bypasses the cache when the caller has no stored token', async () => {
+    const tokens = new InMemoryTokenStore();
+    const cache = new SimpleCache(5);
+    runWithCacheScope(sharedLoginScope(), () => cache.set('k', 'shared view'));
+
+    const seen = await cacheSeenByTool(tokens, cache);
+
+    expect(seen.before).toBeNull();
+    expect(seen.after).toBeNull();
+    expect(runWithCacheScope(sharedLoginScope(), () => cache.get('k'))).toBe('shared view');
+  });
+});
+
+describe('caller context per request', () => {
+  function callerEchoServer(): Server {
+    const server = new Server({ name: 'caller', version: '0.0.0' }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [{ name: 'caller', description: 'caller', inputSchema: { type: 'object', properties: {} } }],
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async () => ({
+      content: [{ type: 'text', text: currentCaller()?.caller ?? 'none' }],
+    }));
+    return server;
+  }
+
+  async function callerSeenByTool(opts: Partial<HttpServerOptions>): Promise<string> {
+    const svc = await listen({ createServer: callerEchoServer, ...opts });
+    try {
+      const client = new Client({ name: 't', version: '0' });
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(`${svc.base}/mcp`), {
+          requestInit: { headers: { 'Cf-Access-Jwt-Assertion': 'verified-by-stub' } },
+        })
+      );
+      const result = await client.callTool({ name: 'caller', arguments: {} });
+      await client.close();
+      return (result.content as Array<{ text: string }>)[0].text;
+    } finally {
+      svc.stop();
+    }
+  }
+
+  it('carries the verified caller into the tool handler', async () => {
+    expect(await callerSeenByTool({ verifyAccessJwt: async () => 'sam@studio.example' })).toBe('sam@studio.example');
+  });
+
+  it('names an unauthenticated caller as anonymous', async () => {
+    expect(await callerSeenByTool({ allowUnauthenticated: true })).toBe('anonymous');
   });
 });

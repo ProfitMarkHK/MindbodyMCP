@@ -525,6 +525,13 @@ Get all staff members.
 - `sessionTypeIds` (optional): Staff for session types
 - `locationIds` (optional): Staff at locations
 
+#### `getSignedInStaff`
+Report the staff identity behind the current Mindbody credential. Takes no parameters.
+
+It reads the signed-in login's email from `/connect/userinfo` with the current bearer token (the source login in shared mode, the caller's stored token in per-user mode), then reads `GET /staff/staff` (cached 60 minutes) and matches rows by `Email`, case-insensitively after trimming. In shared mode, Mindbody accepting a v6 `/usertoken/issue` token at `/connect/userinfo` is unverified (only OAuth access tokens were measured); the hosted rollout (#170) checks it.
+
+**Returns:** `{ staffId, firstName, lastName, displayName, email, siteId, userType, matchCount: 1 }` when exactly one row matches; `userType` is omitted when the bearer token is not a decodable JWT. With zero or several matches it returns `{ siteId, userType, matchCount, reason }` and no ID, never a guess. It never returns another staff member's email or name.
+
 #### `getTeacherSchedule`
 Get a teacher's complete schedule.
 
@@ -807,7 +814,7 @@ Before the write-committing live tier, a tester can run the read-only preflight 
 
 ### Required Environment Variables
 
-Set them as 1Password references — in the shell, or in a gitignored references file passed to `op run --env-file` — never as values:
+Set them as 1Password references — in the shell, or in a gitignored references file passed to `op run --env-file` — never as values. In the default shared auth mode all four are required; `MINDBODY_AUTH_MODE=per-user` needs only the API key and site:
 ```
 MINDBODY_API_KEY=op://<vault>/<item>/<api-key-field>
 MINDBODY_SITE_ID=op://<vault>/<item>/<site-id-field>
@@ -831,10 +838,17 @@ MCP_SERVER_VERSION=2.0.0
 # MCP_CORS_ORIGIN=*  # SSE only: Access-Control-Allow-Origin, one origin or *; no Allow-Credentials is sent
 # MCP_DNS_REBINDING_PROTECTION=false  # SSE only: opt out of the Host/Origin check
 MCP_READ_ONLY=  # true/1/false/0; unset = read-only for every site; sandbox launchers set false; --read-only/--no-writes and --allow-writes override
+# MINDBODY_AUTH_MODE=shared  # shared (default) or per-user; per-user needs http + Cloudflare Access and refuses stdio, sse, MCP_ALLOW_UNAUTHENTICATED and headless callers
+# MINDBODY_TOKEN_STORE_DIR=<volume dir>  # per-user only: directory of encrypted per-(site, sub) token records (on the volume)
+# MINDBODY_TOKEN_STORE_KEY=<base64-32-byte-key>  # per-user only: AES-256-GCM key; generate once with openssl rand -base64 32
+# MINDBODY_OAUTH_CLIENT_ID=<web client id>  # OAuth client that issued the stored tokens; a change is a mass sign-out
 ```
 
 ### Read-only mode
 Write tools are hidden and rejected, and only `GET`, `HEAD` and `OPTIONS` reach Mindbody (plus the internal `POST /usertoken/issue` and `/usertoken/renew`), when read-only mode is active. It is on by default for every site, sandbox included; the sandbox launchers (`dev:sandbox`, `launch:sandbox`, sandbox sidecar) set `MCP_READ_ONLY=false` unless it is already set. A direct `tools/call` to a write tool returns an error naming `MCP_READ_ONLY` and the tool before any tool code, request, cache change or pricing-map write, `test` dry runs included. Reads are unchanged. `MCP_READ_ONLY` accepts `true`/`1`/`false`/`0` case-insensitively; any other value refuses startup. `--read-only` (alias `--no-writes`) and `--allow-writes` override it. A flag override logs one stderr line naming the flag, the incoming value and the result. `launch:prod` is read-only even with `MCP_READ_ONLY=false` in the shell; writes need `--allow-writes --confirm-prod-writes`.
+
+### Auth mode
+`MINDBODY_AUTH_MODE=shared` (default) keeps the one source login for the process; `MINDBODY_SOURCE_NAME` and `MINDBODY_SOURCE_PASSWORD` are required. `per-user` resolves the Mindbody credential per request from a token store keyed by the verified caller (`src/api/callerContext.ts`, `src/api/tokenStore.ts`), so those source credentials are not required or read and `/usertoken/issue` is never called. It requires the `http` transport behind Cloudflare Access and refuses `stdio`, `sse`, `MCP_ALLOW_UNAUTHENTICATED`, and headless callers (Access service tokens, identified by `common_name` with no email). In `per-user` mode the store is the encrypted file implementation (`src/api/fileTokenStore.ts`): one AES-256-GCM record per `(site, sub)` under `MINDBODY_TOKEN_STORE_DIR`, keyed by `MINDBODY_TOKEN_STORE_KEY` (base64, exactly 32 bytes). Both settings are required at startup, the directory must be writable, and shared mode never reads them. Keep the directory on the Railway volume so records survive App Sleeping, restarts and deploys; a record that cannot be decrypted or parsed is removed and read as absent, so rotating the key signs everyone out without failing the process. `MINDBODY_OAUTH_CLIENT_ID` names the client that issued the records; a change makes every record miss and is reported as a mass sign-out. Sign-in is served on the HTTP transport at `/oauth/start` and `/oauth/callback` behind Cloudflare Access (`src/api/oauthSignIn.ts`): the caller signs in to Mindbody's staff form for `MINDBODY_SITE_ID`, and the token is stored for their Access identity only after the staff user type and site checks pass. In `per-user` mode the caller's access token is renewed from its refresh token: before a request when it is within 60 s of expiry, and once after a 401 that reports an auth or expiry failure (one refresh, one replay; a second 401 fails the call, and a transient POST failure is still never retried). Renewal for one caller runs under a per-caller lock, so concurrent requests share one refresh; a rotated refresh token is written to the store before the new access token is used; and every refreshed token is re-checked for the site and the staff user type. A refused refresh (`invalid_grant`, revocation, or a failed check) deletes the record and fails with the sign-in message, while a transient failure (5xx, timeout, network) fails the call but keeps the record, so an identity-provider outage never forces a mass sign-in. Shared mode is unchanged. The Web OAuth client's ID, secret and registered callback URL come from `MINDBODY_OAUTH_CLIENT_ID`, `MINDBODY_OAUTH_CLIENT_SECRET` and `MINDBODY_OAUTH_REDIRECT_URI` (all required in per-user mode). Do not deploy it before cache keying. An operator lists stored callers or removes one person's record with `bun run scripts/token-store-admin.ts` (see [Removing a person](docs/RAILWAY.md#removing-a-person)). Any other value refuses startup.
 
 ### Late-cancel windows
 The v6 API does not expose a site's late-cancel windows, so the operator states them. `MINDBODY_LATE_CANCEL_WINDOW_HOURS` is the default. `MINDBODY_LATE_CANCEL_WINDOW_RULES` is an optional JSON array checked first, in order; first match wins.
@@ -871,7 +885,7 @@ Mindbody takes and returns dates and times as the site's local time with no UTC 
 - Static data (locations, staff) cached for 60 minutes
 - Cache clears automatically on write operations, for every site and principal
 - Every entry is keyed by site and by the Mindbody principal whose credential fetched it (`src/cache/scope.ts`). `get`/`set`/`delete` are per principal; `getSiteWide`/`setSiteWide`/`deleteSiteWide` share an entry across principals of one site. Only site configuration is site-wide: the site record, locations, session types and class descriptions. Staff, classes and client data stay per principal until Mindbody is shown to give every staff member the same answer.
-- The scope defaults to `MINDBODY_SITE_ID` and the source user (`sharedLoginScope`). STDIO uses that default. Each HTTP request runs in `runWithCacheScope` with the scope `cacheScopeFor(caller)` picks for the verified caller (`src/httpServer.ts`), and each SSE message runs in the shared-login scope. `cacheScopeFor` defaults to the shared login for every caller, since every caller acts as the studio's one Mindbody login; per-user tokens will map a caller to their own principal there.
+- The scope defaults to `MINDBODY_SITE_ID` and the source user (`sharedLoginScope`). STDIO uses that default. Each HTTP request runs in the cache scope chosen for the verified caller (`src/httpServer.ts`), and each SSE message runs in the shared-login scope. In shared auth mode every caller keeps the shared login principal. In per-user mode the principal is the `sub` claim of the caller's stored Mindbody token, keyed with that token's site (`src/cache/callerScope.ts`): two callers signed in with the same Mindbody login share entries, a refreshed access token keeps them, and a caller with no stored token runs with the cache bypassed (`runWithoutCache`), so nothing is read or written for them.
 
 ## Troubleshooting
 

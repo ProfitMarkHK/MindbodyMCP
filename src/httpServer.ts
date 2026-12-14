@@ -2,11 +2,32 @@ import http from 'node:http';
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { runWithCacheScope, sharedLoginScope, type CacheScope } from './cache/scope.js';
+import { runWithCacheScopeOrBypass, sharedLoginScope, type CacheScope } from './cache/scope.js';
+import { runWithCaller, type CallerRenewal } from './api/callerContext.js';
+import { callerTokenStore, type TokenStore } from './api/tokenStore.js';
+import { SIGN_IN_CALLBACK_PATH, SIGN_IN_PATH } from './api/authMode.js';
+import type { OAuthSignIn, SignInPage } from './api/oauthSignIn.js';
 
-export type AccessJwtVerifier = (jwt: string | undefined) => Promise<string | undefined>;
+export interface AccessRefusal {
+  refuse: string;
+}
 
-export function createAccessJwtVerifier(opts: { teamDomain: string; aud: string; keys?: JWTVerifyGetKey }): AccessJwtVerifier {
+export type AccessJwtVerifier = (jwt: string | undefined) => Promise<string | AccessRefusal | undefined>;
+
+function accessEmail(payload: Record<string, unknown>): string | undefined {
+  return typeof payload.email === 'string' && payload.email.trim() !== '' ? payload.email : undefined;
+}
+
+function callerIdFromClaims(payload: Record<string, unknown>): string {
+  return String(payload.email || payload.common_name || payload.sub || 'cloudflare-access');
+}
+
+export function createAccessJwtVerifier(opts: {
+  teamDomain: string;
+  aud: string;
+  keys?: JWTVerifyGetKey;
+  perUser?: boolean;
+}): AccessJwtVerifier {
   const issuer = `https://${opts.teamDomain}`;
   const keys = opts.keys ?? createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`));
   return async (jwt) => {
@@ -18,7 +39,13 @@ export function createAccessJwtVerifier(opts: { teamDomain: string; aud: string;
         algorithms: ['RS256'],
         requiredClaims: ['exp'],
       });
-      return String(payload.email || payload.common_name || payload.sub || 'cloudflare-access');
+      const email = accessEmail(payload);
+      if (opts.perUser && !email) {
+        return {
+          refuse: `Service tokens and other headless callers are not supported in per-user mode; sign in from a browser at ${SIGN_IN_PATH}`,
+        };
+      }
+      return callerIdFromClaims(payload);
     } catch (error) {
       console.error(`[mcp] Access JWT rejected: ${(error as { code?: string }).code ?? (error as Error).name}`);
       return undefined;
@@ -34,7 +61,10 @@ export interface HttpServerOptions {
   allowUnauthenticated?: boolean;
   allowedHosts?: string[];
   version?: string;
-  cacheScopeFor?: (caller: string) => CacheScope;
+  cacheScopeFor?: (caller: string) => CacheScope | undefined;
+  tokenStore?: TokenStore;
+  renewal?: CallerRenewal;
+  signIn?: OAuthSignIn;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -73,9 +103,15 @@ async function requireCaller(
   if (!verifyAccessJwt) return 'anonymous';
   const header = req.headers['cf-access-jwt-assertion'];
   const verified = await verifyAccessJwt(Array.isArray(header) ? header[0] : header);
-  if (verified !== undefined) return verified;
-  json(res, 401, { error: 'Unauthorized' });
-  return undefined;
+  if (verified === undefined) {
+    json(res, 401, { error: 'Unauthorized' });
+    return undefined;
+  }
+  if (typeof verified !== 'string') {
+    json(res, 403, { error: verified.refuse });
+    return undefined;
+  }
+  return verified;
 }
 
 async function handleMcpRequest(
@@ -92,20 +128,54 @@ async function handleMcpRequest(
     void server?.close();
   });
   try {
-    const scope = (opts.cacheScopeFor ?? sharedLoginScope)(who);
+    const scope = opts.cacheScopeFor ? opts.cacheScopeFor(who) : sharedLoginScope();
+    const tokens = opts.tokenStore ?? callerTokenStore;
     server = opts.createServer();
     transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     const connected = { server, transport };
-    await runWithCacheScope(scope, async () => {
-      await connected.server.connect(connected.transport);
-      await connected.transport.handleRequest(req, res);
-    });
+    await runWithCaller({ caller: who, tokens, renewal: opts.renewal }, () =>
+      runWithCacheScopeOrBypass(scope, async () => {
+        await connected.server.connect(connected.transport);
+        await connected.transport.handleRequest(req, res);
+      })
+    );
   } catch (error) {
     console.error('[mcp] request failed:', error);
     if (!res.headersSent) {
       json(res, 500, { jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null });
     }
   }
+}
+
+async function handleSignInRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  signIn: OAuthSignIn,
+  who: string,
+  path: string
+): Promise<void> {
+  if (req.method !== 'GET') {
+    json(res, 405, { error: 'Method Not Allowed' }, { Allow: 'GET' });
+    return;
+  }
+  if (path === SIGN_IN_PATH) {
+    console.error(`[auth] sign-in started client=${who}`);
+    res.writeHead(302, { Location: signIn.start(who), 'Cache-Control': 'no-store' });
+    res.end();
+    return;
+  }
+  const params = new URL(req.url ?? '/', 'http://localhost').searchParams;
+  let answer: SignInPage;
+  try {
+    answer = await signIn.callback(who, params);
+  } catch {
+    console.error(`[auth] sign-in request failed client=${who}`);
+    json(res, 500, { error: 'Internal server error' });
+    return;
+  }
+  console.error(`[auth] sign-in callback client=${who} status=${answer.status}`);
+  res.writeHead(answer.status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(answer.html);
 }
 
 export function createHttpServer(opts: HttpServerOptions): http.Server {
@@ -128,6 +198,15 @@ export function createHttpServer(opts: HttpServerOptions): http.Server {
     }
 
     if (rejectInvalidHost(req, res, opts)) return;
+
+    const signIn = opts.signIn;
+    if (path === SIGN_IN_PATH || path === SIGN_IN_CALLBACK_PATH) {
+      if (!signIn) return json(res, 404, { error: 'Not Found' });
+      const who = await requireCaller(req, res, verifyAccessJwt);
+      if (who === undefined) return;
+      await handleSignInRequest(req, res, signIn, who, path);
+      return;
+    }
 
     if (path !== '/mcp') return json(res, 404, { error: 'Not Found' });
 
@@ -177,7 +256,8 @@ export async function startHttpServer(opts: HttpServerOptions): Promise<http.Ser
     httpServer.listen(opts.port, opts.host, () => resolve());
   });
   console.error(`Mindbody MCP Server (HTTP) listening on ${opts.host}:${opts.port}`);
-  console.error(`MCP endpoint: /mcp   Health check: /health   Auth: ${opts.verifyAccessJwt ? 'Cloudflare Access JWT' : 'NONE (loopback only)'}`);
+  const signInRoute = opts.signIn ? `   Sign-in: ${SIGN_IN_PATH}` : '';
+  console.error(`MCP endpoint: /mcp   Health check: /health   Auth: ${opts.verifyAccessJwt ? 'Cloudflare Access JWT' : 'NONE (loopback only)'}${signInRoute}`);
 
   const shutdown = (signal: string) => {
     console.error(`Shutting down HTTP server (${signal}), draining in-flight requests...`);

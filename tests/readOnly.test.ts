@@ -140,12 +140,13 @@ describe("tool classification", () => {
 });
 
 describe("outbound method guard", () => {
-  it("allows reads and the two internal auth writes, and nothing else", () => {
+  it("allows reads and the internal auth writes, and nothing else", () => {
     expect(isAllowedInReadOnly("GET", "/class/classes")).toBe(true);
     expect(isAllowedInReadOnly("HEAD", "/class/classes")).toBe(true);
     expect(isAllowedInReadOnly("OPTIONS", "/class/classes")).toBe(true);
     expect(isAllowedInReadOnly("POST", "/usertoken/issue")).toBe(true);
     expect(isAllowedInReadOnly("POST", "https://api.mindbodyonline.com/public/v6/usertoken/renew?x=1")).toBe(true);
+    expect(isAllowedInReadOnly("POST", "https://signin.mindbodyonline.com/connect/token")).toBe(true);
     expect(isAllowedInReadOnly("POST", "/sale/checkoutshoppingcart")).toBe(false);
     expect(isAllowedInReadOnly("PUT", "/client/updateclient")).toBe(false);
     expect(isAllowedInReadOnly("PATCH", "/client/updateclient")).toBe(false);
@@ -153,6 +154,7 @@ describe("outbound method guard", () => {
     expect(isAllowedInReadOnly("TRACE", "/class/classes")).toBe(false);
     expect(isAllowedInReadOnly("PUT", "/usertoken/issue")).toBe(false);
     expect(isAllowedInReadOnly("POST", "/usertoken/issued")).toBe(false);
+    expect(isAllowedInReadOnly("POST", "/connect/token/other")).toBe(false);
   });
 
   it("normalises case, trailing slashes and query strings", () => {
@@ -188,12 +190,14 @@ describe("outbound method guard", () => {
 
     await instance.post("/usertoken/issue", {});
     await instance.post("/usertoken/renew", {});
+    await instance.post("https://signin.mindbodyonline.com/connect/token", {});
     await instance.get("/class/classes");
     await instance.head("/class/classes");
     await instance.options("/class/classes");
     expect(sent).toEqual([
       "POST /usertoken/issue",
       "POST /usertoken/renew",
+      "POST https://signin.mindbodyonline.com/connect/token",
       "GET /class/classes",
       "HEAD /class/classes",
       "OPTIONS /class/classes",

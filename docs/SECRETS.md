@@ -102,7 +102,10 @@ MINDBODY_API_KEY=op://<vault>/<prod-item-name>/API_KEY
 MINDBODY_SITE_ID=op://<vault>/<prod-item-name>/SITE_ID
 MINDBODY_SOURCE_NAME=op://<vault>/<prod-item-name>/SOURCE_NAME
 MINDBODY_SOURCE_PASSWORD=op://<vault>/<prod-item-name>/SOURCE_PASSWORD
+MINDBODY_TOKEN_STORE_KEY=op://<vault>/<prod-item-name>/TOKEN_STORE_KEY
 ```
+
+With `MINDBODY_AUTH_MODE=per-user` the server never reads the two source credentials or calls `/usertoken/issue`, so a ref file needs only `MINDBODY_API_KEY` and `MINDBODY_SITE_ID`. Each caller's Mindbody token belongs to the server's token store, never to a ref file. A local per-user run also needs `MINDBODY_TOKEN_STORE_DIR` (a local directory) and `MINDBODY_TOKEN_STORE_KEY`; the key line above is only for such a run. On Railway the directory is on the volume and the key is a platform variable.
 
 The sandbox template uses `op://<vault>/<sandbox-item>/<FIELD>` placeholders
 and omits `MINDBODY_SITE_ID`: `scripts/dev-sandbox.ts` pins the site to `-99`
@@ -277,8 +280,10 @@ exit `0` is a pass or `SKIP_LIVE_E2E`, and any other code came from the tier.
 Hosted deployments must contain **zero secret-fetch logic**. Railway service
 variables or Azure Key Vault references inject plain `MINDBODY_*` variables;
 `src/index.ts` reads `process.env` and never branches on platform. The Docker
-image copies only `src` and `tsconfig.json`, so neither `op` nor these scripts
-are shipped.
+image copies `src`, `tsconfig.json` and the one operator script
+`scripts/token-store-admin.ts` (for [removing a person's stored token on
+Railway](RAILWAY.md#removing-a-person)); neither `op` nor any other script here
+is shipped.
 
 ```bash
 MCP_TRANSPORT=http MCP_PORT=3000 bun run start:platform
@@ -318,5 +323,20 @@ AZURE_KEYVAULT=my-vault bun run scripts/seed-platform-secrets.ts azure productio
 3. Re-run the seed tool for each hosted environment so Railway service variables
    or Azure Key Vault secrets pick up the new values. Restart the deployments.
 4. Revoke the old SAT.
+
+The per-user token store key (`MINDBODY_TOKEN_STORE_KEY`) rotates separately: a
+new key makes every stored record unreadable, so each caller signs in again.
+Unreadable records are removed as they are read; delete the token store directory
+to clear them at once. Losing or replacing the volume does the same. To remove one
+person without rotating the key, run `bun run scripts/token-store-admin.ts <email>`
+where the store lives (see [Removing a person](RAILWAY.md#removing-a-person)).
+
+Per-user sign-in also reads the Web OAuth client's secret
+(`MINDBODY_OAUTH_CLIENT_SECRET`) and its registered callback URL
+(`MINDBODY_OAUTH_REDIRECT_URI`) as platform variables beside
+`MINDBODY_OAUTH_CLIENT_ID`. The secret is sent only to Mindbody's token
+endpoint; no log line or sign-in page contains the secret, the authorization
+code, a token or the state value. Rotating it means signing in again, and the
+callback URL must also be updated on the client in the developer portal.
 
 No command prints a token.

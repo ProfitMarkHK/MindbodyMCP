@@ -12,6 +12,7 @@ import dotenv from 'dotenv';
 import http from 'http';
 import https from 'https';
 import fs from 'fs';
+import { fileURLToPath } from 'node:url';
 
 dotenv.config();
 
@@ -26,9 +27,16 @@ import {
   resolveReadOnlyMode,
 } from './readOnly.js';
 import { installReadOnlyGuards } from './api/readOnlyTransport.js';
+import { assertCallerCredential } from './api/auth.js';
+import { assertAuthModeCombinations, currentAuthMode, isPerUserAuthMode, type AuthMode } from './api/authMode.js';
+import { EncryptedFileTokenStore, tokenStoreSettingsForAuthMode } from './api/fileTokenStore.js';
+import { OAuthSignIn, resolveOAuthSignInSettings } from './api/oauthSignIn.js';
+import { CallerTokenRenewal } from './api/tokenRenewal.js';
+import type { TokenStore } from './api/tokenStore.js';
 import { resolveSseAuthToken } from './sseAuth.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings, type DnsRebindingSettings } from './sseServer.js';
 import { startHttpServer, createAccessJwtVerifier } from './httpServer.js';
+import { cacheScopeForAuthMode } from './cache/callerScope.js';
 import {
   getClassesTool,
   getClassDescriptionsTool,
@@ -79,6 +87,7 @@ import {
   getStaffTool,
   getActivationCodeTool,
 } from './tools/siteManagement.js';
+import { getSignedInStaffTool } from './tools/staffIdentity.js';
 import {
   getStaffAppointmentsTool,
   addAppointmentTool,
@@ -129,6 +138,11 @@ Transports:
   http   Streamable HTTP at /mcp, guarded by a Cloudflare Access JWT
          (CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD).
 
+Auth mode:
+  MINDBODY_AUTH_MODE=shared (default) or per-user. per-user requires the http
+  transport behind Cloudflare Access and serves no caller without a stored
+  Mindbody token. Sign-in is served at /oauth/start and /oauth/callback.
+
 See README.md for full setup and tool documentation.`;
 
 function isHelpRequested(): boolean {
@@ -143,9 +157,19 @@ if (isHelpRequested()) {
 const requiredEnvVars = [
   'MINDBODY_API_KEY',
   'MINDBODY_SITE_ID',
-  'MINDBODY_SOURCE_NAME',
-  'MINDBODY_SOURCE_PASSWORD'
 ];
+
+let authMode: AuthMode;
+try {
+  authMode = currentAuthMode();
+} catch (error) {
+  console.error(errorMessage(error));
+  process.exit(1);
+}
+
+if (authMode === 'shared') {
+  requiredEnvVars.push('MINDBODY_SOURCE_NAME', 'MINDBODY_SOURCE_PASSWORD');
+}
 
 for (const envVar of requiredEnvVars) {
   if (!process.env[envVar]) {
@@ -170,7 +194,7 @@ configureReadOnlyMode(readOnlyDecision);
 installReadOnlyGuards();
 console.error(describeReadOnlyMode(readOnlyDecision));
 
-const listToolsHandler = async (): Promise<ListToolsResult> => {
+export const listToolsHandler = async (): Promise<ListToolsResult> => {
   return {
     tools: decorateTools([
       {
@@ -199,6 +223,12 @@ const listToolsHandler = async (): Promise<ListToolsResult> => {
             startDateTime: { type: 'string', description: 'Start date/time in ISO format; required for sessionTypeId/locationId to narrow' },
           },
         },
+      },
+      {
+        name: 'getSignedInStaff',
+        description:
+          'Report the staff identity behind the current Mindbody credential. Reads the login email from /connect/userinfo, then matches it case-insensitively against GET /staff/staff (cached 60 minutes). Returns staffId, firstName, lastName, displayName, email, userType and siteId only when exactly one staff member matches; userType comes from the bearer token and is omitted when it is not a decodable JWT. With none or several matches it returns matchCount and a reason and no ID. Never returns another staff member\'s details. Read-only, works in shared and per-user auth mode.',
+        inputSchema: { type: 'object', properties: {} },
       },
       
       {
@@ -1418,6 +1448,10 @@ const siteToolHandlers: Record<string, ToolHandler> = {
     );
     return { content: [{ type: 'text', text: JSON.stringify(staffResult, null, 2) }] };
   },
+  getSignedInStaff: async () => {
+    const identityResult = await getSignedInStaffTool();
+    return { content: [{ type: 'text', text: JSON.stringify(identityResult, null, 2) }] };
+  },
   getSites: async (args) => {
     const sitesResult = await getSitesTool(args.siteId as string | undefined);
     return { content: [{ type: 'text', text: JSON.stringify(sitesResult, null, 2) }] };
@@ -1609,10 +1643,11 @@ const toolHandlers: Record<string, ToolHandler> = {
   ...enrollmentToolHandlers,
 };
 
-const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult> => {
+export const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult> => {
   const { name, arguments: args } = request.params;
 
   try {
+    assertCallerCredential();
     assertToolAllowed(name);
     const handler = toolHandlers[name];
     if (!handler) return unknownToolResult(name);
@@ -1788,7 +1823,12 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
   process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
 }
 
-async function startHttp(config: { port?: number, host?: string }) {
+async function startHttp(
+  config: { port?: number, host?: string },
+  tokenStore?: TokenStore,
+  signIn?: OAuthSignIn,
+  renewal?: CallerTokenRenewal
+) {
   const env = process.env;
   const parseList = (value: string | undefined) =>
     value?.split(',').map((s) => s.trim()).filter(Boolean);
@@ -1802,11 +1842,15 @@ async function startHttp(config: { port?: number, host?: string }) {
       port: config.port || 3000,
       host: config.host || (allowUnauthenticated ? '127.0.0.1' : '0.0.0.0'),
       verifyAccessJwt: env.CF_ACCESS_TEAM_DOMAIN && env.CF_ACCESS_AUD
-        ? createAccessJwtVerifier({ teamDomain: env.CF_ACCESS_TEAM_DOMAIN, aud: env.CF_ACCESS_AUD })
+        ? createAccessJwtVerifier({ teamDomain: env.CF_ACCESS_TEAM_DOMAIN, aud: env.CF_ACCESS_AUD, perUser: isPerUserAuthMode() })
         : undefined,
       allowUnauthenticated,
       allowedHosts: parseList(env.MCP_ALLOWED_HOSTS),
       version: env.MCP_SERVER_VERSION || '2.0.0',
+      cacheScopeFor: cacheScopeForAuthMode(authMode, tokenStore),
+      tokenStore,
+      renewal,
+      signIn,
     });
   } catch (error) {
     console.error(errorMessage(error));
@@ -1828,14 +1872,51 @@ async function startStdioServer() {
   console.error('Mindbody MCP Server v2.0 started (STDIO) - Complete yoga studio management');
 }
 
+function resolveCallerTokenStore(): EncryptedFileTokenStore | undefined {
+  const settings = tokenStoreSettingsForAuthMode(currentAuthMode());
+  return settings ? new EncryptedFileTokenStore(settings) : undefined;
+}
+
+function resolvePerUserAuth(
+  mode: AuthMode,
+  tokens: TokenStore | undefined
+): { signIn?: OAuthSignIn; renewal?: CallerTokenRenewal } {
+  if (mode !== 'per-user') return {};
+  if (!tokens) throw new Error('per-user sign-in needs the caller token store');
+  const settings = resolveOAuthSignInSettings(process.env, tokens);
+  return { signIn: new OAuthSignIn(settings), renewal: new CallerTokenRenewal(settings) };
+}
+
 async function main() {
   const config = parseArgs();
-  
+
+  try {
+    assertAuthModeCombinations({
+      mode: currentAuthMode(),
+      transport: config.transport,
+      allowUnauthenticated: process.env.MCP_ALLOW_UNAUTHENTICATED?.toLowerCase() === 'true',
+    });
+  } catch (error) {
+    console.error(errorMessage(error));
+    process.exit(1);
+  }
+
+  let callerTokens: EncryptedFileTokenStore | undefined;
+  let signIn: OAuthSignIn | undefined;
+  let renewal: CallerTokenRenewal | undefined;
+  try {
+    callerTokens = resolveCallerTokenStore();
+    ({ signIn, renewal } = resolvePerUserAuth(authMode, callerTokens));
+  } catch (error) {
+    console.error(errorMessage(error));
+    process.exit(1);
+  }
+
   console.error('Starting Mindbody MCP Server v2.0');
   console.error(`Transport: ${config.transport.toUpperCase()}`);
   
   if (config.transport === 'http') {
-    await startHttp(config);
+    await startHttp(config, callerTokens, signIn, renewal);
   } else if (config.transport === 'sse') {
     await startSSEServer(config);
   } else {
@@ -1843,7 +1924,13 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error('Fatal error:', error);
-  process.exit(1);
-});
+const isMainEntry =
+  (import.meta as ImportMeta & { main?: boolean }).main ??
+  process.argv[1] === fileURLToPath(import.meta.url);
+
+if (isMainEntry) {
+  main().catch((error) => {
+    console.error('Fatal error:', error);
+    process.exit(1);
+  });
+}

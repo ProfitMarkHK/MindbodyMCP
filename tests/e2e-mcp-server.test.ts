@@ -43,6 +43,7 @@ function cancellationFixture(id: number): Record<string, unknown> {
 const EXPECTED_TOOL_NAMES = [
   'getTeacherSchedule',
   'getStaff',
+  'getSignedInStaff',
   'getClasses',
   'getClassDescriptions',
   'getClassSchedules',

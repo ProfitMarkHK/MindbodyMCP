@@ -1,10 +1,15 @@
 import axios from 'axios';
 import { errorMessage } from '../utils/errors.js';
+import { isPerUserAuthMode } from './authMode.js';
+import { MindbodyAuthError, signInRequired } from './authError.js';
+import { currentCaller } from './callerContext.js';
+import { EXPIRY_MARGIN_MS } from './tokenRenewal.js';
+
+export { MindbodyAuthError };
 
 type IsoInstant = string;
 
 const FALLBACK_TOKEN_LIFETIME_MS = 23 * 60 * 60 * 1000;
-const EXPIRY_SAFETY_MARGIN_MS = 60_000;
 
 interface TokenResponse {
   TokenType: string;
@@ -17,15 +22,6 @@ interface UserToken {
   expiresAt: Date;
 }
 
-export class MindbodyAuthError extends Error {
-  readonly isAuthError = true;
-
-  constructor(message: string) {
-    super(message);
-    this.name = 'MindbodyAuthError';
-  }
-}
-
 function siteIdHeader(): Record<string, string> {
   const siteId = process.env.MINDBODY_SITE_ID?.trim();
   return siteId ? { SiteId: siteId } : {};
@@ -33,7 +29,13 @@ function siteIdHeader(): Record<string, string> {
 
 function tokenExpiry(expires: IsoInstant | undefined): Date {
   if (!expires) return new Date(Date.now() + FALLBACK_TOKEN_LIFETIME_MS);
-  return new Date(new Date(expires).getTime() - EXPIRY_SAFETY_MARGIN_MS);
+  return new Date(new Date(expires).getTime() - EXPIRY_MARGIN_MS);
+}
+
+export function assertCallerCredential(): void {
+  if (!isPerUserAuthMode()) return;
+  const context = currentCaller();
+  if (!context || !context.tokens.get(context.caller)) throw signInRequired(context?.caller);
 }
 
 function tokenErrorMessage(error: unknown): string {
@@ -58,7 +60,28 @@ class MindbodyAuth {
     return !!(process.env.MINDBODY_SOURCE_NAME && process.env.MINDBODY_SOURCE_PASSWORD);
   }
 
+  private async callerToken(): Promise<string> {
+    const context = currentCaller();
+    if (!context) throw signInRequired(undefined);
+    const token = context.tokens.get(context.caller);
+    if (!token) throw signInRequired(context.caller);
+    return context.renewal ? context.renewal.accessToken(context.caller) : token.accessToken;
+  }
+
+  async renewCallerToken(usedAccessToken: string): Promise<string> {
+    const context = currentCaller();
+    if (!context) throw signInRequired(undefined);
+    if (!context.renewal) {
+      const token = context.tokens.get(context.caller);
+      if (!token) throw signInRequired(context.caller);
+      return token.accessToken;
+    }
+    return context.renewal.afterUnauthorized(context.caller, usedAccessToken);
+  }
+
   async getUserToken(): Promise<string> {
+    if (isPerUserAuthMode()) return this.callerToken();
+
     if (!this.hasSourceCredentials()) {
       throw new MindbodyAuthError(
         'MINDBODY_SOURCE_NAME and MINDBODY_SOURCE_PASSWORD must be set; refusing to call Mindbody without a user token'
