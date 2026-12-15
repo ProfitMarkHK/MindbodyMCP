@@ -35,7 +35,6 @@ export type TokenCheckResult = { subject: string } | { failures: TokenCheck[] };
 interface PendingSignIn {
   accessEmail: string;
   verifier: string;
-  nonce: string;
   createdAt: number;
 }
 
@@ -154,9 +153,8 @@ export class OAuthSignIn {
     this.prune();
     const state = randomValue();
     const verifier = randomValue();
-    const nonce = randomValue();
-    this.pending.set(state, { accessEmail: caller, verifier, nonce, createdAt: this.settings.now() });
-    return this.authorizeUrl(state, verifier, nonce);
+    this.pending.set(state, { accessEmail: caller, verifier, createdAt: this.settings.now() });
+    return this.authorizeUrl(state, verifier);
   }
 
   async callback(caller: string, params: URLSearchParams): Promise<SignInPage> {
@@ -181,7 +179,7 @@ export class OAuthSignIn {
     return page(200, 'Mindbody sign-in complete', 'Your staff token is stored. You can return to your MCP client.');
   }
 
-  private authorizeUrl(state: string, verifier: string, nonce: string): string {
+  private authorizeUrl(state: string, verifier: string): string {
     const url = new URL(`${this.settings.identityUrl}/connect/authorize`);
     const query = url.searchParams;
     query.set('client_id', this.settings.clientId);
@@ -190,7 +188,6 @@ export class OAuthSignIn {
     query.set('response_mode', 'query');
     query.set('scope', SIGN_IN_SCOPE);
     query.set('state', state);
-    query.set('nonce', nonce);
     query.set('code_challenge', pkceChallenge(verifier));
     query.set('code_challenge_method', 'S256');
     query.set('staff', 'true');
