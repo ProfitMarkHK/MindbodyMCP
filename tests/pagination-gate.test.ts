@@ -32,7 +32,7 @@ function listFiles(dir: string, keep: (name: string) => boolean): string[] {
 const CODE_FILE = /\.(?:ts|tsx|js|mjs|cjs)$/;
 const EXEMPT_SCRIPTS = new Set(["scripts/update-spec.ts", "scripts/mb-auth-check.ts", "scripts/oauth-probe.ts"]);
 const isExempt = (rel: string) => rel.startsWith("src/api/") || EXEMPT_SCRIPTS.has(rel);
-const NETWORK_CALL = /\baxios\b|\bfetch\s*\(/;
+const NETWORK_CALL = /\baxios\b|\bfetch\s*\(|\b(?:import|require)\s*\(\s*(['"`])(?:undici|node-fetch|got|(?:node:)?https?)\1/;
 const AXIOS_NAMED_IMPORT = /\bimport\s+(type\s+)?\{([^}]*)\}\s*from\s*(['"])axios\3\s*;?/g;
 const LOOPBACK_HEALTH_CALL =
   /\b(?:fetch|axios(?:\.(?:get|head|request))?)\s*\(\s*(['"`])https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/health\1\s*(?=[,)])/g;
@@ -189,6 +189,20 @@ describe("Gate 13: no network client outside the transport", () => {
     for (const text of ok) expect(codeNetworkOffenders("src/tools/x.ts", text), text).toEqual([]);
     for (const text of refused) expect(codeNetworkOffenders("src/tools/x.ts", text), text).toHaveLength(1);
     expect(codeNetworkOffenders("src/tools/x.ts", "const a = 1;\nimport { create } from 'axios';")[0]).toStartWith("src/tools/x.ts:2 ");
+  });
+
+  countedCheck("refuses a dynamic import or require of another HTTP client, which lint's import rules do not see", () => {
+    const refused = [
+      "const { request } = await import('undici');",
+      'const https = await import("node:https");',
+      "const http = require('http');",
+      "const fetchLike = require(`node-fetch`);",
+      "const got = await import('got');",
+    ];
+    const ok = ["const fs = await import('node:fs');", "const h = require('./https-helpers');", "const g = await import('gotcha');"];
+    for (const text of refused) expect(codeNetworkOffenders("src/tools/x.ts", text), text).toHaveLength(1);
+    for (const text of ok) expect(codeNetworkOffenders("src/tools/x.ts", text), text).toEqual([]);
+    expect(codeNetworkOffenders("src/api/x.ts", refused[0])).toEqual([]);
   });
 
   for (const fixture of ["escape-fetch-mindbody.ts", "escape-fetch-dynamic.ts"]) {

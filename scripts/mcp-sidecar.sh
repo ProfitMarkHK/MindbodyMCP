@@ -141,7 +141,7 @@ if [ "$STOP" = "true" ]; then
   for pid in $targets; do
     kill_tree "$pid"
   done
-  echo "Stopped sidecar (pid $(echo $targets | tr ' ' ',')) on port $PORT."
+  echo "Stopped sidecar (pid $(echo "$targets" | xargs | tr ' ' ',')) on port $PORT."
   exit 0
 fi
 
@@ -152,7 +152,7 @@ if healthy; then
     if is_this_profiles_sidecar_by_command_line "$owner"; then ours="true"; else ours="false"; break; fi
   done
   if [ "$ours" != "true" ]; then
-    echo "Something answers on 127.0.0.1:$PORT but it cannot be confirmed as a sidecar for profile $PROFILE (pid $(echo ${owners:-unknown}))." >&2
+    echo "Something answers on 127.0.0.1:$PORT but it cannot be confirmed as a sidecar for profile $PROFILE (pid $(echo "${owners:-unknown}" | xargs))." >&2
     echo "Not using it. Free the port, or pass --port. Confirming a sidecar needs lsof and ps -o." >&2
     exit 1
   fi
@@ -167,7 +167,7 @@ fi
 
 stale="$(port_owner_pid)"
 if [ -n "${stale:-}" ]; then
-  echo "Port $PORT is held by pid $(echo $stale) but /health does not answer." >&2
+  echo "Port $PORT is held by pid $(echo "$stale" | xargs) but /health does not answer." >&2
   echo "Stop it first: $STOP_CMD" >&2
   exit 1
 fi

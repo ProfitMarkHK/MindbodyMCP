@@ -123,7 +123,7 @@ else
   fi
 fi
 
-GATE13_MIN_CHECKS=17
+GATE13_MIN_CHECKS=18
 echo
 echo "=== Gate 13: mandatory pagination (derived from Gate 1's bun test run) ==="
 PAGINATION_RESULT=$(grep -E '^GATE13_PAGINATION_CHECKS passed=[0-9]+ total=[0-9]+$' "$TEST_LOG" | tail -1)
