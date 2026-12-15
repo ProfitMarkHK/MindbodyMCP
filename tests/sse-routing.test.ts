@@ -415,6 +415,7 @@ describe('SSE round trip (issue #42) against the real server and the Mindbody st
       }
     }, 30_000);
   }
+
   it('read-only mode keeps SSE message POSTs working: reads answer, write tools are absent and refused', async () => {
     const port = await freePort();
     const proc = Bun.spawn(

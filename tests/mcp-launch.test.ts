@@ -332,7 +332,7 @@ describe("--run dev scripts", () => {
 });
 
 describe("read-only launch defaults", () => {
-  it("is off for sandbox and on for prod unless a flag says otherwise", () => {
+  it("sandbox passes MCP_READ_ONLY through (default false); prod is read-only unless writes are explicitly confirmed", () => {
     expect(readOnlyEnvForLaunch("sandbox", {})).toBe("false");
     expect(readOnlyEnvForLaunch("sandbox", { MCP_READ_ONLY: "" })).toBe("false");
     for (const value of ["true", "TRUE", "1", "false", "0", "yes"]) {
@@ -357,6 +357,7 @@ describe("read-only launch defaults", () => {
       /cannot be combined/
     );
     expect(parseLaunchArgs(["sandbox", "--allow-writes"])).toEqual({ profile: "sandbox", allowWrites: true });
+    expect(() => parseLaunchArgs(["sandbox", "--allow-writes", "--confirm-prod-writes"])).toThrow(/prod only/);
     expect(parseLaunchArgs(["sandbox", "--run", "scripts/oauth-probe.ts", "--read-only"]).run?.args).toEqual([
       "--read-only",
     ]);

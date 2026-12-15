@@ -159,6 +159,9 @@ export function parseLaunchArgs(argv: string[]): LaunchArgs {
     ...head.filter((arg) => !READ_ONLY_FLAGS.has(arg) && arg !== ALLOW_WRITES_FLAG && arg !== CONFIRM_PROD_WRITES_FLAG),
     ...tail,
   ];
+  if (confirmProdWrites && profile !== "prod") {
+    throw new Error(`${CONFIRM_PROD_WRITES_FLAG} is for prod only`);
+  }
   if (profile === "prod" && allowWrites && !confirmProdWrites) {
     throw new Error(`${ALLOW_WRITES_FLAG} requires ${CONFIRM_PROD_WRITES_FLAG}`);
   }
