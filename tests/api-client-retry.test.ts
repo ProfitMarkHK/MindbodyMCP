@@ -1,7 +1,8 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { createServer as createTcpServer, type Server as TcpServer } from "node:net";
 import { MindbodyApiClient } from "../src/api/client.js";
 import { mindbodyAuth } from "../src/api/auth.js";
+import { MAX_BACKOFFS, nextStep, type RequestFailure, type RetryStep } from "../src/api/retryPolicy.js";
 
 const SAVED_ENV = {
   MINDBODY_API_KEY: process.env.MINDBODY_API_KEY,
@@ -80,7 +81,7 @@ describe("MindbodyApiClient.request — GET retry is unchanged", () => {
   });
 });
 
-describe("MindbodyApiClient.request — a POST is never blindly replayed (it may already have applied; v6 has no idempotency key)", () => {
+describe("MindbodyApiClient.request — a POST is replayed only once and only after a 401 (nothing was applied); a 5xx or lost response is never replayed (v6 has no idempotency key)", () => {
   it("does not replay a POST the server applied before it returned 500", async () => {
     const applied: unknown[] = [];
     const server = Bun.serve({
@@ -120,6 +121,69 @@ describe("MindbodyApiClient.request — a POST is never blindly replayed (it may
   it("still re-authenticates and replays once on a 401 (nothing was applied)", async () => {
     const { state, url } = httpServer((hit) => (hit === 1 ? json(401, {}) : json(200, { done: true })));
     expect(await client(url).post("/class/addclienttoclass", {})).toEqual({ done: true });
+    expect(state.hits).toBe(2);
+  });
+});
+
+describe("nextStep — one policy decides reauth and backoff", () => {
+  const fresh = { reauthUsed: false, backoffs: 0 };
+  const rows: Array<[RequestFailure, { reauthUsed: boolean; backoffs: number }, string, RetryStep]> = [
+    ["unauthorized", fresh, "GET", "reauth"],
+    ["unauthorized", fresh, "POST", "reauth"],
+    ["unauthorized", { reauthUsed: true, backoffs: 0 }, "GET", "fail"],
+    ["unauthorized", { reauthUsed: true, backoffs: 2 }, "POST", "fail"],
+    ["transient", fresh, "GET", "backoff"],
+    ["transient", { reauthUsed: true, backoffs: MAX_BACKOFFS - 1 }, "HEAD", "backoff"],
+    ["transient", fresh, "OPTIONS", "backoff"],
+    ["transient", { reauthUsed: false, backoffs: MAX_BACKOFFS }, "GET", "fail"],
+    ["transient", fresh, "POST", "fail-unreconciled"],
+    ["transient", { reauthUsed: true, backoffs: 0 }, "PUT", "fail-unreconciled"],
+    ["final", fresh, "GET", "fail"],
+    ["final", fresh, "POST", "fail"],
+  ];
+  for (const [failure, state, method, step] of rows) {
+    it(`${failure} on ${method} with ${JSON.stringify(state)} → ${step}`, () => {
+      expect(nextStep(failure, state, method)).toBe(step);
+    });
+  }
+});
+
+describe("MindbodyApiClient.request — reauth is once per call, not once per attempt", () => {
+  const alternating = (hit: number) => (hit % 2 === 1 ? json(401, {}) : json(503, {}));
+
+  it("sends a GET at most 5 times: the first attempt, one reauth and three backoffs", async () => {
+    const reset = spyOn(mindbodyAuth, "resetTokenState");
+    try {
+      const { state, url } = httpServer((hit) => (hit === 1 ? json(401, {}) : json(503, {})));
+      await expect(client(url).get("/x")).rejects.toThrow(/^API Error: 503/);
+      expect(state.hits).toBe(5);
+      expect(reset).toHaveBeenCalledTimes(1);
+    } finally {
+      reset.mockRestore();
+    }
+  });
+
+  it("fails a GET on the second 401 even after a backoff, with one token reset", async () => {
+    const reset = spyOn(mindbodyAuth, "resetTokenState");
+    try {
+      const { state, url } = httpServer(alternating);
+      await expect(client(url).get("/x")).rejects.toThrow(/^Mindbody Auth Error \(401\)/);
+      expect(state.hits).toBe(3);
+      expect(reset).toHaveBeenCalledTimes(1);
+    } finally {
+      reset.mockRestore();
+    }
+  });
+
+  it("fails a GET answered 401 twice in a row after two sends", async () => {
+    const { state, url } = httpServer(() => json(401, {}));
+    await expect(client(url).get("/x")).rejects.toThrow(/^Mindbody Auth Error \(401\)/);
+    expect(state.hits).toBe(2);
+  });
+
+  it("sends a POST twice against 401 then 503, and asks to reconcile", async () => {
+    const { state, url } = httpServer(alternating);
+    await expect(client(url).post("/class/addclienttoclass", {})).rejects.toThrow(/was NOT retried.*Reconcile before retrying/s);
     expect(state.hits).toBe(2);
   });
 });

@@ -417,7 +417,7 @@ Cancels one booking for one client and chooses late or normal. It resolves and d
 | `unknown` | false | The POST failed and the re-read failed too; check Mindbody before retrying |
 | `refused` | false | Nothing was sent: a request, resolution, decision or delegate guard refused it |
 
-The POST is never retried (`src/api/client.ts` does not retry POSTs either). A failed `removeclientfromclass` or `updateappointment` may still have landed, which is why the re-read decides.
+The POST is never retried after a 5xx or a lost response (`src/api/client.ts` replays a POST only after a 401, when nothing was applied). A failed `removeclientfromclass` or `updateappointment` may still have landed, which is why the re-read decides.
 
 #### Response
 
@@ -1224,7 +1224,7 @@ The MCP server implements several strategies to work within these limits:
 
 1. **Response Caching**: 5-minute default cache for class data
 2. **Teacher ID Caching**: 60-minute cache for staff lookups
-3. **Automatic Retry (GET only)**: A GET is retried up to 3 times (1s, 2s, 4s) on a network error or a 5xx. A POST is never retried: see [Write requests are not retried](#write-requests-are-not-retried)
+3. **Automatic Retry (GET only)**: A GET is retried up to 3 times (1s, 2s, 4s) on a network error or a 5xx. Any request is replayed once after its first 401 with a fresh token, so a GET is sent at most 5 times and resets the token at most once (`nextStep` in `src/api/retryPolicy.ts`). A POST is replayed only after that 401, never after a 5xx or a lost response: see [Write requests are not retried](#write-requests-are-not-retried)
 4. **Pagination**: Every paginated GET is read to completion through `fetchAllPages`, which throws rather than returning a truncated list (`MAX_PAGES` = 100 pages). Gate 13 enforces this (see [quality-gates.md](quality-gates.md))
 
 ### Write requests are not retried

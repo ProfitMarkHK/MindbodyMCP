@@ -3,6 +3,7 @@ import { mindbodyAuth, MindbodyAuthError } from './auth.js';
 import { isPerUserAuthMode } from './authMode.js';
 import { errorMessage } from '../utils/errors.js';
 import { assertMethodAllowed, isReadOnlyMode } from '../readOnly.js';
+import { classifyFailure, nextStep, type RetryState } from './retryPolicy.js';
 import { PAGED_GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
 
 export interface PageRequestConfig extends AxiosRequestConfig {
@@ -26,11 +27,6 @@ export function assertPagedGet(method: string | undefined, url: string | undefin
     throw new Error(`GET ${url} is paged in docs/openapi.json and was sent without Limit and Offset; read it through fetchAllPages`);
   }
 }
-
-const REPLAYABLE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-
-const isReplayable = (config: AxiosRequestConfig | undefined): boolean =>
-  REPLAYABLE_METHODS.has((config?.method ?? 'GET').toUpperCase());
 
 function isMindbodyErrorBody(value: unknown): value is { Error: { Message?: string; Code?: unknown } } {
   if (typeof value !== 'object' || value === null) return false;
@@ -57,7 +53,6 @@ async function attachAuthHeaders<C extends AxiosRequestConfig>(config: C): Promi
 
 export class MindbodyApiClient implements IMindbodyClient {
   private client: AxiosInstance;
-  private readonly maxRetries = 3;
   private readonly retryDelay: number;
   private readonly readOnlyOverride?: boolean;
 
@@ -76,56 +71,49 @@ export class MindbodyApiClient implements IMindbodyClient {
       assertMethodAllowed(config.method, config.url, this.readOnlyOverride ?? isReadOnlyMode());
       return config;
     });
-    this.client.interceptors.response.use(
-      (response) => response,
-      (error) => this.retryOnceWithFreshTokenAfter401(error)
-    );
   }
 
-  private async retryOnceWithFreshTokenAfter401(error: any): Promise<unknown> {
-    if (error.response?.status !== 401 || error.config._retried) throw error;
-    error.config._retried = true;
-    if (isPerUserAuthMode()) {
-      const usedAccessToken = bearerToken(error.config.headers);
-      error.config.headers.Authorization = `Bearer ${await mindbodyAuth.renewCallerToken(usedAccessToken)}`;
-    } else {
-      mindbodyAuth.resetTokenState();
-      Object.assign(error.config.headers, await mindbodyAuth.getAuthHeaders());
-    }
-    return this.client.request(error.config);
-  }
-
-  private async request<T>(config: AxiosRequestConfig, retries = 0): Promise<T> {
+  private async request<T>(config: AxiosRequestConfig): Promise<T> {
     assertMethodAllowed(config.method, config.url, this.readOnlyOverride ?? isReadOnlyMode());
     assertPagedGet(config.method, config.url, config.params);
-    try {
-      const response = await this.client.request<T>(config);
-      return response.data;
-    } catch (error: unknown) {
-      if (retries < this.maxRetries && isReplayable(config) && this.isTransient(error)) {
-        await this.delay(this.retryDelay * Math.pow(2, retries));
-        return this.request<T>(config, retries + 1);
+    const state: RetryState = { reauthUsed: false, backoffs: 0 };
+    for (;;) {
+      try {
+        const response = await this.client.request<T>(config);
+        return response.data;
+      } catch (error: unknown) {
+        const step = nextStep(classifyFailure(error), state, config.method);
+        if (step === 'reauth') {
+          state.reauthUsed = true;
+          await this.reauthenticate(error);
+        } else if (step === 'backoff') {
+          await this.delay(this.retryDelay * Math.pow(2, state.backoffs));
+          state.backoffs += 1;
+        } else if (step === 'fail-unreconciled') {
+          throw this.unreconciledError(config, error);
+        } else {
+          throw this.formatError(error);
+        }
       }
-
-      const formatted = this.formatError(error);
-      if (!isReplayable(config) && this.isTransient(error)) {
-        throw new Error(
-          `${formatted.message}. The ${(config.method ?? 'GET').toUpperCase()} ${config.url} was NOT retried: ` +
-          `the server may already have applied it, and Mindbody's public API v6 documents no idempotency key ` +
-          `that would make a replay safe. Reconcile before retrying: read the record back ` +
-          `(appointments, visits, sales, client) and repeat the write only if it did not land.`
-        );
-      }
-      throw formatted;
     }
   }
 
-  private isTransient(error: unknown): boolean {
-    const neverSent = error instanceof MindbodyAuthError;
-    if (neverSent) return false;
-    if (!axios.isAxiosError(error) || !error.response) return true;
-    const isServerFault = error.response.status >= 500;
-    return isServerFault;
+  private async reauthenticate(unauthorized: unknown): Promise<void> {
+    if (!isPerUserAuthMode()) {
+      mindbodyAuth.resetTokenState();
+      return;
+    }
+    const failedHeaders = axios.isAxiosError(unauthorized) ? unauthorized.config?.headers : undefined;
+    await mindbodyAuth.renewCallerToken(bearerToken(failedHeaders as Record<string, unknown> | undefined));
+  }
+
+  private unreconciledError(config: AxiosRequestConfig, error: unknown): Error {
+    return new Error(
+      `${this.formatError(error).message}. The ${(config.method ?? 'GET').toUpperCase()} ${config.url} was NOT retried: ` +
+      `the server may already have applied it, and Mindbody's public API v6 documents no idempotency key ` +
+      `that would make a replay safe. Reconcile before retrying: read the record back ` +
+      `(appointments, visits, sales, client) and repeat the write only if it did not land.`
+    );
   }
 
   private delay(ms: number): Promise<void> {

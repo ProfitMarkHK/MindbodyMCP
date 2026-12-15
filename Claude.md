@@ -146,7 +146,7 @@ See `CONTRIBUTING.md` for detailed style guidelines and PR process.
 
 **MCP Server (`src/index.ts`)** → Handles protocol, routes tool requests  
 **Tools Layer (`src/tools/`)** → Business logic for each domain  
-**API Client (`src/api/client.ts`)** → HTTP requests with automatic retry for GET requests (POSTs are not retried)  
+**API Client (`src/api/client.ts`)** → HTTP requests with automatic retry for GET requests; a POST is replayed only once, and only after a 401, because a 401 means nothing was applied  
 **Auth (`src/api/auth.ts`)** → OAuth 2.0 token refresh  
 **Cache (`src/cache/`)** → TTL-based in-memory caching  
 **Types (`src/types/`)** → TypeScript definitions  
@@ -161,7 +161,7 @@ See `CONTRIBUTING.md` for detailed style guidelines and PR process.
 
 ### Performance Features
 
-- **Automatic retry**: Exponential backoff on 5xx errors for GET requests (POSTs fail loudly, not retried)
+- **Automatic retry**: Exponential backoff on 5xx errors and lost responses for GET, HEAD and OPTIONS only. Any request, POST included, is replayed once after its first 401 with a fresh token, because a 401 means nothing was applied; a POST that fails with a 5xx or loses its response fails loudly. One policy (`nextStep` in `src/api/retryPolicy.ts`) decides both, so a GET is sent at most 5 times
 - **Token refresh**: OAuth tokens refresh before expiry
 - **Connection pooling**: Axios handles reuse
 - **Rate limit awareness**: Respects Mindbody's 2000 req/hour limit

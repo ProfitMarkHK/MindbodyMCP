@@ -98,7 +98,7 @@ Mindbody API
 
 **API Client (`src/api/client.ts`)**
 - HTTP client with Axios
-- Automatic retry logic for GET/HEAD/OPTIONS only (exponential backoff, max 3 retries; POSTs are never retried)
+- Automatic retry logic for GET/HEAD/OPTIONS only (exponential backoff, max 3 retries); any request, POST included, is replayed once after its first 401, because a 401 means nothing was applied. `nextStep` in `src/api/retryPolicy.ts` decides both
 - Request/response interceptors for auth headers
 - Error handling with helpful messages
 
@@ -148,7 +148,7 @@ This enables unit testing without mocking the global client.
 
 ### Error Handling
 - API errors wrapped in user-friendly messages
-- Automatic retry with exponential backoff for 5xx errors and lost responses on GET/HEAD/OPTIONS; a failed POST is not retried and throws a reconcile message
+- Automatic retry with exponential backoff for 5xx errors and lost responses on GET/HEAD/OPTIONS; a POST that fails that way is not retried and throws a reconcile message. A POST is replayed only once, and only after a 401
 - 401 errors trigger token refresh and retry
 - Tool errors thrown as descriptive strings (MCP protocol)
 
@@ -544,7 +544,7 @@ Test with Claude Desktop:
 
 - **Rate limits:** Respect Mindbody's 2000 req/hour limit via caching
 - **Caching:** 5 min for dynamic, 60 min for static data
-- **Retry logic:** Exponential backoff (1s, 2s, 4s) for failed GET/HEAD/OPTIONS requests; POSTs are not retried
+- **Retry logic:** Exponential backoff (1s, 2s, 4s) for failed GET/HEAD/OPTIONS requests; a POST is replayed only once, and only after a 401
 - **Token refresh:** OAuth tokens refresh before expiry (no wasted 401 calls)
 
 ---

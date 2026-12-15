@@ -74,7 +74,7 @@ Design principles:
 - Request/response interceptors
 
 Features:
-- Exponential backoff (GET only; POSTs are not retried)
+- Exponential backoff (GET, HEAD and OPTIONS only); a POST is replayed only once, and only after a 401, because a 401 means nothing was applied
 - Connection pooling
 - Timeout handling
 - Error transformation
@@ -159,7 +159,7 @@ classCache.get(`classes:${teacherId}:${dateRange}`)
 
 ### 4. Error Recovery
 
-- Automatic retry with backoff for GET requests; failed POSTs throw a reconcile message instead
+- Automatic retry with backoff for GET requests; a POST that fails with a 5xx or loses its response throws a reconcile message instead. Any request gets one replay after its first 401 (`nextStep` in `src/api/retryPolicy.ts`)
 - Token refresh on 401
 - Graceful degradation
 - Circuit breaker pattern (planned)
@@ -231,7 +231,7 @@ Return to User
 ### Error Categories
 
 1. **User Errors**: Clear messages, no retry
-2. **API Errors**: GET: automatic retry, fallback. POST: not retried, reconcile first
+2. **API Errors**: GET: automatic retry, fallback. POST: replayed only after a 401; otherwise not retried, reconcile first
 3. **System Errors**: Log and alert
 4. **Rate Limits**: Cache and backoff
 
