@@ -97,7 +97,7 @@ bun run benchmark
 - Claude.md for AI analysis
 
 ✅ **Code Quality**
-- TypeScript with strict mode
+- TypeScript (`strict` off; discriminated unions for result types)
 - Consistent code style
 - Modular architecture
 - Comprehensive error handling

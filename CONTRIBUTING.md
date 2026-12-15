@@ -118,7 +118,7 @@ If a Bun job fails with `lockfile had changes, but lockfile is frozen`, run `bun
 
 ### TypeScript Style
 
-- Use TypeScript strict mode
+- `tsconfig.json` has `strict` and `strictNullChecks` off; key result types on a literal discriminant so the compiler still rejects impossible states
 - Prefer `const` over `let`
 - Use async/await over callbacks
 - Add types for all function parameters and returns

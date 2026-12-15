@@ -63,18 +63,50 @@ export interface CancelReconcile {
   error?: string;
 }
 
-export interface CancelClientBookingResult {
-  success: boolean;
-  outcome: CancelOutcome;
+export interface FailedCancelReconcile extends CancelReconcile {
+  error: string;
+}
+
+interface SentCancellation {
+  mode: CancelMode;
+  booking: ClientBooking;
+  decision: CancelDecision;
+  receipt: CancelReceipt;
+  impact?: CancelImpact;
+  message: string;
+}
+
+export interface CancelledResult extends SentCancellation {
+  success: true;
+  outcome: 'cancelled';
+  reconcile?: CancelReconcile;
+}
+
+export interface StillBookedResult extends SentCancellation {
+  success: false;
+  outcome: 'still-booked';
+  reconcile: CancelReconcile;
+}
+
+export interface UnknownOutcomeResult extends SentCancellation {
+  success: false;
+  outcome: 'unknown';
+  reconcile: FailedCancelReconcile;
+}
+
+export interface RefusedResult {
+  success: false;
+  outcome: 'refused';
   mode?: CancelMode;
   booking?: ClientBooking;
   candidates?: ClientBooking[];
   decision?: CancelDecision;
   receipt?: CancelReceipt;
-  reconcile?: CancelReconcile;
   impact?: CancelImpact;
   message: string;
 }
+
+export type CancelClientBookingResult = CancelledResult | StillBookedResult | UnknownOutcomeResult | RefusedResult;
 
 interface PostRecord {
   endpoint: string;
@@ -105,7 +137,7 @@ function recordingClient(inner: IMindbodyClient): { client: IMindbodyClient; pos
 const LOCATORS = ['classId', 'appointmentId', 'visitId', 'startDateTime'] as const;
 const START_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
 
-const refused = (message: string, extra: Partial<CancelClientBookingResult> = {}): CancelClientBookingResult => ({
+const refused = (message: string, extra: Omit<Partial<RefusedResult>, 'success' | 'outcome' | 'message'> = {}): RefusedResult => ({
   success: false,
   outcome: 'refused',
   ...extra,
@@ -199,7 +231,21 @@ function stillBooked(row: ClientBooking | null): boolean {
   return status !== 'Cancelled' && status !== 'LateCancelled';
 }
 
-type WindowResolution = { window: LateCancelWindow } | { refusal: string; unmatched?: true };
+type WindowResolution =
+  | { kind: 'window'; window: LateCancelWindow }
+  | { kind: 'none'; refusal: string }
+  | { kind: 'undecidable'; refusal: string };
+
+type Decided =
+  | { kind: 'decided'; decision: CancelDecision }
+  | { kind: 'refused'; refusal: string; decision: CancelDecision };
+
+function fromRuleResolution(resolved: ReturnType<typeof resolveLateCancelWindow>): WindowResolution {
+  if ('window' in resolved) return { kind: 'window', window: resolved.window };
+  return resolved.unmatched === true
+    ? { kind: 'none', refusal: resolved.refusal }
+    : { kind: 'undecidable', refusal: resolved.refusal };
+}
 
 async function bookingContext(
   booking: ClientBooking,
@@ -226,10 +272,10 @@ async function windowFor(
 ): Promise<WindowResolution> {
   if (config.rules.length === 0) {
     return config.defaultHours === undefined
-      ? { refusal: LATE_CANCEL_WINDOW_UNKNOWN, unmatched: true }
-      : { window: { hours: config.defaultHours, source: LATE_CANCEL_WINDOW_ENV } };
+      ? { kind: 'none', refusal: LATE_CANCEL_WINDOW_UNKNOWN }
+      : { kind: 'window', window: { hours: config.defaultHours, source: LATE_CANCEL_WINDOW_ENV } };
   }
-  return resolveLateCancelWindow(await bookingContext(booking, clientId, client, cache), config);
+  return fromRuleResolution(resolveLateCancelWindow(await bookingContext(booking, clientId, client, cache), config));
 }
 
 interface DecisionBase {
@@ -239,38 +285,30 @@ interface DecisionBase {
   hoursUntilStart: number;
 }
 
-function decideRequestedLate(
-  base: DecisionBase,
-  startMs: number,
-  nowMs: number,
-  resolution: WindowResolution,
-  window?: LateCancelWindow
-): { decision: CancelDecision } | { refusal: string; decision: CancelDecision } {
-  const refusal = window
-    ? lateCancelWindowRefusal(startMs, nowMs, window.hours, window.source)
-    : (resolution as { refusal: string }).refusal;
+function decideRequestedLate(base: DecisionBase, refusal: string | null): Decided {
   const decision: CancelDecision = { ...base, mode: 'late', reason: 'lateCancel: true was requested' };
-  return refusal ? { refusal, decision } : { decision };
+  return refusal ? { kind: 'refused', refusal, decision } : { kind: 'decided', decision };
 }
 
-function decideWithoutWindow(
-  base: DecisionBase,
-  resolution: WindowResolution,
-  rulesConfigured: boolean
-): { decision: CancelDecision } | { refusal: string; decision: CancelDecision } {
-  if ('unmatched' in resolution && resolution.unmatched) {
-    return {
-      decision: {
-        ...base,
-        mode: 'normal',
-        reason: rulesConfigured
-          ? `no rule in MINDBODY_LATE_CANCEL_WINDOW_RULES matches and ${LATE_CANCEL_WINDOW_ENV} is unset, so the cancellation is not treated as late`
-          : 'MINDBODY_LATE_CANCEL_WINDOW_HOURS is unset, so no cancellation is treated as late',
-      },
-    };
-  }
-  const refusal = `${(resolution as { refusal: string }).refusal} (lateCancel was omitted, and neither late nor normal can be chosen safely: pass lateCancel explicitly)`;
-  return { refusal, decision: { ...base, mode: 'normal', reason: 'the late-cancel window could not be decided' } };
+function decideWithoutWindow(base: DecisionBase, rulesConfigured: boolean): Decided {
+  return {
+    kind: 'decided',
+    decision: {
+      ...base,
+      mode: 'normal',
+      reason: rulesConfigured
+        ? `no rule in MINDBODY_LATE_CANCEL_WINDOW_RULES matches and ${LATE_CANCEL_WINDOW_ENV} is unset, so the cancellation is not treated as late`
+        : 'MINDBODY_LATE_CANCEL_WINDOW_HOURS is unset, so no cancellation is treated as late',
+    },
+  };
+}
+
+function decideUndecidable(base: DecisionBase, refusal: string): Decided {
+  return {
+    kind: 'refused',
+    refusal: `${refusal} (lateCancel was omitted, and neither late nor normal can be chosen safely: pass lateCancel explicitly)`,
+    decision: { ...base, mode: 'normal', reason: 'the late-cancel window could not be decided' },
+  };
 }
 
 function decideInsideWindow(
@@ -278,10 +316,11 @@ function decideInsideWindow(
   startMs: number,
   nowMs: number,
   window: LateCancelWindow
-): { decision: CancelDecision } {
+): Decided {
   const inside = lateCancelWindowRefusal(startMs, nowMs, window.hours, window.source) === null;
   const of = window.source === LATE_CANCEL_WINDOW_ENV ? '' : ` of ${window.source}`;
   return {
+    kind: 'decided',
     decision: {
       ...base,
       mode: inside ? 'late' : 'normal',
@@ -292,26 +331,39 @@ function decideInsideWindow(
   };
 }
 
+function hoursBetween(startMs: number, nowMs: number): number {
+  return Math.round(((startMs - nowMs) / 3_600_000) * 100) / 100;
+}
+
+function decideRequestedNormal(startMs: number, nowMs: number): Decided {
+  const base: DecisionBase = { requested: false, windowHours: undefined, windowSource: undefined, hoursUntilStart: hoursBetween(startMs, nowMs) };
+  return { kind: 'decided', decision: { ...base, mode: 'normal', reason: 'lateCancel: false was requested' } };
+}
+
 function decide(
   req: CancelClientBookingRequest,
   startMs: number,
   nowMs: number,
   resolution: WindowResolution,
   rulesConfigured: boolean
-): { decision: CancelDecision } | { refusal: string; decision: CancelDecision } {
-  const hoursUntilStart = Math.round(((startMs - nowMs) / 3_600_000) * 100) / 100;
-  const window = 'window' in resolution ? resolution.window : undefined;
-  const base: DecisionBase = { requested: req.lateCancel, windowHours: window?.hours, windowSource: window?.source, hoursUntilStart };
-  if (req.lateCancel === false) {
-    return { decision: { ...base, mode: 'normal', reason: 'lateCancel: false was requested' } };
+): Decided {
+  const window = resolution.kind === 'window' ? resolution.window : undefined;
+  const base: DecisionBase = { requested: req.lateCancel, windowHours: window?.hours, windowSource: window?.source, hoursUntilStart: hoursBetween(startMs, nowMs) };
+  const lateRequested = req.lateCancel === true;
+  switch (resolution.kind) {
+    case 'window':
+      return lateRequested
+        ? decideRequestedLate(base, lateCancelWindowRefusal(startMs, nowMs, resolution.window.hours, resolution.window.source))
+        : decideInsideWindow(base, startMs, nowMs, resolution.window);
+    case 'none':
+      return lateRequested ? decideRequestedLate(base, resolution.refusal) : decideWithoutWindow(base, rulesConfigured);
+    case 'undecidable':
+      return lateRequested ? decideRequestedLate(base, resolution.refusal) : decideUndecidable(base, resolution.refusal);
+    default: {
+      const unhandled: never = resolution;
+      throw new Error(`unhandled late-cancel window resolution: ${JSON.stringify(unhandled)}`);
+    }
   }
-  if (req.lateCancel === true) {
-    return decideRequestedLate(base, startMs, nowMs, resolution, window);
-  }
-  if (!window) {
-    return decideWithoutWindow(base, resolution, rulesConfigured);
-  }
-  return decideInsideWindow(base, startMs, nowMs, window);
 }
 
 function delegateMessage(result: any): string {
@@ -395,12 +447,11 @@ async function selectCancellationTarget(
 
   const booking = cancellable[0];
   const startMs = siteLocalToEpochMs(String(booking.startDateTime), context.timeZone);
-  const resolution: WindowResolution = req.lateCancel === false
-    ? { refusal: LATE_CANCEL_WINDOW_UNKNOWN, unmatched: true }
-    : await windowFor(booking, req.clientId, lateConfig, client, cache);
-  const decided = decide(req, startMs, context.nowMs, resolution, lateConfig.rules.length > 0);
+  const decided = req.lateCancel === false
+    ? decideRequestedNormal(startMs, context.nowMs)
+    : decide(req, startMs, context.nowMs, await windowFor(booking, req.clientId, lateConfig, client, cache), lateConfig.rules.length > 0);
   const { decision } = decided;
-  if ('refusal' in decided) {
+  if (decided.kind === 'refused') {
     return { refusal: refused(`${decided.refusal}. Nothing was cancelled.`, { mode: decision.mode, booking, decision }) };
   }
   return { booking, decision };
@@ -483,10 +534,9 @@ async function executeCancellation(
   return { mode: decision.mode, booking, decision, receipt, impact, post, late };
 }
 
-interface ReconcileOutcome {
-  reconcile: CancelReconcile;
-  failed: boolean;
-}
+type ReconcileOutcome =
+  | { failed: false; reconcile: CancelReconcile }
+  | { failed: true; reconcile: FailedCancelReconcile };
 
 async function reconcileBooking(
   req: CancelClientBookingRequest,

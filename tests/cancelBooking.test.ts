@@ -581,6 +581,20 @@ describe("cancelClientBookingTool: per-service late-cancel rules (issue #21)", (
     expect(fallback).toMatchObject({ success: true, mode: "late", decision: { windowHours: 24, windowSource: LATE_CANCEL_WINDOW_ENV } });
   });
 
+  it("reads no appointment rule context when lateCancel is false", async () => {
+    process.env[LATE_CANCEL_RULES_ENV] = JSON.stringify([{ programId: 5, hours: 2 }]);
+    const staffAppointmentReads = async (lateCancel: boolean | undefined) => {
+      const client = new StubClient();
+      appointment(client, 10);
+      client.appointments[0].ProgramId = 5;
+      const result = await run(client, { appointmentId: 8001, lateCancel });
+      expect(result).toMatchObject({ success: true, mode: "normal" });
+      return client.gets.filter((g) => g.url === "/appointment/staffappointments").length;
+    };
+    const withRuleContext = await staffAppointmentReads(undefined);
+    expect(await staffAppointmentReads(false)).toBe(withRuleContext - 1);
+  });
+
   it("refuses an omitted lateCancel when a rule cannot be decided, rather than guessing", async () => {
     const client = new StubClient();
     dropIn(client, 10);

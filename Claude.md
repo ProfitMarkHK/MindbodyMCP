@@ -156,7 +156,7 @@ See `CONTRIBUTING.md` for detailed style guidelines and PR process.
 - **Bun runtime**: 4x faster cold starts than Node.js, native TS support
 - **Modular tools**: One file per domain, ~200 line limit
 - **Smart caching**: 60 min for static data, 5 min for dynamic
-- **Type safety**: Full TypeScript strict mode
+- **Type safety**: TypeScript with `strict` and `strictNullChecks` off (`tsconfig.json`); discriminated unions on literal fields still narrow and still reject a missing required field, so impossible states are made unrepresentable that way
 - **Error handling**: Automatic retry with exponential backoff for GET requests, user-friendly messages
 
 ### Performance Features
