@@ -21,7 +21,7 @@ benchmarks/
 docs/
 *.md
 !README.md
-!CLAUDE.md
+!Claude.md
 
 # Build files
 tsconfig.json

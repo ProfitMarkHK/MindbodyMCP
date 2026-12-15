@@ -130,8 +130,10 @@ explicit approval and a production verification run before anyone uses it.
 
 The server is read-only by default; `launch:sandbox`, `dev:sandbox` and the
 sandbox sidecar set `MCP_READ_ONLY=false` unless it is already set, so sandbox
-writes keep working. Set `MCP_READ_ONLY=true` to run the sandbox read-only. When a participant leaves, revoke their
-service account token and rotate the Mindbody fields.
+writes keep working. Set `MCP_READ_ONLY=true` to run the sandbox read-only.
+
+When a participant leaves, revoke their service account token and rotate the
+Mindbody fields.
 
 The beta becomes hosted only when a hosted channel can name the actor in
 Mindbody records (per-user Mindbody credentials mapped from an authenticated
