@@ -40,15 +40,15 @@ export function guardedFetch(realFetch: typeof fetch): typeof fetch {
   }) as typeof fetch;
 }
 
-export function installReadOnlyAxiosGuard(instance: AxiosInstance): void {
-  instance.interceptors.request.use((config) => {
+export function installReadOnlyAxiosGuard(instance: AxiosInstance): number {
+  return instance.interceptors.request.use((config) => {
     assertMethodAllowed(config.method, config.url);
     return config;
   });
 }
 
-export function installReadOnlyGuards(): void {
-  installReadOnlyAxiosGuard(axios);
-  if (!isReadOnlyMode()) return;
-  globalThis.fetch = guardedFetch(globalThis.fetch);
+export function installReadOnlyGuards(): number {
+  const axiosGuard = installReadOnlyAxiosGuard(axios);
+  if (isReadOnlyMode()) globalThis.fetch = guardedFetch(globalThis.fetch);
+  return axiosGuard;
 }

@@ -75,11 +75,11 @@ export function resolveReadOnlyMode(input: {
 }): ReadOnlyDecision {
   const siteId = input.siteId.trim();
   const envValue = input.env[READ_ONLY_ENV];
+  const envReadOnly = parseReadOnlyValue(envValue);
   const flag = readOnlyFlag(input.argv);
   if (flag !== undefined) {
     return { readOnly: flag !== ALLOW_WRITES_FLAG, source: 'cli', siteId, flag, envValue };
   }
-  const envReadOnly = parseReadOnlyValue(envValue);
   if (envReadOnly !== undefined) {
     return { readOnly: envReadOnly, source: 'environment', siteId, envValue };
   }

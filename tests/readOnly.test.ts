@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "bun:test";
-import axios from "axios";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import axios, { type AxiosInstance } from "axios";
 import {
   ALLOW_WRITES_FLAG,
   READ_ONLY_ENV,
@@ -19,6 +19,8 @@ import {
 } from "../src/readOnly.js";
 import { installReadOnlyAxiosGuard, installReadOnlyGuards } from "../src/api/readOnlyTransport.js";
 import { MindbodyApiClient } from "../src/api/client.js";
+import { mindbodyAuth } from "../src/api/auth.js";
+import { STUB_FIXTURES } from "./support/mindbody-stub.js";
 
 const decision = (readOnly: boolean) => ({ readOnly, source: "environment" as const, siteId: "-99" });
 
@@ -61,7 +63,6 @@ describe("mode resolution", () => {
   it("lets the environment override the default, in any case", () => {
     for (const value of ["false", "FALSE", "0"]) expect(resolve([], { [READ_ONLY_ENV]: value }).readOnly).toBe(false);
     for (const value of ["true", "True", "1"]) expect(resolve([], { [READ_ONLY_ENV]: value }).readOnly).toBe(true);
-    expect(resolve([], { [READ_ONLY_ENV]: "true" }).readOnly).toBe(true);
     expect(resolve([], { [READ_ONLY_ENV]: "false" }, "12345").readOnly).toBe(false);
   });
 
@@ -76,6 +77,14 @@ describe("mode resolution", () => {
     expect(() => readOnlyFlag(["--no-writes", ALLOW_WRITES_FLAG])).toThrow(/cannot be used together/);
     expect(() => resolve([], { [READ_ONLY_ENV]: "yes" })).toThrow(READ_ONLY_ENV);
     expect(() => resolve([], { [READ_ONLY_ENV]: "yes" })).toThrow("yes");
+  });
+
+  it("refuses an invalid MCP_READ_ONLY even when a flag would override it", () => {
+    for (const flag of ["--read-only", "--no-writes", ALLOW_WRITES_FLAG]) {
+      expect(() => resolve([flag], { [READ_ONLY_ENV]: "yes" })).toThrow(READ_ONLY_ENV);
+      expect(() => resolve([flag], { [READ_ONLY_ENV]: "yes" })).toThrow("yes");
+    }
+    expect(resolve(["--read-only"], { [READ_ONLY_ENV]: "false" })).toMatchObject({ readOnly: true, source: "cli" });
   });
 
   it("describes the effective mode without credentials", () => {
@@ -230,8 +239,9 @@ describe("outbound method guard", () => {
       return new Response("ok");
     }) as typeof fetch;
 
+    let axiosGuard: number | undefined;
     try {
-      installReadOnlyGuards();
+      axiosGuard = installReadOnlyGuards();
       await expect(axios.post("/sale/checkoutshoppingcart", {})).rejects.toThrow(ReadOnlyModeError);
       await expect(axios.put("/client/updateclient", {})).rejects.toThrow(ReadOnlyModeError);
       await expect(axios.patch("/client/updateclient", {})).rejects.toThrow(ReadOnlyModeError);
@@ -248,10 +258,83 @@ describe("outbound method guard", () => {
         "fetch https://api.mindbodyonline.com/public/v6/class/classes GET",
       ]);
     } finally {
+      if (axiosGuard !== undefined) axios.interceptors.request.eject(axiosGuard);
       globalThis.fetch = savedFetch;
       axios.defaults.adapter = savedAdapter;
       if (savedApiUrl === undefined) delete process.env.MINDBODY_API_URL;
       else process.env.MINDBODY_API_URL = savedApiUrl;
     }
+  });
+
+  it("leaves no global axios guard behind once the guard test has ejected it", async () => {
+    const savedAdapter = axios.defaults.adapter;
+    const sent: string[] = [];
+    axios.defaults.adapter = async (config) => {
+      sent.push(`${(config.method ?? "get").toUpperCase()} ${config.url}`);
+      return { data: {}, status: 200, statusText: "OK", headers: {}, config };
+    };
+    configureReadOnlyMode(decision(true));
+    try {
+      await axios.post("/sale/checkoutshoppingcart", {});
+      expect(sent).toEqual(["POST /sale/checkoutshoppingcart"]);
+    } finally {
+      axios.defaults.adapter = savedAdapter;
+    }
+  });
+});
+
+describe("client interceptor order", () => {
+  const savedEnv = {
+    MINDBODY_API_KEY: process.env.MINDBODY_API_KEY,
+    MINDBODY_SITE_ID: process.env.MINDBODY_SITE_ID,
+    MINDBODY_SOURCE_NAME: process.env.MINDBODY_SOURCE_NAME,
+    MINDBODY_SOURCE_PASSWORD: process.env.MINDBODY_SOURCE_PASSWORD,
+  };
+  let issue: ReturnType<typeof spyOn<typeof axios, "post">>;
+
+  beforeEach(() => {
+    process.env.MINDBODY_API_KEY = STUB_FIXTURES.apiKey;
+    process.env.MINDBODY_SITE_ID = "-99";
+    process.env.MINDBODY_SOURCE_NAME = STUB_FIXTURES.sourceName;
+    process.env.MINDBODY_SOURCE_PASSWORD = STUB_FIXTURES.sourcePassword;
+    mindbodyAuth.resetTokenState();
+    issue = spyOn(axios, "post").mockResolvedValue({
+      data: { AccessToken: "issued-token", Expires: new Date(Date.now() + 3_600_000).toISOString() },
+    });
+  });
+
+  afterEach(() => {
+    issue.mockRestore();
+    mindbodyAuth.resetTokenState();
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  function instanceOf(client: MindbodyApiClient): AxiosInstance {
+    return (client as unknown as { client: AxiosInstance }).client;
+  }
+
+  it("refuses a blocked write before any user token is issued, even past request()", async () => {
+    const client = new MindbodyApiClient({ apiUrl: "http://127.0.0.1:1", retryDelayMs: 1, readOnly: true });
+
+    await expect(client.post("/sale/checkoutshoppingcart", {})).rejects.toBeInstanceOf(ReadOnlyModeError);
+    await expect(instanceOf(client).post("/sale/checkoutshoppingcart", {})).rejects.toBeInstanceOf(ReadOnlyModeError);
+    expect(issue).not.toHaveBeenCalled();
+  });
+
+  it("still attaches a bearer token to an allowed read", async () => {
+    const client = new MindbodyApiClient({ apiUrl: "http://127.0.0.1:1", retryDelayMs: 1, readOnly: true });
+    let authorization: unknown;
+    instanceOf(client).defaults.adapter = async (config) => {
+      authorization = config.headers?.Authorization;
+      return { data: {}, status: 200, statusText: "OK", headers: {}, config };
+    };
+
+    await client.get("/site/activationcode");
+
+    expect(authorization).toBe("Bearer issued-token");
+    expect(issue).toHaveBeenCalledTimes(1);
   });
 });

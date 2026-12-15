@@ -71,11 +71,11 @@ export class MindbodyApiClient implements IMindbodyClient {
       timeout: 30000,
     });
 
+    this.client.interceptors.request.use(attachAuthHeaders);
     this.client.interceptors.request.use((config) => {
       assertMethodAllowed(config.method, config.url, this.readOnlyOverride ?? isReadOnlyMode());
       return config;
     });
-    this.client.interceptors.request.use(attachAuthHeaders);
     this.client.interceptors.response.use(
       (response) => response,
       (error) => this.retryOnceWithFreshTokenAfter401(error)
