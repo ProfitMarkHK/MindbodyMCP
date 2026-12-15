@@ -1,7 +1,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -176,7 +176,7 @@ function restoreEnv(snapshot: Record<string, string | undefined>): void {
 }
 
 describe('authorize request', () => {
-  it('asks for staff sign-in on the pinned site with PKCE S256 and the recorded scopes', async () => {
+  it('asks for staff sign-in on the pinned site with PKCE S256, the recorded scopes and no nonce', async () => {
     const idp = await startIdentityProvider();
     const signIn = new OAuthSignIn(settingsFor(idp, new InMemoryTokenStore()));
     try {
@@ -192,13 +192,22 @@ describe('authorize request', () => {
       expect(params.get('code_challenge_method')).toBe('S256');
       expect(params.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(params.get('state')).toMatch(/^[A-Za-z0-9_-]{40,}$/);
-      expect(params.get('nonce')).toMatch(/^[A-Za-z0-9_-]{40,}$/);
+      expect(params.has('nonce')).toBe(false);
 
       const second = new URL(signIn.start(ALICE));
       expect(second.searchParams.get('state')).not.toBe(params.get('state'));
-      expect(second.searchParams.get('nonce')).not.toBe(params.get('nonce'));
+      expect(second.searchParams.has('nonce')).toBe(false);
     } finally {
       await idp.stop();
+    }
+  });
+
+  it('is documented as protected by PKCE and the single-use state, not a nonce', () => {
+    for (const doc of ['README.md', 'AGENTS.md', 'Claude.md']) {
+      const text = readFileSync(new URL(`../${doc}`, import.meta.url), 'utf8');
+      expect(text).toContain(
+        'The authorize request carries no nonce: an S256 PKCE challenge and the single-use, caller-bound state protect the flow.'
+      );
     }
   });
 
