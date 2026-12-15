@@ -373,8 +373,12 @@ describe('encrypted file token store with the auth layer', () => {
 
     const massSignOut = reported.filter((line) => line.includes('OAuth client'));
     expect(massSignOut).toHaveLength(1);
-    expect(massSignOut[0]).toContain(OAUTH_CLIENT_ID_ENV);
+    expect(massSignOut[0]).toContain('a stored token was issued to a different OAuth client');
+    expect(massSignOut[0]).toContain('the configured client ID changed');
     expect(massSignOut[0]).toContain('sign in again');
+    for (const withheld of [OAUTH_CLIENT_ID_ENV, 'client-old', 'client-new', 'old-client-access', 'refresh-old-client-access']) {
+      expect(reported.join('\n')).not.toContain(withheld);
+    }
     expect(tokenFiles(directory)).toHaveLength(1);
   });
 });
