@@ -1,7 +1,35 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { Client, ClientContract, ClientMembership } from '../types/mindbody.js';
 
-export function toMembership(membership: ClientMembership) {
+interface MembershipSummary {
+  id: number;
+  name: string;
+  remainingClasses?: number;
+  activeDate: string;
+  expirationDate?: string;
+  paymentDate?: string;
+  programName?: string;
+  programId?: number;
+  siteId: number;
+  iconCode?: string;
+  action?: string;
+}
+
+interface ContractSummary {
+  id: number;
+  contractId?: number;
+  name: string;
+  soldDate?: string;
+  startDate: string;
+  endDate?: string;
+  autopayStatus?: string;
+  autoRenewing?: boolean;
+  isMonthToMonth?: boolean;
+  terminationDate?: string;
+  siteId: number;
+}
+
+export function toMembership(membership: ClientMembership): MembershipSummary {
   return {
     id: membership.Id,
     name: membership.Name,
@@ -17,7 +45,7 @@ export function toMembership(membership: ClientMembership) {
   };
 }
 
-export function toContract(contract: ClientContract) {
+export function toContract(contract: ClientContract): ContractSummary {
   return {
     id: contract.Id,
     contractId: contract.ContractID,
@@ -38,19 +66,7 @@ export async function getClientMembershipsTool(
   locationId?: number,
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
-  memberships: Array<{
-    id: number;
-    name: string;
-    remainingClasses?: number;
-    activeDate: string;
-    expirationDate?: string;
-    paymentDate?: string;
-    programName?: string;
-    programId?: number;
-    siteId: number;
-    iconCode?: string;
-    action?: string;
-  }>;
+  memberships: MembershipSummary[];
   totalMemberships: number;
 }> {
   const { items: membershipRows } = await fetchAllPages<ClientMembership>(
@@ -103,19 +119,7 @@ export async function getClientContractsTool(
   clientId: string,
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
-  contracts: Array<{
-    id: number;
-    contractId?: number;
-    name: string;
-    soldDate?: string;
-    startDate: string;
-    endDate?: string;
-    autopayStatus?: string;
-    autoRenewing?: boolean;
-    isMonthToMonth?: boolean;
-    terminationDate?: string;
-    siteId: number;
-  }>;
+  contracts: ContractSummary[];
   totalContracts: number;
 }> {
   const { items: contractsRaw, totalResults } = await fetchAllPages<ClientContract>(

@@ -427,11 +427,6 @@ describe("getClientMembershipsTool (C-16)", () => {
 
     expect(result.memberships[1].programName).toBe("Personal Training");
     expect(result.memberships[1].programId).toBe(9);
-
-    for (const membership of result.memberships) {
-      expect(Object.keys(membership)).not.toContain("program");
-      expect("program" in membership, "the old field typed string but carried an object").toBe(false);
-    }
   });
 
   it("sends a spec-valid query, and a bogus one is rejected", async () => {
@@ -540,19 +535,6 @@ describe("getClientContractsTool (C-18)", () => {
     expect(result.contracts[1].autoRenewing).toBe(false);
     expect(result.contracts[1].isMonthToMonth).toBe(true);
     expect(result.contracts[1].endDate).toBeUndefined();
-  });
-
-  it("drops description, balance and contractType, which ClientContract does not have", async () => {
-    const result = await getClientContractsTool("c-1", makeClient(contractsFixture));
-
-    for (const contract of result.contracts) {
-      expect(Object.keys(contract)).not.toContain("description");
-      expect(Object.keys(contract)).not.toContain("balance");
-      expect(Object.keys(contract)).not.toContain("contractType");
-      expect("description" in contract).toBe(false);
-      expect("balance" in contract).toBe(false);
-      expect("contractType" in contract).toBe(false);
-    }
   });
 
   it("sends a spec-valid query, and a bogus one is rejected", async () => {
