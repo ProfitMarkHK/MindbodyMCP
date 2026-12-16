@@ -1,4 +1,6 @@
 #!/usr/bin/env bun
+import { SITE_RESTRICT_ENV } from '../src/utils/siteEnv.js';
+
 export const SANDBOX_SITE_ID = '-99';
 const DEFAULT_API_URL = 'https://api.mindbodyonline.com/public/v6';
 
@@ -23,7 +25,7 @@ export function sandboxEnv(source: Record<string, string | undefined>): Record<s
     MINDBODY_SOURCE_NAME: source.MINDBODY_SOURCE_NAME!,
     MINDBODY_SOURCE_PASSWORD: source.MINDBODY_SOURCE_PASSWORD!,
     MINDBODY_API_URL: source.MINDBODY_API_URL || DEFAULT_API_URL,
-    MINDBODY_RESTRICT_TO_CONFIGURED_SITE: 'true',
+    [SITE_RESTRICT_ENV]: 'true',
     MCP_READ_ONLY: source.MCP_READ_ONLY?.trim() ? source.MCP_READ_ONLY : 'false',
   };
 }

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
 import { sandboxEnv } from "../scripts/dev-sandbox.js";
-import { SITE_RESTRICT_ENV } from "../src/utils/siteTime.js";
 import { STUB_FIXTURES } from "./support/mindbody-stub.js";
 
 const CREDENTIALS = {
@@ -29,10 +28,6 @@ describe("sandboxEnv", () => {
     for (const value of ["true", "TRUE", "1", "false", "0", "yes"]) {
       expect(sandboxEnv({ ...CREDENTIALS, MCP_READ_ONLY: value }).MCP_READ_ONLY).toBe(value);
     }
-  });
-
-  it("the restriction flag name matches the server-side guard", () => {
-    expect(SITE_RESTRICT_ENV).toBe("MINDBODY_RESTRICT_TO_CONFIGURED_SITE");
   });
 
   it("refuses a live site ID instead of silently pinning the sandbox", () => {

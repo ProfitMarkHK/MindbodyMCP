@@ -1,6 +1,7 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { errorMessage } from './errors.js';
+import { SITE_RESTRICT_ENV } from './siteEnv.js';
 
 export const SITE_INFO_CACHE_KEY = 'site-info';
 const SITE_INFO_TTL_MINUTES = 60;
@@ -45,7 +46,7 @@ export async function fetchSiteInfo(
 
 export const SITE_ID_ENV = 'MINDBODY_SITE_ID';
 
-export const SITE_RESTRICT_ENV = 'MINDBODY_RESTRICT_TO_CONFIGURED_SITE';
+export { SITE_RESTRICT_ENV };
 
 export function configuredSiteId(): string | undefined {
   const value = process.env[SITE_ID_ENV]?.trim();
