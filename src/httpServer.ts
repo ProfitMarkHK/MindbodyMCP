@@ -2,6 +2,7 @@ import http from 'node:http';
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { runWithCacheScopeOrBypass, sharedLoginScope, type CacheScope } from './cache/scope.js';
 import { runWithCaller, type CallerRenewal } from './api/callerContext.js';
 import { callerTokenStore, type TokenStore } from './api/tokenStore.js';
@@ -114,13 +115,34 @@ async function requireCaller(
   return verified;
 }
 
+const LOGGABLE_LABEL = /^[\w./-]{1,64}$/;
+
+const loggableLabel = (value: unknown): string => {
+  if (typeof value !== 'string' || !value) return 'unknown';
+  return LOGGABLE_LABEL.test(value) ? value : 'invalid';
+};
+
+export function mcpToolLabel(message: JSONRPCMessage): string {
+  if (!('method' in message)) return 'unknown';
+  if (message.method !== 'tools/call') return loggableLabel(message.method);
+  return loggableLabel((message.params as { name?: unknown } | undefined)?.name);
+}
+
 async function handleMcpRequest(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   opts: HttpServerOptions,
   who: string,
 ): Promise<void> {
-  console.error(`[mcp] ${new Date().toISOString()} POST /mcp client=${who}`);
+  const startedAt = new Date().toISOString();
+  const tools: string[] = [];
+  let logged = false;
+  const toolField = () => `tool=${tools.length ? tools.join(',') : 'unknown'}`;
+  const logRequest = () => {
+    if (logged) return;
+    logged = true;
+    console.error(`[mcp] ${startedAt} POST /mcp client=${who} ${toolField()}`);
+  };
   let server: Server | undefined;
   let transport: StreamableHTTPServerTransport | undefined;
   res.on('close', () => {
@@ -132,6 +154,9 @@ async function handleMcpRequest(
     const tokens = opts.tokenStore ?? callerTokenStore;
     server = opts.createServer();
     transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    transport.onmessage = (message) => {
+      if (tools.push(mcpToolLabel(message)) === 1) queueMicrotask(logRequest);
+    };
     const connected = { server, transport };
     await runWithCaller({ caller: who, tokens, renewal: opts.renewal }, () =>
       runWithCacheScopeOrBypass(scope, async () => {
@@ -139,8 +164,10 @@ async function handleMcpRequest(
         await connected.transport.handleRequest(req, res);
       })
     );
+    logRequest();
   } catch (error) {
-    console.error('[mcp] request failed:', error);
+    logRequest();
+    console.error(`[mcp] request failed client=${who} ${toolField()}:`, error);
     if (!res.headersSent) {
       json(res, 500, { jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null });
     }

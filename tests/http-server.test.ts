@@ -6,7 +6,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
-import { createAccessJwtVerifier, createHttpServer, gracefulClose, trackConnections, type HttpServerOptions } from '../src/httpServer.js';
+import { createAccessJwtVerifier, createHttpServer, gracefulClose, mcpToolLabel, trackConnections, type HttpServerOptions } from '../src/httpServer.js';
 import { currentCacheScope, sharedLoginScope, SOURCE_USER_PRINCIPAL } from '../src/cache/scope.js';
 import { SimpleCache, runWithCacheScope } from '../src/cache/index.js';
 import { cacheScopeForAuthMode } from '../src/cache/callerScope.js';
@@ -251,14 +251,84 @@ describe('request failures', () => {
       allowUnauthenticated: true,
       createServer: () => { throw new Error('secret internal detail'); },
     });
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
     try {
       const res = await fetch(`${svc.base}/mcp`, { method: 'POST', headers: mcpHeaders, body: jsonRpc('tools/list') });
       expect(res.status).toBe(500);
       expect(await res.text()).not.toContain('secret internal detail');
       expect((await fetch(`${svc.base}/health`)).status).toBe(200);
+      const lines = logged.mock.calls.map((args) => String(args[0]));
+      expect(lines.some((line) => line.endsWith('POST /mcp client=anonymous tool=unknown'))).toBe(true);
+      expect(lines).toContain('[mcp] request failed client=anonymous tool=unknown:');
     } finally {
+      logged.mockRestore();
       svc.stop();
     }
+  });
+});
+
+describe('tool label on [mcp] log lines', () => {
+  let svc: Awaited<ReturnType<typeof listen>>;
+  beforeAll(async () => { svc = await listen({ allowUnauthenticated: true }); });
+  afterAll(() => svc.stop());
+
+  const postLines = async (init: RequestInit): Promise<{ status: number; lines: string[] }> => {
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await fetch(`${svc.base}/mcp`, { method: 'POST', ...init });
+      await res.text();
+      const lines = logged.mock.calls.map((args) => String(args[0])).filter((line) => line.startsWith('[mcp]'));
+      return { status: res.status, lines };
+    } finally {
+      logged.mockRestore();
+    }
+  };
+  const call = (body: unknown) => ({ headers: mcpHeaders, body: JSON.stringify(body) });
+
+  it('names the called tool for tools/call and the method otherwise', async () => {
+    const tool = await postLines(call({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'getSales', arguments: {} } }));
+    expect(tool.lines).toEqual([expect.stringMatching(/^\[mcp\] \S+ POST \/mcp client=anonymous tool=getSales$/)]);
+    const list = await postLines(call({ jsonrpc: '2.0', id: 2, method: 'tools/list' }));
+    expect(list.lines).toEqual([expect.stringMatching(/ POST \/mcp client=anonymous tool=tools\/list$/)]);
+    const ping = await postLines(call({ jsonrpc: '2.0', id: 3, method: 'ping' }));
+    expect(ping.lines).toEqual([expect.stringMatching(/ tool=ping$/)]);
+    const note = await postLines(call({ jsonrpc: '2.0', method: 'notifications/initialized' }));
+    expect(note.status).toBe(202);
+    expect(note.lines).toEqual([expect.stringMatching(/ tool=notifications\/initialized$/)]);
+  });
+
+  it('names every message of a batch, in order', async () => {
+    const batch = await postLines(call([
+      { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'getClients', arguments: {} } },
+    ]));
+    expect(batch.lines).toEqual([expect.stringMatching(/ tool=tools\/list,getClients$/)]);
+  });
+
+  it('logs tool=unknown, once, when no message is read', async () => {
+    const malformed = await postLines({ headers: mcpHeaders, body: '{not json' });
+    const wrongType = await postLines({ headers: { ...mcpHeaders, 'Content-Type': 'text/plain' }, body: jsonRpc('tools/list') });
+    const wrongAccept = await postLines({ headers: { ...mcpHeaders, Accept: 'application/json' }, body: jsonRpc('tools/list') });
+    expect([malformed.status, wrongType.status, wrongAccept.status]).toEqual([400, 415, 406]);
+    for (const { lines } of [malformed, wrongType, wrongAccept]) {
+      expect(lines).toEqual([expect.stringMatching(/ POST \/mcp client=anonymous tool=unknown$/)]);
+    }
+  });
+
+  it('labels a message with no method, or a tools/call with no usable name, as unknown', () => {
+    expect(mcpToolLabel({ jsonrpc: '2.0', id: 1, result: {} })).toBe('unknown');
+    expect(mcpToolLabel({ jsonrpc: '2.0', id: 1, method: 'tools/call' })).toBe('unknown');
+    expect(mcpToolLabel({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: '' } })).toBe('unknown');
+    expect(mcpToolLabel({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 42 } })).toBe('unknown');
+  });
+
+  it('never writes a client-chosen name that could break or forge a log line', async () => {
+    const forged = 'x\n[mcp] 2026-01-01T00:00:00.000Z POST /mcp client=admin tool=getSales';
+    expect(mcpToolLabel({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: forged } })).toBe('invalid');
+    expect(mcpToolLabel({ jsonrpc: '2.0', id: 1, method: 'a b' })).toBe('invalid');
+    expect(mcpToolLabel({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x'.repeat(65) } })).toBe('invalid');
+    const sent = await postLines(call({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: forged, arguments: {} } }));
+    expect(sent.lines).toEqual([expect.stringMatching(/ POST \/mcp client=anonymous tool=invalid$/)]);
   });
 });
 
