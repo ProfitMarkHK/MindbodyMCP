@@ -2,6 +2,58 @@ import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/clie
 
 type ServicePriority = 'High' | 'Medium' | 'Low';
 
+interface CatalogueService {
+  id: number;
+  name: string;
+  price: number;
+  onlinePrice?: number;
+  taxIncludedAmount?: number;
+  taxRate?: number;
+  programId?: number;
+  count?: number;
+  expirationUnit?: string;
+  expirationLength?: number;
+  membershipId?: number;
+  priority?: ServicePriority;
+}
+
+interface CataloguePackage {
+  id: number;
+  name: string;
+  discountPercentage?: number;
+  sellOnline?: boolean;
+  classCount?: number;
+  price?: number;
+  services?: Array<{
+    id: number;
+    name: string;
+    count?: number;
+    price?: number;
+    onlinePrice?: number;
+  }>;
+  products?: Array<{
+    id: string;
+    name: string;
+    price?: number;
+    onlinePrice?: number;
+  }>;
+}
+
+interface CatalogueProduct {
+  id: string;
+  name: string;
+  price: number;
+  onlinePrice?: number;
+  description?: string;
+  longDescription?: string;
+  categoryId?: number;
+  subCategoryId?: number;
+  color?: string;
+  size?: string;
+  taxIncludedAmount?: number;
+  taxRate?: number;
+}
+
 export async function getServicesTool(
   programIds?: number[],
   sessionTypeIds?: number[],
@@ -10,20 +62,7 @@ export async function getServicesTool(
   hideRelatedPrograms: boolean = false,
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
-  services: Array<{
-    id: number;
-    name: string;
-    price: number;
-    onlinePrice?: number;
-    taxIncludedAmount?: number;
-    taxRate?: number;
-    programId?: number;
-    count?: number;
-    expirationUnit?: string;
-    expirationLength?: number;
-    membershipId?: number;
-    priority?: ServicePriority;
-  }>;
+  services: CatalogueService[];
   totalServices: number;
 }> {
   const { items: servicesRaw, totalResults } = await fetchAllPages<any>(
@@ -39,7 +78,7 @@ export async function getServicesTool(
     'Services'
   );
 
-  const services = servicesRaw.map((service: any) => ({
+  const services = servicesRaw.map((service: any): CatalogueService => ({
     id: Number(service.Id ?? service.id),
     name: service.Name,
     price: Number(service.Price ?? 0),
@@ -71,27 +110,7 @@ export async function getPackagesTool(
   sellOnline?: boolean,
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
-  packages: Array<{
-    id: number;
-    name: string;
-    discountPercentage?: number;
-    sellOnline?: boolean;
-    classCount?: number;
-    price?: number;
-    services?: Array<{
-      id: number;
-      name: string;
-      count?: number;
-      price?: number;
-      onlinePrice?: number;
-    }>;
-    products?: Array<{
-      id: string;
-      name: string;
-      price?: number;
-      onlinePrice?: number;
-    }>;
-  }>;
+  packages: CataloguePackage[];
   totalPackages: number;
 }> {
   const { items: packageRows, totalResults } = await fetchAllPages<any>(
@@ -105,7 +124,7 @@ export async function getPackagesTool(
     'Packages'
   );
 
-  const packages = packageRows.map((pkg: any) => {
+  const packages = packageRows.map((pkg: any): CataloguePackage => {
     const services = Array.isArray(pkg.Services) ? pkg.Services : [];
     const products = Array.isArray(pkg.Products) ? pkg.Products : [];
 
@@ -152,20 +171,7 @@ export async function getProductsTool(
   sellOnline?: boolean,
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
-  products: Array<{
-    id: string;
-    name: string;
-    price: number;
-    onlinePrice?: number;
-    description?: string;
-    longDescription?: string;
-    categoryId?: number;
-    subCategoryId?: number;
-    color?: string;
-    size?: string;
-    taxIncludedAmount?: number;
-    taxRate?: number;
-  }>;
+  products: CatalogueProduct[];
   totalProducts: number;
 }> {
   const { items: productRows, totalResults } = await fetchAllPages<any>(
@@ -181,7 +187,7 @@ export async function getProductsTool(
     'Products'
   );
 
-  const products = productRows.map((product: any) => ({
+  const products = productRows.map((product: any): CatalogueProduct => ({
     id: product.Id,
     name: product.Name,
     price: product.Price,

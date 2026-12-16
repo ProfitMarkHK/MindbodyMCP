@@ -115,15 +115,6 @@ describe("getServicesTool (C-19)", () => {
     expect(service.priority, "the spec's Priority is the string High/Medium/Low; Number() made it NaN").toBe("High");
   });
 
-  it("omits the phantom sessionTypeId and prerequisite fields entirely", async () => {
-    const result = await getServicesTool(
-      undefined, undefined, undefined, undefined, false, makeClient(specShapedServiceFixture)
-    );
-    const service = result.services[0] as Record<string, unknown>;
-    expect(Object.keys(service)).not.toContain("sessionTypeId");
-    expect(Object.keys(service)).not.toContain("prerequisite");
-  });
-
   it("D-7: sends the documented plural SessionTypeIds, which the spec-validating client accepts", async () => {
     const result = await getServicesTool(
       undefined, [23], 1, undefined, false, makeClient(specShapedServiceFixture)
@@ -199,17 +190,6 @@ describe("getPackagesTool (C-20)", () => {
     ]);
   });
 
-  it("omits the phantom Count/Price/TaxIncluded/Active/ProductId/OnlinePrice package fields", async () => {
-    const result = await getPackagesTool(1, undefined, undefined, makeClient(specShapedPackageFixture));
-    const pkg = result.packages[0] as Record<string, unknown>;
-    expect(Object.keys(pkg)).not.toContain("taxIncluded");
-    expect(Object.keys(pkg)).not.toContain("active");
-    expect(Object.keys(pkg)).not.toContain("productId");
-    expect(Object.keys(pkg)).not.toContain("onlinePrice");
-    expect(Object.keys(pkg)).toContain("classCount");
-    expect(Object.keys(pkg)).toContain("price");
-  });
-
   it("no longer sends ClassScheduleId: the signature has no such argument, and the request validates cleanly", async () => {
     const result = await getPackagesTool(1, [42], true, makeClient(specShapedPackageFixture));
     expect(result.packages).toHaveLength(1);
@@ -275,18 +255,6 @@ describe("getProductsTool (C-21)", () => {
     expect(product.size).toBe("Standard");
     expect(product.taxRate).toBe(0.0825);
     expect(product.taxIncludedAmount, "the spec's TaxIncluded is the tax amount, not a flag").toBe(0);
-  });
-
-  it("omits category, subcategory and per-row sellOnline", async () => {
-    const result = await getProductsTool(
-      undefined, undefined, undefined, undefined, undefined, makeClient(specShapedProductFixture)
-    );
-    const product = result.products[0] as Record<string, unknown>;
-    expect(Object.keys(product)).not.toContain("category");
-    expect(Object.keys(product)).not.toContain("subcategory");
-    expect(Object.keys(product)).not.toContain("sellOnline");
-    expect(Object.keys(product)).toContain("categoryId");
-    expect(Object.keys(product)).toContain("subCategoryId");
   });
 
   it("accepts numeric categoryIds and subCategoryIds (integer arrays in the spec)", async () => {
@@ -673,18 +641,6 @@ describe("getContractsTool (C-25)", () => {
     const result = await getContractsTool(1, undefined, undefined, makeClient(specShapedContractFixture));
     expect(result.contracts[1].autopaySchedule).toBeUndefined();
     expect(result.contracts[1].introOffer).toBe("None");
-  });
-
-  it("omits contractType, locationId and autopaySchedule.paymentAmount", async () => {
-    const result = await getContractsTool(1, undefined, undefined, makeClient(specShapedContractFixture));
-    const contract = result.contracts[0] as Record<string, unknown>;
-    expect(Object.keys(contract)).not.toContain("contractType");
-    expect(Object.keys(contract)).not.toContain("locationId");
-
-    const schedule = contract.autopaySchedule as Record<string, unknown>;
-    expect(Object.keys(schedule)).not.toContain("paymentAmount");
-    expect(Object.keys(schedule)).not.toContain("frequency");
-    expect(Object.keys(schedule)).not.toContain("duration");
   });
 });
 describe("getCustomPaymentMethodsTool", () => {

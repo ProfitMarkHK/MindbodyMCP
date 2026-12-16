@@ -62,28 +62,30 @@ export async function purchaseContractTool(
   }
 }
 
+interface ContractOffer {
+  id: number;
+  name: string;
+  description?: string;
+  assignsMembershipId?: number;
+  assignsMembershipName?: string;
+  soldOnline: boolean;
+  agreementTerms?: string;
+  autopaySchedule?: {
+    frequencyType: string;
+    frequencyValue?: number;
+    frequencyTimeUnit?: string;
+    recurringPaymentAmountTotal?: number;
+  };
+  introOffer?: string;
+}
+
 export async function getContractsTool(
   locationId: number,
   contractIds?: number[],
   soldOnline?: boolean,
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
-  contracts: Array<{
-    id: number;
-    name: string;
-    description?: string;
-    assignsMembershipId?: number;
-    assignsMembershipName?: string;
-    soldOnline: boolean;
-    agreementTerms?: string;
-    autopaySchedule?: {
-      frequencyType: string;
-      frequencyValue?: number;
-      frequencyTimeUnit?: string;
-      recurringPaymentAmountTotal?: number;
-    };
-    introOffer?: string;
-  }>;
+  contracts: ContractOffer[];
   totalContracts: number;
 }> {
   const { items: contractRows, totalResults } = await fetchAllPages<any>(
@@ -97,7 +99,7 @@ export async function getContractsTool(
     'Contracts'
   );
 
-  const contracts = contractRows.map((contract: any) => ({
+  const contracts = contractRows.map((contract: any): ContractOffer => ({
     id: contract.Id,
     name: contract.Name,
     description: contract.Description,
