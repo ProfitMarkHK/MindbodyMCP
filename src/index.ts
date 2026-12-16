@@ -194,9 +194,27 @@ configureReadOnlyMode(readOnlyDecision);
 installReadOnlyGuards();
 console.error(describeReadOnlyMode(readOnlyDecision));
 
+type JsonSchemaType = 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null';
+
+interface PropSchema {
+  type: JsonSchemaType | JsonSchemaType[];
+  description?: string;
+  enum?: Array<string | number | boolean | null>;
+  items?: PropSchema;
+  properties?: Record<string, PropSchema>;
+  required?: string[];
+  minimum?: number;
+}
+
+interface ToolDef {
+  name: string;
+  description: string;
+  inputSchema: { type: 'object'; properties: Record<string, PropSchema>; required?: string[] };
+}
+
 export const listToolsHandler = async (): Promise<ListToolsResult> => {
   return {
-    tools: decorateTools([
+    tools: decorateTools<ToolDef>([
       {
         name: 'getTeacherSchedule',
         description: 'Get a teacher\'s class schedule for a specified date range',

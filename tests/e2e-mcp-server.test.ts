@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { z } from 'zod';
 import {
   CANCELLATION_FIXTURES,
   ENROLLMENT_FIXTURES,
@@ -97,24 +96,6 @@ const EXPECTED_TOOL_NAMES = [
   'getClientEnrollments',
   'cancelEnrollmentVisits',
 ] as const;
-
-const mcpInputSchemaNode: z.ZodTypeAny = z.lazy(() =>
-  z
-    .object({
-      type: z
-        .union([
-          z.enum(['object', 'array', 'string', 'number', 'integer', 'boolean', 'null']),
-          z.array(z.string()),
-        ])
-        .optional(),
-      description: z.string().optional(),
-      enum: z.array(z.unknown()).optional(),
-      properties: z.record(z.string(), mcpInputSchemaNode).optional(),
-      items: mcpInputSchemaNode.optional(),
-      required: z.array(z.string()).optional(),
-    })
-    .passthrough()
-);
 
 interface ToolDescriptor {
   name: string;
@@ -371,29 +352,11 @@ describe('tools/list', () => {
     }
   });
 
-  itE2E('declares a schema that is a valid JSON Schema object for every tool', async () => {
-    const { tools } = await client.listTools();
-    for (const tool of tools as ToolDescriptor[]) {
-      expect(tool.inputSchema).toBeDefined();
-      const parsed = mcpInputSchemaNode.safeParse(tool.inputSchema);
-      if (!parsed.success) {
-        throw new Error(
-          `${tool.name}: invalid inputSchema — ${parsed.error.issues
-            .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
-            .join('; ')}`
-        );
-      }
-      expect(tool.inputSchema.type).toBe('object');
-      const properties = (tool.inputSchema as { properties?: Record<string, unknown> }).properties;
-      expect(properties).toBeTypeOf('object');
-    }
-  });
-
-  itE2E('declares every required field inside properties, and types every property', async () => {
+  itE2E('declares every required field inside properties', async () => {
     const { tools } = await client.listTools();
     for (const tool of tools as ToolDescriptor[]) {
       const schema = tool.inputSchema as {
-        properties?: Record<string, { type?: unknown }>;
+        properties?: Record<string, unknown>;
         required?: string[];
       };
       const properties = schema.properties ?? {};
@@ -403,10 +366,6 @@ describe('tools/list', () => {
           Object.keys(properties),
           `${tool.name} requires "${required}" but does not declare it in properties`
         ).toContain(required);
-      }
-
-      for (const [name, definition] of Object.entries(properties)) {
-        expect(definition.type, `${tool.name}.${name} has no type`).toBeDefined();
       }
     }
   });
