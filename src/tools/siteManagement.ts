@@ -71,30 +71,32 @@ export async function getSitesTool(
   };
 }
 
+interface SiteLocation {
+  id: number;
+  name: string;
+  description?: string;
+  hasClasses: boolean;
+  phoneExtension?: string;
+  address?: string;
+  address2?: string;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+  latitude?: number;
+  longitude?: number;
+  phone?: string;
+  imageUrls?: string[];
+  amenities?: Array<{
+    id: number;
+    name: string;
+  }>;
+}
+
 export async function getLocationsTool(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
 ): Promise<{
-  locations: Array<{
-    id: number;
-    name: string;
-    description?: string;
-    hasClasses: boolean;
-    phoneExtension?: string;
-    address?: string;
-    address2?: string;
-    city?: string;
-    state?: string;
-    postalCode?: string;
-    latitude?: number;
-    longitude?: number;
-    phone?: string;
-    imageUrls?: string[];
-    amenities?: Array<{
-      id: number;
-      name: string;
-    }>;
-  }>;
+  locations: SiteLocation[];
   totalLocations: number;
 }> {
   const cacheKey = 'locations';
@@ -105,7 +107,7 @@ export async function getLocationsTool(
     cache.setSiteWide(cacheKey, cached, 60);
   }
 
-  const locations = (cached.items ?? cached.Locations ?? []).map((location: any) => ({
+  const locations = (cached.items ?? cached.Locations ?? []).map((location: any): SiteLocation => ({
     id: location.Id,
     name: location.Name,
     description: location.Description,
@@ -208,25 +210,27 @@ export async function getResourcesTool(
   };
 }
 
+interface SiteSessionType {
+  id: number;
+  name: string;
+  defaultDuration?: number;
+  staffTimeLength?: number;
+  resourceRequired?: boolean;
+  numDeducted?: number;
+  programId: number;
+  category?: string;
+  categoryId?: number;
+  subcategory?: string;
+  subcategoryId?: number;
+  type: string;
+}
+
 export async function getSessionTypesTool(
   programIds?: number[],
   onlineOnly: boolean = false,
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
-  sessionTypes: Array<{
-    id: number;
-    name: string;
-    defaultDuration?: number;
-    staffTimeLength?: number;
-    resourceRequired?: boolean;
-    numDeducted?: number;
-    programId: number;
-    category?: string;
-    categoryId?: number;
-    subcategory?: string;
-    subcategoryId?: number;
-    type: string;
-  }>;
+  sessionTypes: SiteSessionType[];
   totalSessionTypes: number;
 }> {
   const { items: sessionRows, totalResults } = await fetchAllPages<any>(
@@ -239,7 +243,7 @@ export async function getSessionTypesTool(
     'SessionTypes'
   );
 
-  const sessionTypes = sessionRows.map((session: any) => ({
+  const sessionTypes = sessionRows.map((session: any): SiteSessionType => ({
     id: session.Id,
     name: session.Name,
     defaultDuration: session.DefaultTimeLength,

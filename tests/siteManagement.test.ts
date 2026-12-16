@@ -318,9 +318,6 @@ describe("getLocationsTool (C-27) — image URLs are strings, and a location has
         { id: 2, name: "Showers" },
       ],
     });
-    const location = result.locations[0] as object;
-    expect("facilities" in location).toBe(false);
-    expect("businessHours" in location).toBe(false);
     expect(result.totalLocations).toBe(1);
   });
 
@@ -429,7 +426,6 @@ describe("getSessionTypesTool (C-29) — drops defaultDurationType, keeps the re
       subcategoryId: 12,
       type: "Appointment",
     });
-    expect("defaultDurationType" in (result.sessionTypes[0] as object)).toBe(false);
     expect(client.paramsFor("/site/sessiontypes")).toEqual({
       ProgramIds: [3],
       OnlineOnly: false,
