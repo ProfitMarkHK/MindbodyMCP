@@ -153,7 +153,6 @@ describe("getClassesTool — C-6 Substitute field", () => {
     );
     expect(result.classes).toHaveLength(1);
     expect(result.classes[0].substitute).toBe(true);
-    expect("isSubstitute" in result.classes[0]).toBe(false);
   });
 
   it("reads false when Substitute is false", async () => {
@@ -190,15 +189,13 @@ describe("getClassDescriptionsTool — C-7 ImageURL field", () => {
 });
 
 describe("addClientToClassTool — C-8 response carries only Visit", () => {
-  it("returns visitId and serviceId and drops the phantom payment fields", async () => {
+  it("returns visitId and serviceId", async () => {
     const result = await addClientToClassTool(
       "c1", 1, false, false, undefined, makeClient(addClientToClassFixture), emptyCache()
     );
     expect(result.success).toBe(true);
     expect(result.visitId).toBe(9001);
     expect(result.serviceId, "ServiceId: null (no service charged) is normalised to absent").toBeUndefined();
-    expect("requiresPayment" in result).toBe(false);
-    expect("amountDue" in result).toBe(false);
   });
 
   it("reports serviceId when the visit carries one", async () => {
@@ -279,11 +276,6 @@ describe("getWaitlistEntriesTool — C-9 nested shape, C-10 filter required", ()
     expect(entry.classDate).toBe("2025-06-01T09:00:00");
   });
 
-  it("drops the phantom position field", async () => {
-    const result = await getWaitlistEntriesTool([7001], undefined, undefined, makeClient(waitlistFixture));
-    expect("position" in result.entries[0]).toBe(false);
-  });
-
   it("refuses a call with no filter rather than sending one the endpoint rejects", async () => {
     await expect(getWaitlistEntriesTool(undefined, undefined, undefined, makeClient(waitlistFixture)))
       .rejects.toThrow(/at least one filter/);
@@ -303,13 +295,11 @@ describe("getWaitlistEntriesTool — C-9 nested shape, C-10 filter required", ()
 });
 
 describe("substituteClassTeacherTool — C-11 request body and response shape", () => {
-  it("maps Staff and the Substitute boolean; no SubstituteTeacher object", async () => {
+  it("maps Staff and the Substitute boolean", async () => {
     const result = await substituteClassTeacherTool(1, 301, makeClient(substituteFixture), emptyCache());
     expect(result.success).toBe(true);
     expect(result.updatedClass?.teacherName).toBe("Sam Replacement");
     expect(result.updatedClass?.substitute).toBe(true);
-    expect("substituteTeacher" in (result.updatedClass ?? {})).toBe(false);
-    expect("originalTeacher" in (result.updatedClass ?? {})).toBe(false);
   });
 });
 
@@ -320,12 +310,6 @@ describe("getClassSchedulesTool — C-12 day flags and IsAvailable", () => {
     expect(result.schedules[0].days).toEqual(["Monday", "Saturday"]);
     expect(result.schedules[0].isAvailable).toBe(true);
     expect(result.schedules[0].className).toBe("Pilates");
-  });
-
-  it("drops the phantom dayOfWeek/isActive fields", async () => {
-    const result = await getClassSchedulesTool(undefined, undefined, undefined, undefined, makeClient(classScheduleFixture));
-    expect("dayOfWeek" in result.schedules[0]).toBe(false);
-    expect("isActive" in result.schedules[0]).toBe(false);
   });
 
   it("sends only spec-defined query parameters", async () => {
@@ -340,7 +324,7 @@ describe("getClassSchedulesTool — C-12 day flags and IsAvailable", () => {
 });
 
 describe("getClassVisitsTool — C-13 ids only, no client object", () => {
-  it("returns client ids, resolves locationName, and drops name fields", async () => {
+  it("returns client ids and resolves locationName", async () => {
     const result = await getClassVisitsTool(42, undefined, makeClient(classVisitsFixture), emptyCache());
     expect(result.totalVisits).toBe(1);
     const visit = result.visits[0];
@@ -349,10 +333,6 @@ describe("getClassVisitsTool — C-13 ids only, no client object", () => {
     expect(visit.staffId).toBe(301);
     expect(visit.serviceId).toBe(4001);
     expect(visit.locationName).toBe("Uptown");
-    expect("clientFirstName" in visit).toBe(false);
-    expect("clientLastName" in visit).toBe(false);
-    expect("clientEmail" in visit).toBe(false);
-    expect("clientPhone" in visit).toBe(false);
   });
 
   it("leaves locationName undefined when the location is not in the catalogue", async () => {

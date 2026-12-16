@@ -32,7 +32,23 @@ function staffDisplayName(staff: any): string {
   return staff?.DisplayName || `${staff?.FirstName || ''} ${staff?.LastName || ''}`.trim();
 }
 
-function formattedClass(cls: Class) {
+interface ClassSummary {
+  id: number;
+  name: string;
+  description: string;
+  instructor: string;
+  startTime: string;
+  endTime: string;
+  location: string;
+  spotsAvailable: number;
+  totalSpots: number;
+  isWaitlistAvailable: boolean;
+  isCanceled: boolean;
+  substitute: boolean;
+  virtualStreamLink?: string;
+}
+
+function formattedClass(cls: Class): ClassSummary {
   return {
     id: cls.Id,
     name: cls.ClassDescription?.Name || '',
@@ -59,21 +75,7 @@ export async function getClassesTool(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
 ): Promise<{
-  classes: Array<{
-    id: number;
-    name: string;
-    description: string;
-    instructor: string;
-    startTime: string;
-    endTime: string;
-    location: string;
-    spotsAvailable: number;
-    totalSpots: number;
-    isWaitlistAvailable: boolean;
-    isCanceled: boolean;
-    substitute: boolean;
-    virtualStreamLink?: string;
-  }>;
+  classes: ClassSummary[];
   summary: {
     totalClasses: number;
     totalAvailableSpots: number;
@@ -179,7 +181,15 @@ function classBookingPayload(
   };
 }
 
-function bookedClassResult(response: any, waitlist: boolean) {
+interface AddClientToClassResult {
+  success: boolean;
+  dryRun?: boolean;
+  visitId?: number;
+  serviceId?: number;
+  message: string;
+}
+
+function bookedClassResult(response: any, waitlist: boolean): AddClientToClassResult {
   return {
     success: true,
     visitId: response.Visit?.Id,
@@ -196,13 +206,7 @@ export async function addClientToClassTool(
   test?: boolean,
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
-): Promise<{
-  success: boolean;
-  dryRun?: boolean;
-  visitId?: number;
-  serviceId?: number;
-  message: string;
-}> {
+): Promise<AddClientToClassResult> {
   if (test !== undefined && typeof test !== 'boolean') {
     return { success: false, message: `test ${JSON.stringify(test)} is not a boolean` };
   }
@@ -380,7 +384,21 @@ function clientDisplayName(clientObject: any): string | undefined {
   return `${clientObject.FirstName ?? ''} ${clientObject.LastName ?? ''}`.trim();
 }
 
-function waitlistEntry(entry: any) {
+interface WaitlistEntry {
+  id: number;
+  classId: number;
+  className?: string;
+  classDate?: string;
+  classScheduleId?: number;
+  clientId?: string;
+  clientName?: string;
+  enrollmentDateForward?: string;
+  requestDatetime?: string;
+  visitRefNo?: number;
+  web?: boolean;
+}
+
+function waitlistEntry(entry: any): WaitlistEntry {
   const classDescription = entry.ClassSchedule?.ClassDescription;
   const clientObject = entry.Client;
   return {
@@ -404,19 +422,7 @@ export async function getWaitlistEntriesTool(
   clientIds?: string[],
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
-  entries: Array<{
-    id: number;
-    classId: number;
-    className?: string;
-    classDate?: string;
-    classScheduleId?: number;
-    clientId?: string;
-    clientName?: string;
-    enrollmentDateForward?: string;
-    requestDatetime?: string;
-    visitRefNo?: number;
-    web?: boolean;
-  }>;
+  entries: WaitlistEntry[];
   totalEntries: number;
 }> {
   const filters: Record<string, unknown[]> = { classScheduleIds, classIds, clientIds };
@@ -451,7 +457,16 @@ export async function getWaitlistEntriesTool(
   };
 }
 
-function substitutedClass(updated: any) {
+interface SubstitutedClass {
+  id: number;
+  name: string;
+  teacherId?: number;
+  teacherName?: string;
+  substitute?: boolean;
+  startTime?: string;
+}
+
+function substitutedClass(updated: any): SubstitutedClass | undefined {
   if (!updated) return undefined;
   const staff = updated.Staff;
   return {
@@ -472,14 +487,7 @@ export async function substituteClassTeacherTool(
 ): Promise<{
   success: boolean;
   message: string;
-  updatedClass?: {
-    id: number;
-    name: string;
-    teacherId?: number;
-    teacherName?: string;
-    substitute?: boolean;
-    startTime?: string;
-  };
+  updatedClass?: SubstitutedClass;
 }> {
   try {
     const response = await client.post<any>('/class/substituteclassteacher', {
@@ -512,7 +520,20 @@ const SCHEDULE_DAYS_IN_CLASS_SCHEDULE_FLAG_ORDER = [
   'Saturday',
 ] as const;
 
-function classSchedule(schedule: any) {
+interface ClassScheduleSummary {
+  id: number;
+  className: string;
+  instructor: string;
+  location: string;
+  days: string[];
+  startTime: string;
+  endTime: string;
+  startDate: string;
+  endDate?: string;
+  isAvailable: boolean;
+}
+
+function classSchedule(schedule: any): ClassScheduleSummary {
   return {
     id: schedule.Id,
     className: schedule.ClassDescription?.Name || '',
@@ -534,18 +555,7 @@ export async function getClassSchedulesTool(
   programIds?: number[],
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
-  schedules: Array<{
-    id: number;
-    className: string;
-    instructor: string;
-    location: string;
-    days: string[];
-    startTime: string;
-    endTime: string;
-    startDate: string;
-    endDate?: string;
-    isAvailable: boolean;
-  }>;
+  schedules: ClassScheduleSummary[];
   totalSchedules: number;
 }> {
   const { items: scheduleRows } = await fetchAllPages<any>(
@@ -587,14 +597,32 @@ function classVisitInfo(response: any, classId: number) {
   };
 }
 
-function serviceIdentity(visit: any) {
+interface ClassVisit {
+  id: number;
+  classId: number;
+  clientId?: string;
+  clientUniqueId?: number;
+  staffId?: number;
+  startDateTime: string;
+  endDateTime: string;
+  signedIn: boolean;
+  webSignup: boolean;
+  makeUp: boolean;
+  lateCancel: boolean;
+  serviceName?: string;
+  serviceId?: number;
+  locationId?: number;
+  locationName?: string;
+}
+
+function serviceIdentity(visit: any): Pick<ClassVisit, 'serviceName' | 'serviceId'> {
   return {
     serviceName: visit.ServiceName ?? visit.Service?.Name,
     serviceId: visit.ServiceId ?? visit.Service?.Id,
   };
 }
 
-function classVisit(visit: any, classId: number, locations: Map<number, string>) {
+function classVisit(visit: any, classId: number, locations: Map<number, string>): ClassVisit {
   return {
     id: visit.Id,
     classId: visit.ClassId || classId,
@@ -636,23 +664,7 @@ export async function getClassVisitsTool(
     endTime: string;
     location: string;
   };
-  visits: Array<{
-    id: number;
-    classId: number;
-    clientId?: string;
-    clientUniqueId?: number;
-    staffId?: number;
-    startDateTime: string;
-    endDateTime: string;
-    signedIn: boolean;
-    webSignup: boolean;
-    makeUp: boolean;
-    lateCancel: boolean;
-    serviceName?: string;
-    serviceId?: number;
-    locationId?: number;
-    locationName?: string;
-  }>;
+  visits: ClassVisit[];
   totalVisits: number;
   summary: {
     totalSignedIn: number;
