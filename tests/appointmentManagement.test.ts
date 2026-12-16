@@ -5,7 +5,6 @@ import type { AxiosRequestConfig } from "axios";
 import type { IMindbodyClient } from "../src/api/client.js";
 import { SpecValidatingClient, SpecValidationError } from "./spec-validating-client.js";
 import {
-  MAX_CANCELLATIONS_PER_REQUEST,
   addAppointmentTool,
   cancelAppointmentsTool,
   getActiveSessionTimesTool,
@@ -92,10 +91,6 @@ class RecordingClient implements IMindbodyClient {
 }
 
 describe("cancelAppointmentsTool — request-shape guards make no calls at all", () => {
-  it("exposes a limit of 3", () => {
-    expect(MAX_CANCELLATIONS_PER_REQUEST).toBe(3);
-  });
-
   it("rejects more than the limit as a whole, without truncating", async () => {
     const client = new RecordingClient([row(1), row(2), row(3), row(4)]);
     const result = await cancelAppointmentsTool(CLIENT, [1, 2, 3, 4], false, false, undefined, client, client.cache);

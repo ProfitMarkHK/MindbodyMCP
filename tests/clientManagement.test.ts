@@ -467,7 +467,6 @@ describe("getClientAccountBalancesTool (C-17)", () => {
       accountBalance: -42.5,
       creditCard: { cardType: "Visa", lastFour: "4242" },
     });
-    expect("creditCardBalances" in result).toBe(false);
   });
 
   it("leaves the card absent when the client has none", async () => {

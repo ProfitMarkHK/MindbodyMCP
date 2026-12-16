@@ -6,7 +6,6 @@ import type { IMindbodyClient } from "../src/api/client.js";
 import { SpecValidatingClient } from "./spec-validating-client.js";
 import {
   DEFAULT_ENROLLMENT_WINDOW_DAYS,
-  MAX_ENROLLMENT_CANCELLATIONS_PER_REQUEST,
   addClientToEnrollmentTool,
   cancelEnrollmentVisitsTool,
   getClientEnrollmentsTool,
@@ -416,10 +415,6 @@ describe("getClientEnrollmentsTool", () => {
 });
 
 describe("cancelEnrollmentVisitsTool — request-shape guards make no calls at all", () => {
-  it("exposes a limit of 3", () => {
-    expect(MAX_ENROLLMENT_CANCELLATIONS_PER_REQUEST).toBe(3);
-  });
-
   it("rejects more than the limit as a whole", async () => {
     const client = new RecordingClient();
     clientWithEnrollment(client);

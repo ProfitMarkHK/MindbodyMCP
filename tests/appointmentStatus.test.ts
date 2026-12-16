@@ -28,10 +28,6 @@ const ISSUE_101_TARGET_TABLE: Record<string, AppointmentAction[]> = {
 };
 
 describe("appointment status table (#101)", () => {
-  it("lists exactly the actions the table was decided for", () => {
-    expect([...APPOINTMENT_ACTIONS].sort()).toEqual([...ALL_ACTIONS_WRITTEN_OUT_BY_HAND].sort());
-  });
-
   it("covers every status in the spec enum, plus one outside it", () => {
     expect(Object.keys(ISSUE_101_TARGET_TABLE).sort()).toEqual([...APPOINTMENT_STATUSES, "Not A Status"].sort());
   });

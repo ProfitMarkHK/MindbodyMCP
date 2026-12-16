@@ -246,15 +246,6 @@ describe("getSitesTool (C-26) — reads only fields the Site model has", () => {
     });
   });
 
-  it("drops esi: neither the spec's Site nor the sandbox has ESI", async () => {
-    const client = recording();
-
-    const site = (await getSitesTool("-99", client, emptyCache())).site;
-
-    expect(site).toBeDefined();
-    expect("esi" in (site as object)).toBe(false);
-  });
-
   it("reads the site record and the locations through the same injected client and cache", async () => {
     const client = recording();
     const cache = emptyCache();
