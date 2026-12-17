@@ -1,14 +1,18 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
-import { basename, join } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { errorMessage } from '../utils/errors.js';
-import { AUTH_MODE_ENV, type AuthMode } from './authMode.js';
+import { DEPLOYMENT_ENV, isLocalOAuth, type AuthSetup } from './authMode.js';
 import type { StoredMindbodyToken, TokenStore } from './tokenStore.js';
 
 export const STORE_DIR_ENV = 'MINDBODY_TOKEN_STORE_DIR';
 export const STORE_KEY_ENV = 'MINDBODY_TOKEN_STORE_KEY';
 export const OAUTH_CLIENT_ID_ENV = 'MINDBODY_OAUTH_CLIENT_ID';
 export const STORE_KEY_BYTES = 32;
+export const LOCAL_STATE_DIR_NAME = '.mindbody-mcp';
+export const LOCAL_TOKEN_DIR_NAME = 'tokens';
+export const LOCAL_KEY_FILE_NAME = 'token-store.key';
 
 const ALGORITHM = 'aes-256-gcm';
 const FORMAT_VERSION = 1;
@@ -41,7 +45,7 @@ export function parseTokenStoreKey(raw: string): Buffer {
 
 function requiredSetting(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name]?.trim();
-  if (!value) throw new Error(`${name} must be set when ${AUTH_MODE_ENV}=per-user`);
+  if (!value) throw new Error(`${name} must be set when ${DEPLOYMENT_ENV}=remote`);
   return value;
 }
 
@@ -62,12 +66,55 @@ export function resolveFileTokenStoreSettings(env: NodeJS.ProcessEnv = process.e
   };
 }
 
-export function tokenStoreSettingsForAuthMode(
-  mode: AuthMode,
+export function localStateDirectory(env: NodeJS.ProcessEnv = process.env): string {
+  const home = env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
+  return join(home, LOCAL_STATE_DIR_NAME);
+}
+
+export function localKeyFile(env: NodeJS.ProcessEnv = process.env): string {
+  return join(localStateDirectory(env), LOCAL_KEY_FILE_NAME);
+}
+
+function readKeyFile(file: string): Buffer {
+  try {
+    return parseTokenStoreKey(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw new Error(`The token store key file ${file} is unreadable (${errorMessage(error)}); delete it and sign in again`);
+  }
+}
+
+export function loadOrCreateLocalKey(file: string): Buffer {
+  if (fs.existsSync(file)) return readKeyFile(file);
+  fs.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  try {
+    fs.writeFileSync(file, randomBytes(STORE_KEY_BYTES).toString('base64') + '\n', { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      throw new Error(`Could not create the token store key file ${file} (${errorMessage(error)})`);
+    }
+  }
+  return readKeyFile(file);
+}
+
+export function resolveLocalTokenStoreSettings(env: NodeJS.ProcessEnv = process.env): FileTokenStoreSettings {
+  const directory = optionalSetting(env, STORE_DIR_ENV) ?? join(localStateDirectory(env), LOCAL_TOKEN_DIR_NAME);
+  const rawKey = optionalSetting(env, STORE_KEY_ENV);
+  const key = rawKey ? parseTokenStoreKey(rawKey) : loadOrCreateLocalKey(localKeyFile(env));
+  assertWritableDirectory(directory);
+  return {
+    directory,
+    key,
+    siteId: optionalSetting(env, 'MINDBODY_SITE_ID'),
+    clientId: optionalSetting(env, OAUTH_CLIENT_ID_ENV),
+  };
+}
+
+export function tokenStoreSettingsForAuthSetup(
+  setup: AuthSetup,
   env: NodeJS.ProcessEnv = process.env
 ): FileTokenStoreSettings | undefined {
-  if (mode !== 'per-user') return undefined;
-  return resolveFileTokenStoreSettings(env);
+  if (setup.credential !== 'oauth') return undefined;
+  return isLocalOAuth(setup) ? resolveLocalTokenStoreSettings(env) : resolveFileTokenStoreSettings(env);
 }
 
 function assertWritableDirectory(directory: string): void {

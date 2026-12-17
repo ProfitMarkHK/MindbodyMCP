@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { MindbodyAuthError, signInRequired } from './authError.js';
-import { SIGN_IN_PATH } from './authMode.js';
+import { signInInstruction } from './authMode.js';
 import { checkStaffToken, decodeTokenClaims, IDENTITY_BASE_URL } from './oauthSignIn.js';
 import type { StoredMindbodyToken, TokenStore } from './tokenStore.js';
 
@@ -112,7 +112,7 @@ export class CallerTokenRenewal {
     if ('transient' in outcome) {
       throw new MindbodyAuthError(
         `Mindbody token refresh failed for ${caller}; the stored sign-in is kept. ` +
-          `Retry later, or sign in again at ${SIGN_IN_PATH}`
+          `Retry later; if it keeps failing, ${signInInstruction()} to sign in again`
       );
     }
     if ('permanent' in outcome) {

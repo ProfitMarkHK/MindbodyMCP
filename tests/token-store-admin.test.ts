@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { AUTH_MODE_ENV } from '../src/api/authMode.js';
+import { AUTH_SETUP_ENV, useRemoteOAuth, useSharedLogin } from './support/auth-setup.js';
 import { MindbodyAuthError, mindbodyAuth } from '../src/api/auth.js';
 import { runWithCaller } from '../src/api/callerContext.js';
 import {
@@ -86,10 +86,10 @@ describe('token store admin', () => {
     expect(serverStore.get(CALLER)).toBeUndefined();
     expect(serverStore.get(OTHER_CALLER)?.accessToken).toBe('bob-access');
 
-    const previousMode = process.env[AUTH_MODE_ENV];
+    const previousSetup = Object.fromEntries(AUTH_SETUP_ENV.map((name) => [name, process.env[name]]));
     const previousKey = process.env.MINDBODY_API_KEY;
     try {
-      process.env[AUTH_MODE_ENV] = 'per-user';
+      useRemoteOAuth();
       process.env['MINDBODY_API_KEY'] = 'stub-api-key';
       const error = await runWithCaller({ caller: CALLER, tokens: serverStore }, () => mindbodyAuth.getAuthHeaders()).catch(
         (caught: unknown) => caught
@@ -97,8 +97,8 @@ describe('token store admin', () => {
       expect(error).toBeInstanceOf(MindbodyAuthError);
       expect((error as Error).message).toContain('/oauth/start');
     } finally {
-      if (previousMode === undefined) delete process.env[AUTH_MODE_ENV];
-      else process.env[AUTH_MODE_ENV] = previousMode;
+      useSharedLogin();
+      for (const [name, value] of Object.entries(previousSetup)) if (value !== undefined) process.env[name] = value;
       if (previousKey === undefined) delete process.env.MINDBODY_API_KEY;
       else process.env.MINDBODY_API_KEY = previousKey;
     }

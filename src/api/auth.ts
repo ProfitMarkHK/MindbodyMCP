@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { errorMessage } from '../utils/errors.js';
-import { isPerUserAuthMode } from './authMode.js';
+import { usesCallerTokens } from './authMode.js';
 import { MindbodyAuthError, signInRequired } from './authError.js';
 import { currentCaller } from './callerContext.js';
 import { EXPIRY_MARGIN_MS } from './tokenRenewal.js';
@@ -33,7 +33,7 @@ function tokenExpiry(expires: IsoInstant | undefined): Date {
 }
 
 export function assertCallerCredential(): void {
-  if (!isPerUserAuthMode()) return;
+  if (!usesCallerTokens()) return;
   const context = currentCaller();
   if (!context || !context.tokens.get(context.caller)) throw signInRequired(context?.caller);
 }
@@ -80,7 +80,7 @@ class MindbodyAuth {
   }
 
   async getUserToken(): Promise<string> {
-    if (isPerUserAuthMode()) return this.callerToken();
+    if (usesCallerTokens()) return this.callerToken();
 
     if (!this.hasSourceCredentials()) {
       throw new MindbodyAuthError(

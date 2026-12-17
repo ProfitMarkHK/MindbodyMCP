@@ -3,19 +3,27 @@ import axios from 'axios';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { mindbodyAuth, MindbodyAuthError } from '../src/api/auth.js';
 import { MindbodyApiClient } from '../src/api/client.js';
-import { AUTH_MODE_ENV, assertAuthModeCombinations, parseAuthMode } from '../src/api/authMode.js';
+import {
+  assertTransportAllowed,
+  LOGIN_ENV,
+  DEPLOYMENT_ENV,
+  parseAuthSetup,
+  REMOVED_AUTH_MODE_ENV,
+  type AuthSetup,
+  type TransportChoice,
+} from '../src/api/authMode.js';
+import { AUTH_SETUP_ENV, LOCAL_OAUTH_ENV, REMOTE_OAUTH_ENV, REMOTE_SERVER_ENV, useRemoteOAuth } from './support/auth-setup.js';
 import { runWithCaller } from '../src/api/callerContext.js';
 import { InMemoryTokenStore, type StoredMindbodyToken } from '../src/api/tokenStore.js';
 import { getClientAccountBalancesTool } from '../src/tools/clientAccount.js';
 import { buildStubEnv } from './support/mindbody-stub.js';
 
 const MANAGED_ENV = [
-  AUTH_MODE_ENV,
+  ...AUTH_SETUP_ENV,
   'MINDBODY_API_KEY',
   'MINDBODY_SITE_ID',
   'MINDBODY_SOURCE_NAME',
@@ -23,8 +31,6 @@ const MANAGED_ENV = [
   'MCP_READ_ONLY',
   'MCP_ALLOW_UNAUTHENTICATED',
 ] as const;
-
-const WEB_CLIENT_AUTH = 'stub-web-secret';
 
 function snapshotEnv(): Record<string, string | undefined> {
   return Object.fromEntries(MANAGED_ENV.map((key) => [key, process.env[key]]));
@@ -102,27 +108,99 @@ async function startRecorder(responder?: (index: number) => RecorderAnswer): Pro
   };
 }
 
-describe('auth mode setting', () => {
-  it('defaults to shared and accepts only shared or per-user', () => {
-    expect(parseAuthMode(undefined)).toBe('shared');
-    expect(parseAuthMode('')).toBe('shared');
-    expect(parseAuthMode(' shared ')).toBe('shared');
-    expect(parseAuthMode('PER-USER')).toBe('per-user');
-    expect(() => parseAuthMode('oauth')).toThrow(/MINDBODY_AUTH_MODE must be shared or per-user/);
+const LOCAL_SHARED: AuthSetup = { deployment: 'local', credential: 'shared' };
+const LOCAL_OAUTH: AuthSetup = { deployment: 'local', credential: 'oauth' };
+const REMOTE_OAUTH: AuthSetup = { deployment: 'remote', credential: 'oauth' };
+
+function transport(overrides: Partial<TransportChoice>): TransportChoice {
+  return { transport: 'stdio', host: undefined, allowUnauthenticated: false, accessConfigured: false, ...overrides };
+}
+
+describe('deployment and credential settings', () => {
+  it('defaults to local + shared and parses each allowed combination', () => {
+    expect(parseAuthSetup({})).toEqual(LOCAL_SHARED);
+    expect(parseAuthSetup({ [DEPLOYMENT_ENV]: ' ', [LOGIN_ENV]: '' })).toEqual(LOCAL_SHARED);
+    expect(parseAuthSetup({ [DEPLOYMENT_ENV]: 'local', [LOGIN_ENV]: 'shared' })).toEqual(LOCAL_SHARED);
+    expect(parseAuthSetup({ [LOGIN_ENV]: ' OAuth ' })).toEqual(LOCAL_OAUTH);
+    expect(parseAuthSetup({ [DEPLOYMENT_ENV]: 'Remote', [LOGIN_ENV]: 'oauth' })).toEqual(REMOTE_OAUTH);
   });
 
-  it('refuses per-user with stdio or sse, and with MCP_ALLOW_UNAUTHENTICATED', () => {
-    for (const transport of ['stdio', 'sse']) {
-      expect(() => assertAuthModeCombinations({ mode: 'per-user', transport, allowUnauthenticated: false })).toThrow(
-        /MINDBODY_AUTH_MODE=per-user requires the http transport/
+  it('refuses remote + shared, naming the allowed combinations', () => {
+    for (const env of [{ [DEPLOYMENT_ENV]: 'remote' }, { [DEPLOYMENT_ENV]: 'remote', [LOGIN_ENV]: 'shared' }]) {
+      expect(() => parseAuthSetup(env)).toThrow(
+        /MINDBODY_DEPLOYMENT=remote needs MINDBODY_CREDENTIAL=oauth.*local \+ shared, local \+ oauth, or remote \+ oauth/
+      );
+    }
+  });
+
+  it('refuses unknown values, naming the setting', () => {
+    expect(() => parseAuthSetup({ [DEPLOYMENT_ENV]: 'cloud' })).toThrow(/MINDBODY_DEPLOYMENT must be local or remote; got "cloud"/);
+    expect(() => parseAuthSetup({ [LOGIN_ENV]: 'per-user' })).toThrow(
+      /MINDBODY_CREDENTIAL must be shared or oauth; got "per-user"/
+    );
+  });
+
+  it('refuses the removed MINDBODY_AUTH_MODE whatever its value, naming the new settings', () => {
+    for (const value of ['shared', 'per-user', 'anything']) {
+      expect(() => parseAuthSetup({ [REMOVED_AUTH_MODE_ENV]: value, ...REMOTE_OAUTH_ENV })).toThrow(
+        /MINDBODY_AUTH_MODE was removed.*MINDBODY_DEPLOYMENT=local\|remote.*MINDBODY_CREDENTIAL=shared\|oauth/
+      );
+    }
+  });
+});
+
+describe('transport rules for each deployment and credential', () => {
+  it('serves remote + oauth over http behind Cloudflare Access only', () => {
+    expect(() => assertTransportAllowed(REMOTE_OAUTH, transport({ transport: 'http', accessConfigured: true }))).not.toThrow();
+    expect(() =>
+      assertTransportAllowed(REMOTE_OAUTH, transport({ transport: 'http', host: '0.0.0.0', accessConfigured: true }))
+    ).not.toThrow();
+    for (const kind of ['stdio', 'sse']) {
+      expect(() => assertTransportAllowed(REMOTE_OAUTH, transport({ transport: kind, accessConfigured: true }))).toThrow(
+        /MINDBODY_DEPLOYMENT=remote requires the http transport/
       );
     }
     expect(() =>
-      assertAuthModeCombinations({ mode: 'per-user', transport: 'http', allowUnauthenticated: true })
-    ).toThrow(/MINDBODY_AUTH_MODE=per-user cannot be combined with MCP_ALLOW_UNAUTHENTICATED/);
+      assertTransportAllowed(REMOTE_OAUTH, transport({ transport: 'http', allowUnauthenticated: true, accessConfigured: true }))
+    ).toThrow(/MINDBODY_DEPLOYMENT=remote cannot be combined with MCP_ALLOW_UNAUTHENTICATED/);
+    expect(() => assertTransportAllowed(REMOTE_OAUTH, transport({ transport: 'http' }))).toThrow(
+      /MINDBODY_DEPLOYMENT=remote requires Cloudflare Access/
+    );
+  });
+
+  it('serves local + shared over stdio, sse and loopback http, as before', () => {
+    expect(() => assertTransportAllowed(LOCAL_SHARED, transport({}))).not.toThrow();
+    expect(() => assertTransportAllowed(LOCAL_SHARED, transport({ transport: 'sse', host: '0.0.0.0' }))).not.toThrow();
     expect(() =>
-      assertAuthModeCombinations({ mode: 'shared', transport: 'stdio', allowUnauthenticated: true })
+      assertTransportAllowed(LOCAL_SHARED, transport({ transport: 'http', allowUnauthenticated: true }))
     ).not.toThrow();
+    expect(() =>
+      assertTransportAllowed(LOCAL_SHARED, transport({ transport: 'http', host: '127.0.0.1', accessConfigured: true }))
+    ).not.toThrow();
+  });
+
+  it('refuses local http on a non-loopback host, pointing to remote + oauth', () => {
+    for (const setup of [LOCAL_SHARED, LOCAL_OAUTH]) {
+      for (const choice of [
+        transport({ transport: 'http', accessConfigured: true }),
+        transport({ transport: 'http', host: '0.0.0.0', allowUnauthenticated: true }),
+      ]) {
+        expect(() => assertTransportAllowed(setup, choice)).toThrow(
+          /MINDBODY_DEPLOYMENT=local serves http on a loopback host only.*MINDBODY_DEPLOYMENT=remote with MINDBODY_CREDENTIAL=oauth/
+        );
+      }
+    }
+  });
+
+  it('serves local + oauth over stdio and unauthenticated loopback http, never sse', () => {
+    expect(() => assertTransportAllowed(LOCAL_OAUTH, transport({}))).not.toThrow();
+    expect(() => assertTransportAllowed(LOCAL_OAUTH, transport({ transport: 'http', allowUnauthenticated: true }))).not.toThrow();
+    expect(() => assertTransportAllowed(LOCAL_OAUTH, transport({ transport: 'sse', host: '127.0.0.1' }))).toThrow(
+      /MINDBODY_CREDENTIAL=oauth is not supported over sse/
+    );
+    expect(() =>
+      assertTransportAllowed(LOCAL_OAUTH, transport({ transport: 'http', host: '127.0.0.1', accessConfigured: true }))
+    ).toThrow(/MINDBODY_CREDENTIAL=oauth serves http with MCP_ALLOW_UNAUTHENTICATED=true only/);
   });
 });
 
@@ -132,7 +210,7 @@ describe('per-user auth at the auth layer', () => {
 
   beforeEach(() => {
     envSnapshot = snapshotEnv();
-    process.env[AUTH_MODE_ENV] = 'per-user';
+    useRemoteOAuth();
     process.env['MINDBODY_API_KEY'] = 'stub-api-key';
     process.env.MINDBODY_SITE_ID = '-99';
     process.env.MINDBODY_SOURCE_NAME = 'stub-source';
@@ -215,7 +293,7 @@ describe('per-user credentials on outbound tool calls', () => {
 
   beforeEach(() => {
     envSnapshot = snapshotEnv();
-    process.env[AUTH_MODE_ENV] = 'per-user';
+    useRemoteOAuth();
     process.env['MINDBODY_API_KEY'] = 'stub-api-key';
     process.env.MINDBODY_SITE_ID = '-99';
     store.clear();
@@ -322,32 +400,61 @@ describe('startup refuses invalid auth mode combinations', () => {
 
   const cases: Array<{ title: string; args?: string[]; env: Record<string, string>; omit?: string[]; expected: string }> = [
     {
-      title: 'an unknown value',
-      env: { [AUTH_MODE_ENV]: 'oauth' },
-      expected: 'MINDBODY_AUTH_MODE must be shared or per-user',
+      title: 'an unknown deployment',
+      env: { [DEPLOYMENT_ENV]: 'cloud' },
+      expected: 'MINDBODY_DEPLOYMENT must be local or remote',
     },
     {
-      title: 'per-user over stdio',
-      env: { [AUTH_MODE_ENV]: 'per-user' },
-      expected: 'MINDBODY_AUTH_MODE=per-user requires the http transport',
+      title: 'an unknown credential',
+      env: { [LOGIN_ENV]: 'per-user' },
+      expected: 'MINDBODY_CREDENTIAL must be shared or oauth',
     },
     {
-      title: 'per-user over sse',
-      args: ['--transport', 'sse'],
-      env: { [AUTH_MODE_ENV]: 'per-user' },
-      expected: 'MINDBODY_AUTH_MODE=per-user requires the http transport',
+      title: 'the removed MINDBODY_AUTH_MODE',
+      env: { [REMOVED_AUTH_MODE_ENV]: 'shared' },
+      expected: 'MINDBODY_AUTH_MODE was removed',
     },
     {
-      title: 'per-user with MCP_ALLOW_UNAUTHENTICATED',
+      title: 'remote + shared',
       args: ['--transport', 'http'],
-      env: { [AUTH_MODE_ENV]: 'per-user', MCP_ALLOW_UNAUTHENTICATED: 'true' },
-      expected: 'MINDBODY_AUTH_MODE=per-user cannot be combined with MCP_ALLOW_UNAUTHENTICATED',
+      env: { ...REMOTE_SERVER_ENV, [LOGIN_ENV]: 'shared' },
+      expected: 'MINDBODY_DEPLOYMENT=remote needs MINDBODY_CREDENTIAL=oauth',
     },
     {
-      title: 'per-user without source credentials (they are shared-mode only)',
-      env: { [AUTH_MODE_ENV]: 'per-user' },
+      title: 'remote over stdio',
+      env: { ...REMOTE_SERVER_ENV },
+      expected: 'MINDBODY_DEPLOYMENT=remote requires the http transport',
+    },
+    {
+      title: 'remote over sse',
+      args: ['--transport', 'sse'],
+      env: { ...REMOTE_SERVER_ENV },
+      expected: 'MINDBODY_DEPLOYMENT=remote requires the http transport',
+    },
+    {
+      title: 'remote with MCP_ALLOW_UNAUTHENTICATED',
+      args: ['--transport', 'http'],
+      env: { ...REMOTE_OAUTH_ENV, MCP_ALLOW_UNAUTHENTICATED: 'true' },
+      expected: 'MINDBODY_DEPLOYMENT=remote cannot be combined with MCP_ALLOW_UNAUTHENTICATED',
+    },
+    {
+      title: 'remote without Cloudflare Access, and without source credentials (they are shared only)',
+      args: ['--transport', 'http'],
+      env: { ...REMOTE_OAUTH_ENV },
       omit: ['MINDBODY_SOURCE_NAME', 'MINDBODY_SOURCE_PASSWORD'],
-      expected: 'MINDBODY_AUTH_MODE=per-user requires the http transport',
+      expected: 'MINDBODY_DEPLOYMENT=remote requires Cloudflare Access',
+    },
+    {
+      title: 'local http on a public host',
+      args: ['--transport', 'http', '--host', '0.0.0.0'],
+      env: { CF_ACCESS_TEAM_DOMAIN: 'stub-team.cloudflareaccess.com', CF_ACCESS_AUD: 'stub-access-aud' },
+      expected: 'MINDBODY_DEPLOYMENT=local serves http on a loopback host only',
+    },
+    {
+      title: 'local + oauth over sse',
+      args: ['--transport', 'sse', '--host', '127.0.0.1'],
+      env: { ...LOCAL_OAUTH_ENV },
+      expected: 'MINDBODY_CREDENTIAL=oauth is not supported over sse',
     },
   ];
 
@@ -373,37 +480,11 @@ describe('startup refuses invalid auth mode combinations', () => {
       ]);
 
       expect(exitCode).toBe(1);
-      expect(stderr).toContain(AUTH_MODE_ENV);
+      expect(stderr).not.toContain('Missing required environment variable');
       expect(stderr).toContain(testCase.expected);
       expect(stdout).toBe('');
     }, 30_000);
   }
-
-  it('starts per-user http without source credentials, reaching the next startup check', async () => {
-    const env: Record<string, string> = {
-      ...buildStubEnv({ apiUrl: 'http://127.0.0.1:1', scratchDir }),
-      [AUTH_MODE_ENV]: 'per-user',
-      MINDBODY_TOKEN_STORE_DIR: join(scratchDir, 'tokens'),
-      MINDBODY_TOKEN_STORE_KEY: Buffer.from(randomBytes(32)).toString('base64'),
-      MINDBODY_OAUTH_CLIENT_ID: 'stub-web-client',
-      MINDBODY_OAUTH_CLIENT_SECRET: WEB_CLIENT_AUTH,
-      MINDBODY_OAUTH_REDIRECT_URI: 'https://mcp.example.com/oauth/callback',
-    };
-    delete env.MINDBODY_SOURCE_NAME;
-    delete env.MINDBODY_SOURCE_PASSWORD;
-
-    const proc = Bun.spawn([BUN_BINARY, 'run', SERVER_ENTRY, '--transport', 'http'], {
-      cwd: scratchDir,
-      env,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    const [exitCode, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
-
-    expect(exitCode).toBe(1);
-    expect(stderr).not.toContain('Missing required environment variable: MINDBODY_SOURCE_NAME');
-    expect(stderr).toContain('Refusing to serve HTTP with no auth');
-  }, 30_000);
 });
 
 describe('per-user dispatch refuses every tool before any outbound request', () => {
@@ -424,7 +505,7 @@ describe('per-user dispatch refuses every tool before any outbound request', () 
     try {
       const env: Record<string, string> = {
         ...buildStubEnv({ apiUrl: `http://127.0.0.1:${port}`, scratchDir }),
-        [AUTH_MODE_ENV]: 'per-user',
+        ...REMOTE_OAUTH_ENV,
       };
 
       const proc = Bun.spawn([BUN_BINARY, 'run', HARNESS_ENTRY], {

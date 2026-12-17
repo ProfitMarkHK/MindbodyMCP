@@ -28,15 +28,24 @@ import {
 } from './readOnly.js';
 import { installReadOnlyGuards } from './api/readOnlyTransport.js';
 import { assertCallerCredential } from './api/auth.js';
-import { assertAuthModeCombinations, currentAuthMode, isPerUserAuthMode, type AuthMode } from './api/authMode.js';
-import { EncryptedFileTokenStore, tokenStoreSettingsForAuthMode } from './api/fileTokenStore.js';
+import {
+  assertTransportAllowed,
+  currentAuthSetup,
+  effectiveHttpHost,
+  isLocalOAuth,
+  LOCAL_CALLER,
+  type AuthSetup,
+} from './api/authMode.js';
+import { runWithCaller } from './api/callerContext.js';
+import { EncryptedFileTokenStore, tokenStoreSettingsForAuthSetup } from './api/fileTokenStore.js';
 import { OAuthSignIn, resolveOAuthSignInSettings } from './api/oauthSignIn.js';
 import { CallerTokenRenewal } from './api/tokenRenewal.js';
 import type { TokenStore } from './api/tokenStore.js';
 import { resolveSseAuthToken } from './sseAuth.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings, type DnsRebindingSettings } from './sseServer.js';
 import { startHttpServer, createAccessJwtVerifier } from './httpServer.js';
-import { cacheScopeForAuthMode } from './cache/callerScope.js';
+import { cacheScopeForAuthSetup, cacheScopeForCaller } from './cache/callerScope.js';
+import { runWithCacheScopeOrBypass } from './cache/scope.js';
 import {
   getClassesTool,
   getClassDescriptionsTool,
@@ -138,10 +147,15 @@ Transports:
   http   Streamable HTTP at /mcp, guarded by a Cloudflare Access JWT
          (CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD).
 
-Auth mode:
-  MINDBODY_AUTH_MODE=shared (default) or per-user. per-user requires the http
-  transport behind Cloudflare Access and serves no caller without a stored
-  Mindbody token. Sign-in is served at /oauth/start and /oauth/callback.
+Deployment and credential:
+  MINDBODY_DEPLOYMENT=local (default) or remote; MINDBODY_CREDENTIAL=shared
+  (default) or oauth. Allowed: local + shared, local + oauth, remote + oauth.
+  local serves stdio, sse (shared only) or http on a loopback host.
+  local + oauth uses one staff member's own Mindbody login: sign in with
+  bun run signin, sign out with bun run signout.
+  remote + oauth requires the http transport behind Cloudflare Access and
+  serves no caller without a stored Mindbody token; sign-in is served at
+  /oauth/start and /oauth/callback. MINDBODY_AUTH_MODE was removed.
 
 See README.md for full setup and tool documentation.`;
 
@@ -159,15 +173,15 @@ const requiredEnvVars = [
   'MINDBODY_SITE_ID',
 ];
 
-let authMode: AuthMode;
+let authSetup: AuthSetup;
 try {
-  authMode = currentAuthMode();
+  authSetup = currentAuthSetup();
 } catch (error) {
   console.error(errorMessage(error));
   process.exit(1);
 }
 
-if (authMode === 'shared') {
+if (authSetup.credential === 'shared') {
   requiredEnvVars.push('MINDBODY_SOURCE_NAME', 'MINDBODY_SOURCE_PASSWORD');
 }
 
@@ -1675,7 +1689,9 @@ export const callToolHandler = async (request: CallToolRequest): Promise<CallToo
   }
 };
 
-function createMcpServerForOneConnection(): Server {
+type ToolCallScope = (work: () => Promise<CallToolResult>) => Promise<CallToolResult>;
+
+function createMcpServerForOneConnection(scopeToolCall?: ToolCallScope): Server {
   const server = new Server(
     {
       name: process.env.MCP_SERVER_NAME || 'mindbody-mcp',
@@ -1689,7 +1705,10 @@ function createMcpServerForOneConnection(): Server {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, listToolsHandler);
-  server.setRequestHandler(CallToolRequestSchema, callToolHandler);
+  server.setRequestHandler(
+    CallToolRequestSchema,
+    scopeToolCall ? (request) => scopeToolCall(() => callToolHandler(request)) : callToolHandler
+  );
 
   return server;
 }
@@ -1810,7 +1829,7 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
   const httpServer = createSseHttpServer(config, host, port);
 
   const sse = createSseRequestHandler({
-    createMcpServer: createMcpServerForOneConnection,
+    createMcpServer: () => createMcpServerForOneConnection(),
     authToken,
     dnsRebinding,
     corsOrigin: process.env.MCP_CORS_ORIGIN || '*',
@@ -1856,19 +1875,24 @@ async function startHttp(
 
   try {
     await startHttpServer({
-      createServer: createMcpServerForOneConnection,
+      createServer: () => createMcpServerForOneConnection(),
       port: config.port || 3000,
-      host: config.host || (allowUnauthenticated ? '127.0.0.1' : '0.0.0.0'),
+      host: effectiveHttpHost({ host: config.host, allowUnauthenticated }),
       verifyAccessJwt: env.CF_ACCESS_TEAM_DOMAIN && env.CF_ACCESS_AUD
-        ? createAccessJwtVerifier({ teamDomain: env.CF_ACCESS_TEAM_DOMAIN, aud: env.CF_ACCESS_AUD, perUser: isPerUserAuthMode() })
+        ? createAccessJwtVerifier({
+          teamDomain: env.CF_ACCESS_TEAM_DOMAIN,
+          aud: env.CF_ACCESS_AUD,
+          perUser: authSetup.deployment === 'remote',
+        })
         : undefined,
       allowUnauthenticated,
       allowedHosts: parseList(env.MCP_ALLOWED_HOSTS),
       version: env.MCP_SERVER_VERSION || '2.0.0',
-      cacheScopeFor: cacheScopeForAuthMode(authMode, tokenStore),
+      cacheScopeFor: cacheScopeForAuthSetup(authSetup, tokenStore),
       tokenStore,
       renewal,
       signIn,
+      fixedCaller: isLocalOAuth(authSetup) ? LOCAL_CALLER : undefined,
     });
   } catch (error) {
     console.error(errorMessage(error));
@@ -1883,36 +1907,46 @@ function exitUnlessCloudflareAccessIsFullyConfiguredOrAbsent(env: NodeJS.Process
   }
 }
 
-async function startStdioServer() {
-  const theOnlyServerForTheSingleStdioClient = createMcpServerForOneConnection();
+function localCallerScope(tokens: TokenStore | undefined, renewal: CallerTokenRenewal | undefined): ToolCallScope | undefined {
+  if (!isLocalOAuth(authSetup) || !tokens) return undefined;
+  return (work) =>
+    runWithCaller({ caller: LOCAL_CALLER, tokens, renewal }, () =>
+      runWithCacheScopeOrBypass(cacheScopeForCaller(LOCAL_CALLER, tokens), work)
+    );
+}
+
+async function startStdioServer(tokens?: TokenStore, renewal?: CallerTokenRenewal) {
+  const theOnlyServerForTheSingleStdioClient = createMcpServerForOneConnection(localCallerScope(tokens, renewal));
   const transport = new StdioServerTransport();
   await theOnlyServerForTheSingleStdioClient.connect(transport);
   console.error('Mindbody MCP Server v2.0 started (STDIO) - Complete yoga studio management');
 }
 
 function resolveCallerTokenStore(): EncryptedFileTokenStore | undefined {
-  const settings = tokenStoreSettingsForAuthMode(currentAuthMode());
+  const settings = tokenStoreSettingsForAuthSetup(authSetup);
   return settings ? new EncryptedFileTokenStore(settings) : undefined;
 }
 
-function resolvePerUserAuth(
-  mode: AuthMode,
+function resolveCallerAuth(
+  setup: AuthSetup,
   tokens: TokenStore | undefined
 ): { signIn?: OAuthSignIn; renewal?: CallerTokenRenewal } {
-  if (mode !== 'per-user') return {};
-  if (!tokens) throw new Error('per-user sign-in needs the caller token store');
-  const settings = resolveOAuthSignInSettings(process.env, tokens);
-  return { signIn: new OAuthSignIn(settings), renewal: new CallerTokenRenewal(settings) };
+  if (setup.credential !== 'oauth') return {};
+  if (!tokens) throw new Error('OAuth sign-in needs the caller token store');
+  const settings = resolveOAuthSignInSettings(process.env, tokens, setup);
+  const renewal = new CallerTokenRenewal(settings);
+  return setup.deployment === 'remote' ? { signIn: new OAuthSignIn(settings), renewal } : { renewal };
 }
 
 async function main() {
   const config = parseArgs();
 
   try {
-    assertAuthModeCombinations({
-      mode: currentAuthMode(),
+    assertTransportAllowed(authSetup, {
       transport: config.transport,
+      host: config.host,
       allowUnauthenticated: process.env.MCP_ALLOW_UNAUTHENTICATED?.toLowerCase() === 'true',
+      accessConfigured: Boolean(process.env.CF_ACCESS_TEAM_DOMAIN && process.env.CF_ACCESS_AUD),
     });
   } catch (error) {
     console.error(errorMessage(error));
@@ -1924,7 +1958,7 @@ async function main() {
   let renewal: CallerTokenRenewal | undefined;
   try {
     callerTokens = resolveCallerTokenStore();
-    ({ signIn, renewal } = resolvePerUserAuth(authMode, callerTokens));
+    ({ signIn, renewal } = resolveCallerAuth(authSetup, callerTokens));
   } catch (error) {
     console.error(errorMessage(error));
     process.exit(1);
@@ -1938,7 +1972,7 @@ async function main() {
   } else if (config.transport === 'sse') {
     await startSSEServer(config);
   } else {
-    await startStdioServer();
+    await startStdioServer(callerTokens, renewal);
   }
 }
 

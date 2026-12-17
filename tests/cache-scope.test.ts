@@ -8,7 +8,7 @@ import {
   cacheIsBypassed,
   SOURCE_USER_PRINCIPAL,
 } from '../src/cache/index.js';
-import { cacheScopeForAuthMode, cacheScopeForCaller } from '../src/cache/callerScope.js';
+import { cacheScopeForAuthSetup, cacheScopeForCaller } from '../src/cache/callerScope.js';
 import { InMemoryTokenStore, type StoredMindbodyToken } from '../src/api/tokenStore.js';
 import type { IMindbodyClient } from '../src/api/client.js';
 import { getLocationNames, getStaffNames } from '../src/utils/referenceData.js';
@@ -126,14 +126,14 @@ describe('caller scopes', () => {
     const store = new InMemoryTokenStore();
     store.set('alice@example.com', storedToken({ subject: 'mindbody-login-a' }));
 
-    expect(cacheScopeForAuthMode('shared', store)).toBeUndefined();
-    const perUser = cacheScopeForAuthMode('per-user', store);
+    expect(cacheScopeForAuthSetup({ deployment: 'local', credential: 'shared' }, store)).toBeUndefined();
+    const perUser = cacheScopeForAuthSetup({ deployment: 'remote', credential: 'oauth' }, store);
     expect(perUser?.('alice@example.com')).toEqual({ siteId: '-99', principal: 'mindbody-login-a' });
     expect(perUser?.('nobody@example.com')).toBeUndefined();
   });
 
   it('runs uncached in per-user mode without a token store', () => {
-    expect(cacheScopeForAuthMode('per-user', undefined)?.('alice@example.com')).toBeUndefined();
+    expect(cacheScopeForAuthSetup({ deployment: 'remote', credential: 'oauth' }, undefined)?.('alice@example.com')).toBeUndefined();
   });
 });
 

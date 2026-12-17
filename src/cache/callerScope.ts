@@ -1,4 +1,4 @@
-import type { AuthMode } from '../api/authMode.js';
+import type { AuthSetup } from '../api/authMode.js';
 import type { TokenStore } from '../api/tokenStore.js';
 import type { CacheScope } from './scope.js';
 
@@ -7,11 +7,11 @@ export function cacheScopeForCaller(caller: string, tokens: TokenStore): CacheSc
   return token ? { siteId: token.siteId, principal: token.subject } : undefined;
 }
 
-export function cacheScopeForAuthMode(
-  mode: AuthMode,
+export function cacheScopeForAuthSetup(
+  setup: AuthSetup,
   tokens: TokenStore | undefined
 ): ((caller: string) => CacheScope | undefined) | undefined {
-  if (mode !== 'per-user') return undefined;
+  if (setup.credential !== 'oauth') return undefined;
   if (!tokens) return () => undefined;
   return (caller) => cacheScopeForCaller(caller, tokens);
 }

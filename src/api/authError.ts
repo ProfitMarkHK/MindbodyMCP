@@ -1,4 +1,4 @@
-import { SIGN_IN_PATH } from './authMode.js';
+import { signInInstruction } from './authMode.js';
 
 export class MindbodyAuthError extends Error {
   readonly isAuthError = true;
@@ -11,6 +11,6 @@ export class MindbodyAuthError extends Error {
 
 export function signInRequired(caller: string | undefined): MindbodyAuthError {
   return new MindbodyAuthError(
-    `No Mindbody credential is stored for ${caller ?? 'this caller'}; sign in at ${SIGN_IN_PATH}`
+    `No Mindbody credential is stored for ${caller ?? 'this caller'}; ${signInInstruction()}`
   );
 }

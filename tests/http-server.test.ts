@@ -9,7 +9,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { createAccessJwtVerifier, createHttpServer, gracefulClose, mcpToolLabel, trackConnections, type HttpServerOptions } from '../src/httpServer.js';
 import { currentCacheScope, sharedLoginScope, SOURCE_USER_PRINCIPAL } from '../src/cache/scope.js';
 import { SimpleCache, runWithCacheScope } from '../src/cache/index.js';
-import { cacheScopeForAuthMode } from '../src/cache/callerScope.js';
+import { cacheScopeForAuthSetup } from '../src/cache/callerScope.js';
 import { InMemoryTokenStore, type StoredMindbodyToken } from '../src/api/tokenStore.js';
 import { currentCaller } from '../src/api/callerContext.js';
 
@@ -436,7 +436,7 @@ describe('cache scope from the caller token', () => {
   async function cacheSeenByTool(tokens: InMemoryTokenStore, cache: SimpleCache) {
     const svc = await listen({
       verifyAccessJwt: async () => CALLER,
-      cacheScopeFor: cacheScopeForAuthMode('per-user', tokens),
+      cacheScopeFor: cacheScopeForAuthSetup({ deployment: 'remote', credential: 'oauth' }, tokens),
       createServer: () => cacheEchoServer(cache),
     });
     try {

@@ -6,7 +6,7 @@ import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { AUTH_MODE_ENV } from '../src/api/authMode.js';
+import { AUTH_SETUP_ENV, REMOTE_OAUTH_ENV, REMOTE_SERVER_ENV, useRemoteOAuth } from './support/auth-setup.js';
 import { MindbodyAuthError, mindbodyAuth } from '../src/api/auth.js';
 import { runWithCaller } from '../src/api/callerContext.js';
 import {
@@ -16,7 +16,7 @@ import {
   STORE_KEY_ENV,
   parseTokenStoreKey,
   tokenRecordKey,
-  tokenStoreSettingsForAuthMode,
+  tokenStoreSettingsForAuthSetup,
   type FileTokenStoreSettings,
 } from '../src/api/fileTokenStore.js';
 import type { StoredMindbodyToken } from '../src/api/tokenStore.js';
@@ -26,7 +26,7 @@ const CALLER = 'alice@example.com';
 const OTHER_CALLER = 'bob@example.com';
 const THIRD_CALLER = 'carol@example.com';
 const MANAGED_ENV = [
-  AUTH_MODE_ENV,
+  ...AUTH_SETUP_ENV,
   'MINDBODY_API_KEY',
   'MINDBODY_SITE_ID',
   'MINDBODY_SOURCE_NAME',
@@ -281,7 +281,7 @@ describe('encrypted file token store', () => {
     const parent = mkdtempSync(join(tmpdir(), 'mindbody-token-store-'));
     directories.push(parent);
     const directory = join(parent, 'never-created');
-    const settings = tokenStoreSettingsForAuthMode('shared', {
+    const settings = tokenStoreSettingsForAuthSetup({ deployment: 'local', credential: 'shared' }, {
       [STORE_DIR_ENV]: directory,
       [STORE_KEY_ENV]: 'not-a-key',
     });
@@ -300,7 +300,7 @@ describe('encrypted file token store', () => {
     writeFileSync(blocked, '');
 
     expect(() =>
-      tokenStoreSettingsForAuthMode('per-user', {
+      tokenStoreSettingsForAuthSetup({ deployment: 'remote', credential: 'oauth' }, {
         [STORE_DIR_ENV]: blocked,
         [STORE_KEY_ENV]: newKey(),
       })
@@ -320,7 +320,7 @@ describe('encrypted file token store with the auth layer', () => {
 
   beforeEach(() => {
     envSnapshot = snapshotEnv();
-    process.env[AUTH_MODE_ENV] = 'per-user';
+    useRemoteOAuth();
     process.env['MINDBODY_API_KEY'] = 'stub-api-key';
     process.env.MINDBODY_SITE_ID = '-99';
     delete process.env.MINDBODY_SOURCE_NAME;
@@ -407,7 +407,7 @@ describe('encrypted file token store across processes', () => {
     try {
       const env: Record<string, string> = {
         ...buildStubEnv({ apiUrl: recorder.url, scratchDir: scratch }),
-        [AUTH_MODE_ENV]: 'per-user',
+        ...REMOTE_OAUTH_ENV,
         [STORE_DIR_ENV]: directory,
         [STORE_KEY_ENV]: key,
         TOKEN_STORE_CALLER: CALLER,
@@ -477,7 +477,7 @@ describe('startup refuses missing or invalid token store settings in per-user mo
     it(`exits non-zero and names the setting when ${testCase.title}`, async () => {
       const env: Record<string, string> = {
         ...buildStubEnv({ apiUrl: 'http://127.0.0.1:1', scratchDir }),
-        [AUTH_MODE_ENV]: 'per-user',
+        ...REMOTE_SERVER_ENV,
         ...testCase.env(),
       };
 

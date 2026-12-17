@@ -43,7 +43,7 @@ export function createAccessJwtVerifier(opts: {
       const email = accessEmail(payload);
       if (opts.perUser && !email) {
         return {
-          refuse: `Service tokens and other headless callers are not supported in per-user mode; sign in from a browser at ${SIGN_IN_PATH}`,
+          refuse: `Service tokens and other headless callers are not supported on a remote server; sign in from a browser at ${SIGN_IN_PATH}`,
         };
       }
       return callerIdFromClaims(payload);
@@ -66,6 +66,7 @@ export interface HttpServerOptions {
   tokenStore?: TokenStore;
   renewal?: CallerRenewal;
   signIn?: OAuthSignIn;
+  fixedCaller?: string;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -132,8 +133,9 @@ async function handleMcpRequest(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   opts: HttpServerOptions,
-  who: string,
+  verifiedCaller: string,
 ): Promise<void> {
+  const who = opts.fixedCaller ?? verifiedCaller;
   const startedAt = new Date().toISOString();
   const tools: string[] = [];
   let logged = false;
