@@ -58,8 +58,10 @@ matter. It changes nothing in the server.
 
 The portal enforces HTTPS redirect URIs for **all** client types, including Native.
 `http://localhost:8787/callback` is rejected client-side with *"URI must use HTTPS over HTTP
-scheme"*. `https://localhost:8787/callback` passes the client-side check but fails server-side with
-*"Unknown error occurred. Please try again later."* A public HTTPS callback was therefore used for
+scheme"*. On 2026-11-18, `https://localhost:8787/callback` passed the client-side check but failed
+server-side with *"Unknown error occurred. Please try again later."* That no longer holds for a new
+Web client: on 2026-12-17 the portal accepted `https://127.0.0.1` and `https://localhost` redirects
+(see "Loopback redirect URIs on a Web client (2026-12-17)"). A public HTTPS callback was used for
 the local test; the authorization code appears in the browser URL and the harness exchanges it with
 `--code`.
 
@@ -657,6 +659,48 @@ fields Mindbody sends.
 
 `bun run` echoes the command line it runs, so `bun run oauth:probe --code <code>` prints the code.
 The code is single use and is spent by that same run, but keep that output out of shared logs.
+
+## Loopback redirect URIs on a Web client (2026-12-17)
+
+Each throwaway Web client was created in the sandbox developer portal, with one redirect URI. It
+was deleted after the test, and no client was left behind. The client IDs are not recorded here.
+
+| Redirect URI | Portal form | Server (`POST /Account/CreateAuthClient`) | Sign-in run |
+|---|---|---|---|
+| `https://profitmarkhk.github.io/MindbodyMCP/oauth/local-callback.html` | accepted | 200, Active | fragment mode: landed on the page with `code`, `id_token`, `state` and `session_state` in the fragment |
+| `http://127.0.0.1:8787/callback` | refused: *"URI must use HTTPS over HTTP scheme"* | not sent | none |
+| `http://localhost:8787/callback` | refused: same message | not sent | none |
+| `https://127.0.0.1:8787/callback` | accepted | 200, Active, stored as entered | see below |
+| `https://localhost:8787/callback` | accepted | 200, Active | not run |
+| `https://localhost/callback` | accepted | 200, Active | not run |
+
+With `https://127.0.0.1:8787/callback`, sign-ins on the `-99` sandbox ran against a local HTTPS
+server with a self-signed certificate. The browser was told to ignore certificate errors.
+- `response_mode=fragment`: the browser landed on the local server with all four fields in the
+  fragment. `state`, `nonce` and `aud` matched the request.
+- `response_mode=form_post`: the local server received an `application/x-www-form-urlencoded` POST
+  with the same four fields. `state` and `nonce` matched.
+
+### Without a certificate override (2026-12-17)
+
+These runs used a new throwaway Web client with the redirect `https://127.0.0.1:8787/callback`.
+Each was one sandbox sign-in in Edge with certificate checking left on. No code was exchanged, and
+the client was deleted afterwards.
+
+| Case | What the user sees | Where the code is |
+|---|---|---|
+| Nothing listening, fragment mode | *"Hmmm… can't reach this page. 127.0.0.1 refused to connect"* | The identity provider's redirect and the failed navigation entry both hold `code`, `id_token`, `state` and `session_state` in the fragment; `state` matched. The page itself is `chrome-error://chromewebdata/` |
+| Self-signed server, fragment mode | *"Your connection isn't private"* (title "Privacy error"), with **Advanced** → *"Continue to 127.0.0.1 (unsafe)"* | Before the click-through, the navigation entry holds the four fragment fields and the server receives nothing. After it, the page loads from the local server and the fragment is intact |
+| Self-signed server, `form_post` | The same warning | The server receives nothing before the click-through. After it, the server receives an `application/x-www-form-urlencoded` POST with the four fields, and `state` matched |
+
+So Mindbody's HTTPS-only rule allows a loopback redirect, and the code reaches the browser whatever
+listens there.
+- With nothing listening, the code is only in the failed URL, which a user can copy and paste back
+  (fragment mode only; `form_post` has no URL to copy).
+- A local server with a certificate the browser does not trust gets the code only after the user
+  clicks past a security warning. That works in both modes, but it teaches users to ignore the
+  warning.
+- A local server needs a certificate the browser trusts to receive the code without a warning.
 
 ## Remaining blockers / next steps
 
