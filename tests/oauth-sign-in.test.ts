@@ -5,13 +5,15 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { createHttpServer, type AccessJwtVerifier, type HttpServerOptions } from '../src/httpServer.js';
+import { SIGN_IN_CALLBACK_BODY_LIMIT_BYTES, createHttpServer, type AccessJwtVerifier, type HttpServerOptions } from '../src/httpServer.js';
 import {
   OAuthSignIn,
   SIGN_IN_STATE_TTL_MS,
   STAFF_USER_TYPE,
+  codeHash,
   pkceChallenge,
   resolveOAuthSignInSettings,
   type OAuthSignInSettings,
@@ -42,6 +44,22 @@ const staffClaims = (overrides: Record<string, unknown> = {}): Record<string, un
   sub: 'staff-sub-1',
   ...overrides,
 });
+
+const signingKeys = await generateKeyPair('RS256');
+const strangerKeys = await generateKeyPair('RS256');
+const idTokenKeys = createLocalJWKSet({
+  keys: [{ ...(await exportJWK(signingKeys.publicKey)), alg: 'RS256', kid: 'stub-key' }],
+});
+
+async function signIdToken(claims: Record<string, unknown>, key: CryptoKey = signingKeys.privateKey): Promise<string> {
+  const present = Object.fromEntries(Object.entries(claims).filter(([, value]) => value !== undefined));
+  return new SignJWT(present).setProtectedHeader({ alg: 'RS256', kid: 'stub-key' }).sign(key);
+}
+
+interface IdTokenOptions {
+  claims?: Record<string, unknown>;
+  key?: CryptoKey;
+}
 
 interface IdpAnswer {
   status: number;
@@ -108,6 +126,34 @@ async function startIdentityProvider(): Promise<StubIdentityProvider> {
   };
 }
 
+async function idpResponse(
+  idp: StubIdentityProvider,
+  authorize: URL,
+  code: string,
+  options: IdTokenOptions = {}
+): Promise<URLSearchParams> {
+  const now = Math.floor(Date.now() / 1000);
+  const idToken = await signIdToken(
+    {
+      iss: idp.url,
+      aud: CLIENT_ID,
+      sub: 'staff-sub-1',
+      nonce: authorize.searchParams.get('nonce'),
+      c_hash: codeHash(code),
+      iat: now,
+      exp: now + 300,
+      ...options.claims,
+    },
+    options.key
+  );
+  return new URLSearchParams({
+    code,
+    id_token: idToken,
+    state: authorize.searchParams.get('state')!,
+    session_state: 'stub-session-state.stub-salt',
+  });
+}
+
 function settingsFor(
   idp: StubIdentityProvider,
   tokens: TokenStore,
@@ -120,6 +166,7 @@ function settingsFor(
     redirectUri: REDIRECT_URI,
     tokens,
     identityUrl: idp.url,
+    idTokenKeys,
     ...(now ? { now } : {}),
   };
 }
@@ -158,9 +205,11 @@ async function startSignIn(base: string, email: string, query = ''): Promise<URL
   return new URL(res.headers.get('location')!);
 }
 
-async function callback(base: string, email: string, params: Record<string, string>): Promise<Response> {
-  return fetch(`${base}/oauth/callback?${new URLSearchParams(params).toString()}`, {
-    headers: { 'Cf-Access-Jwt-Assertion': accessJwt(email) },
+async function callback(base: string, email: string, params: URLSearchParams): Promise<Response> {
+  return fetch(`${base}/oauth/callback`, {
+    method: 'POST',
+    headers: { 'Cf-Access-Jwt-Assertion': accessJwt(email), 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params.toString(),
   });
 }
 
@@ -176,7 +225,7 @@ function restoreEnv(snapshot: Record<string, string | undefined>): void {
 }
 
 describe('authorize request', () => {
-  it('asks for staff sign-in on the pinned site with PKCE S256, the recorded scopes and no nonce', async () => {
+  it('asks for a hybrid form_post staff sign-in on the pinned site with PKCE S256, the recorded scopes and a fresh nonce', async () => {
     const idp = await startIdentityProvider();
     const signIn = new OAuthSignIn(settingsFor(idp, new InMemoryTokenStore()));
     try {
@@ -185,28 +234,30 @@ describe('authorize request', () => {
       const params = url.searchParams;
       expect(params.get('client_id')).toBe(CLIENT_ID);
       expect(params.get('redirect_uri')).toBe(REDIRECT_URI);
-      expect(params.get('response_type')).toBe('code');
+      expect(params.get('response_type')).toBe('code id_token');
+      expect(params.get('response_mode')).toBe('form_post');
       expect(params.get('scope')).toBe('openid email profile Mindbody.Api.Public.v6 offline_access');
       expect(params.get('staff')).toBe('true');
       expect(params.get('subscriberId')).toBe(SITE);
       expect(params.get('code_challenge_method')).toBe('S256');
       expect(params.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
       expect(params.get('state')).toMatch(/^[A-Za-z0-9_-]{40,}$/);
-      expect(params.has('nonce')).toBe(false);
+      expect(params.get('nonce')).toMatch(/^[A-Za-z0-9_-]{40,}$/);
+      expect(params.get('nonce')).not.toBe(params.get('state'));
 
       const second = new URL(signIn.start(ALICE));
       expect(second.searchParams.get('state')).not.toBe(params.get('state'));
-      expect(second.searchParams.has('nonce')).toBe(false);
+      expect(second.searchParams.get('nonce')).not.toBe(params.get('nonce'));
     } finally {
       await idp.stop();
     }
   });
 
-  it('is documented as protected by PKCE and the single-use state, not a nonce', () => {
+  it('is documented as a hybrid flow whose id_token is verified before the code is exchanged', () => {
     for (const doc of ['README.md', 'AGENTS.md', 'Claude.md']) {
       const text = readFileSync(new URL(`../${doc}`, import.meta.url), 'utf8');
       expect(text).toContain(
-        'The authorize request carries no nonce: an S256 PKCE challenge and the single-use, caller-bound state protect the flow.'
+        "The authorize request asks for `code id_token` by `form_post` with a nonce, and the callback verifies the id_token (RS256 signature against Mindbody's JWKS, `iss`, `aud`, `exp`, `nonce` and `c_hash`) before it exchanges the code; the S256 PKCE challenge and the single-use, caller-bound state also protect the flow."
       );
     }
   });
@@ -238,8 +289,7 @@ describe('callback stores the caller token', () => {
     const svc = await listen({ signIn: new OAuthSignIn(settingsFor(idp, tokens)), verifyAccessJwt });
     try {
       const authorize = await startSignIn(svc.base, ALICE);
-      const state = authorize.searchParams.get('state')!;
-      const res = await callback(svc.base, ALICE, { code: 'auth-code-1', state });
+      const res = await callback(svc.base, ALICE, await idpResponse(idp, authorize, 'auth-code-1'));
       expect(res.status).toBe(200);
       expect(await res.text()).toContain('sign-in complete');
 
@@ -282,7 +332,7 @@ describe('callback stores the caller token', () => {
     const svc = await listen({ signIn: new OAuthSignIn(settingsFor(idp, tokens)), verifyAccessJwt });
     try {
       const authorize = await startSignIn(svc.base, ALICE);
-      await callback(svc.base, ALICE, { code: 'auth-code-1', state: authorize.searchParams.get('state')! });
+      await callback(svc.base, ALICE, await idpResponse(idp, authorize, 'auth-code-1'));
 
       const headers = await runWithCaller({ caller: ALICE, tokens }, () => mindbodyAuth.getAuthHeaders());
       expect(headers.Authorization).toBe(`Bearer ${encodeJwt(staffClaims())}`);
@@ -301,11 +351,11 @@ describe('callback stores the caller token', () => {
     try {
       idp.respond(() => tokenAnswer(staffClaims({ sub: 'staff-a' })));
       const first = await startSignIn(svc.base, ALICE);
-      await callback(svc.base, ALICE, { code: 'first', state: first.searchParams.get('state')! });
+      await callback(svc.base, ALICE, await idpResponse(idp, first, 'first', { claims: { sub: 'staff-a' } }));
 
       idp.respond(() => tokenAnswer(staffClaims({ sub: 'staff-b' })));
       const second = await startSignIn(svc.base, ALICE);
-      await callback(svc.base, ALICE, { code: 'second', state: second.searchParams.get('state')! });
+      await callback(svc.base, ALICE, await idpResponse(idp, second, 'second', { claims: { sub: 'staff-b' } }));
 
       expect(tokens.get(ALICE)?.subject).toBe('staff-b');
     } finally {
@@ -321,8 +371,7 @@ describe('callback stores the caller token', () => {
     const signIn = new OAuthSignIn(settingsFor(idp, tokens));
     try {
       const authorize = new URL(signIn.start(ALICE));
-      const state = authorize.searchParams.get('state')!;
-      const page = await signIn.callback(ALICE, new URLSearchParams({ code: 'code-1', state }));
+      const page = await signIn.callback(ALICE, await idpResponse(idp, authorize, 'code-1'));
       expect(page.status).toBe(200);
       expect(tokens.get(ALICE)?.subject).toBe('staff-sub-1');
       expect(idp.userinfoRequests()).toBe(0);
@@ -340,7 +389,7 @@ describe('callback stores the caller token', () => {
       const store = new EncryptedFileTokenStore({ directory, key: parseTokenStoreKey(key), siteId: SITE, clientId: CLIENT_ID });
       const signIn = new OAuthSignIn(settingsFor(idp, store));
       const authorize = new URL(signIn.start(ALICE));
-      const page = await signIn.callback(ALICE, new URLSearchParams({ code: 'code-1', state: authorize.searchParams.get('state')! }));
+      const page = await signIn.callback(ALICE, await idpResponse(idp, authorize, 'code-1'));
       expect(page.status).toBe(200);
 
       const reopened = new EncryptedFileTokenStore({ directory, key: parseTokenStoreKey(key), siteId: SITE, clientId: CLIENT_ID });
@@ -362,7 +411,7 @@ describe('callback refusals', () => {
     idp.respond(() => tokenAnswer(staffClaims()));
     const signIn = new OAuthSignIn(settingsFor(idp, tokens));
     const authorize = new URL(signIn.start(ALICE));
-    const page = await signIn.callback(ALICE, new URLSearchParams({ code: 'code-1', state: authorize.searchParams.get('state')! }));
+    const page = await signIn.callback(ALICE, await idpResponse(idp, authorize, 'code-1'));
     expect(page.status).toBe(200);
   };
 
@@ -387,10 +436,9 @@ describe('callback refusals', () => {
     const signIn = new OAuthSignIn(settingsFor(idp, tokens));
     try {
       const authorize = new URL(signIn.start(ALICE));
-      const state = authorize.searchParams.get('state')!;
-      expect((await signIn.callback(ALICE, new URLSearchParams({ code: 'code-1', state }))).status).toBe(200);
+      expect((await signIn.callback(ALICE, await idpResponse(idp, authorize, 'code-1'))).status).toBe(200);
       const before = tokens.get(ALICE);
-      const reused = await signIn.callback(ALICE, new URLSearchParams({ code: 'code-2', state }));
+      const reused = await signIn.callback(ALICE, await idpResponse(idp, authorize, 'code-2'));
       expect(reused.status).toBe(400);
       expect(tokens.get(ALICE)).toEqual(before);
       expect(idp.tokenRequests).toHaveLength(1);
@@ -407,7 +455,7 @@ describe('callback refusals', () => {
     try {
       const authorize = new URL(signIn.start(ALICE));
       clock += SIGN_IN_STATE_TTL_MS + 1;
-      const page = await signIn.callback(ALICE, new URLSearchParams({ code: 'code-1', state: authorize.searchParams.get('state')! }));
+      const page = await signIn.callback(ALICE, await idpResponse(idp, authorize, 'code-1'));
       expect(page.status).toBe(400);
       expect(tokens.get(ALICE)).toBeUndefined();
       expect(idp.tokenRequests).toHaveLength(0);
@@ -422,7 +470,7 @@ describe('callback refusals', () => {
     const signIn = new OAuthSignIn(settingsFor(idp, tokens));
     try {
       const authorize = new URL(signIn.start(ALICE));
-      const page = await signIn.callback(BOB, new URLSearchParams({ code: 'code-1', state: authorize.searchParams.get('state')! }));
+      const page = await signIn.callback(BOB, await idpResponse(idp, authorize, 'code-1'));
       expect(page.status).toBe(403);
       expect(tokens.get(ALICE)).toBeUndefined();
       expect(tokens.get(BOB)).toBeUndefined();
@@ -455,7 +503,7 @@ describe('callback refusals', () => {
     const signIn = new OAuthSignIn(settingsFor(idp, tokens));
     try {
       const authorize = new URL(signIn.start(ALICE));
-      const page = await signIn.callback(ALICE, new URLSearchParams({ code: 'bad-code', state: authorize.searchParams.get('state')! }));
+      const page = await signIn.callback(ALICE, await idpResponse(idp, authorize, 'bad-code'));
       expect(page.status).toBe(400);
       expect(page.html).toContain('HTTP 400');
       expect(tokens.get(ALICE)).toBeUndefined();
@@ -472,7 +520,7 @@ describe('callback refusals', () => {
       idp.respond(() => tokenAnswer(staffClaims({ UserType: 'MindbodyUniversalConsumer', sub: 'consumer-sub' })));
       const signIn = new OAuthSignIn(settingsFor(idp, tokens));
       const authorize = new URL(signIn.start(ALICE));
-      const page = await signIn.callback(ALICE, new URLSearchParams({ code: 'code-2', state: authorize.searchParams.get('state')! }));
+      const page = await signIn.callback(ALICE, await idpResponse(idp, authorize, 'code-2'));
       expect(page.status).toBe(403);
       expect(page.html).toContain('user type check failed');
       expect(page.html).not.toContain('site check failed');
@@ -490,7 +538,7 @@ describe('callback refusals', () => {
       idp.respond(() => tokenAnswer(staffClaims({ SubscriberId: '1', sub: 'other-site-sub' })));
       const signIn = new OAuthSignIn(settingsFor(idp, tokens));
       const authorize = new URL(signIn.start(ALICE));
-      const page = await signIn.callback(ALICE, new URLSearchParams({ code: 'code-2', state: authorize.searchParams.get('state')! }));
+      const page = await signIn.callback(ALICE, await idpResponse(idp, authorize, 'code-2'));
       expect(page.status).toBe(403);
       expect(page.html).toContain('site check failed');
       expect(page.html).not.toContain('user type check failed');
@@ -507,8 +555,94 @@ describe('callback refusals', () => {
     const signIn = new OAuthSignIn(settingsFor(idp, tokens));
     try {
       const authorize = new URL(signIn.start(ALICE));
-      const page = await signIn.callback(ALICE, new URLSearchParams({ code: 'code-1', state: authorize.searchParams.get('state')! }));
+      const page = await signIn.callback(ALICE, await idpResponse(idp, authorize, 'code-1'));
       expect(page.status).toBe(403);
+      expect(page.html).toContain('subject check failed');
+      expect(tokens.get(ALICE)).toBeUndefined();
+    } finally {
+      await idp.stop();
+    }
+  });
+});
+
+describe('id_token refusals', () => {
+  const refusedBeforeExchange = async (
+    expected: string,
+    respond: (idp: StubIdentityProvider, authorize: URL) => Promise<URLSearchParams>
+  ) => {
+    const idp = await startIdentityProvider();
+    const tokens = new InMemoryTokenStore();
+    idp.respond(() => tokenAnswer(staffClaims()));
+    const signIn = new OAuthSignIn(settingsFor(idp, tokens));
+    try {
+      const authorize = new URL(signIn.start(ALICE));
+      const page = await signIn.callback(ALICE, await respond(idp, authorize));
+      expect(page.status).toBe(400);
+      expect(page.html).toContain(`${expected} check failed`);
+      expect(page.html).toContain('Nothing was stored');
+      expect(idp.tokenRequests).toHaveLength(0);
+      expect(tokens.get(ALICE)).toBeUndefined();
+    } finally {
+      await idp.stop();
+    }
+  };
+
+  it('refuses a wrong nonce', () =>
+    refusedBeforeExchange('nonce', (idp, authorize) => idpResponse(idp, authorize, 'code-1', { claims: { nonce: 'another-nonce' } })));
+
+  it('refuses an id_token without a nonce', () =>
+    refusedBeforeExchange('nonce', (idp, authorize) => idpResponse(idp, authorize, 'code-1', { claims: { nonce: undefined } })));
+
+  it('refuses an id_token signed by a key the identity provider does not publish', () =>
+    refusedBeforeExchange('signature', (idp, authorize) => idpResponse(idp, authorize, 'code-1', { key: strangerKeys.privateKey })));
+
+  it('refuses an unsigned id_token', () =>
+    refusedBeforeExchange('format', async (idp, authorize) => {
+      const response = await idpResponse(idp, authorize, 'code-1');
+      response.set('id_token', encodeJwt({ ...staffClaims(), nonce: authorize.searchParams.get('nonce'), c_hash: codeHash('code-1') }));
+      return response;
+    }));
+
+  it('refuses an id_token for another client', () =>
+    refusedBeforeExchange('audience', (idp, authorize) => idpResponse(idp, authorize, 'code-1', { claims: { aud: 'another-client' } })));
+
+  it('refuses an id_token from another issuer', () =>
+    refusedBeforeExchange('issuer', (idp, authorize) =>
+      idpResponse(idp, authorize, 'code-1', { claims: { iss: 'https://signin.example.com' } })));
+
+  it('refuses an expired id_token', () =>
+    refusedBeforeExchange('expiry', (idp, authorize) => {
+      const past = Math.floor(Date.now() / 1000) - 3600;
+      return idpResponse(idp, authorize, 'code-1', { claims: { iat: past - 300, exp: past } });
+    }));
+
+  it('refuses a c_hash that does not match the code', () =>
+    refusedBeforeExchange('code hash', (idp, authorize) =>
+      idpResponse(idp, authorize, 'code-1', { claims: { c_hash: codeHash('another-code') } })));
+
+  it('refuses a code swapped in after the id_token was issued', () =>
+    refusedBeforeExchange('code hash', async (idp, authorize) => {
+      const response = await idpResponse(idp, authorize, 'code-1');
+      response.set('code', 'code-2');
+      return response;
+    }));
+
+  it('refuses a callback with no id_token', () =>
+    refusedBeforeExchange('missing', async (idp, authorize) => {
+      const response = await idpResponse(idp, authorize, 'code-1');
+      response.delete('id_token');
+      return response;
+    }));
+
+  it('refuses an access token whose subject differs from the id_token and stores nothing', async () => {
+    const idp = await startIdentityProvider();
+    const tokens = new InMemoryTokenStore();
+    idp.respond(() => tokenAnswer(staffClaims({ sub: 'someone-else' })));
+    const signIn = new OAuthSignIn(settingsFor(idp, tokens));
+    try {
+      const authorize = new URL(signIn.start(ALICE));
+      const page = await signIn.callback(ALICE, await idpResponse(idp, authorize, 'code-1'));
+      expect(page.status).toBe(400);
       expect(page.html).toContain('subject check failed');
       expect(tokens.get(ALICE)).toBeUndefined();
     } finally {
@@ -543,6 +677,45 @@ describe('routes behind Cloudflare Access', () => {
     }
   });
 
+  it('answers 405 to a GET callback, since the identity provider posts the form', async () => {
+    const idp = await startIdentityProvider();
+    const svc = await listen({ signIn: new OAuthSignIn(settingsFor(idp, new InMemoryTokenStore())), verifyAccessJwt });
+    try {
+      const res = await fetch(`${svc.base}/oauth/callback?code=c&state=s`, {
+        headers: { 'Cf-Access-Jwt-Assertion': accessJwt(ALICE) },
+      });
+      expect(res.status).toBe(405);
+      expect(res.headers.get('allow')).toBe('POST');
+      expect(idp.tokenRequests).toHaveLength(0);
+    } finally {
+      svc.stop();
+      await idp.stop();
+    }
+  });
+
+  it('answers 415 to a callback that is not a form, and 413 to an oversized one', async () => {
+    const idp = await startIdentityProvider();
+    const svc = await listen({ signIn: new OAuthSignIn(settingsFor(idp, new InMemoryTokenStore())), verifyAccessJwt });
+    try {
+      const asJson = await fetch(`${svc.base}/oauth/callback`, {
+        method: 'POST',
+        headers: { 'Cf-Access-Jwt-Assertion': accessJwt(ALICE), 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      expect(asJson.status).toBe(415);
+      const oversized = await fetch(`${svc.base}/oauth/callback`, {
+        method: 'POST',
+        headers: { 'Cf-Access-Jwt-Assertion': accessJwt(ALICE), 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `id_token=${'a'.repeat(SIGN_IN_CALLBACK_BODY_LIMIT_BYTES)}`,
+      });
+      expect(oversized.status).toBe(413);
+      expect(idp.tokenRequests).toHaveLength(0);
+    } finally {
+      svc.stop();
+      await idp.stop();
+    }
+  });
+
   it('answers 405 to a non-GET sign-in request', async () => {
     const idp = await startIdentityProvider();
     const svc = await listen({ signIn: new OAuthSignIn(settingsFor(idp, new InMemoryTokenStore())), verifyAccessJwt });
@@ -567,13 +740,17 @@ describe('sign-in logs', () => {
     idp.respond(() => tokenAnswer(staffClaims()));
     const svc = await listen({ signIn: new OAuthSignIn(settingsFor(idp, tokens)), verifyAccessJwt });
     const logged: string[] = [];
+    let state = '';
+    let idToken = '';
     const spy = spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
       logged.push(args.map(String).join(' '));
     });
     try {
       const authorize = await startSignIn(svc.base, ALICE);
-      const state = authorize.searchParams.get('state')!;
-      await callback(svc.base, ALICE, { code: 'secret-code-value', state });
+      const response = await idpResponse(idp, authorize, 'secret-code-value');
+      state = response.get('state')!;
+      idToken = response.get('id_token')!;
+      await callback(svc.base, ALICE, response);
     } finally {
       spy.mockRestore();
       svc.stop();
@@ -582,7 +759,8 @@ describe('sign-in logs', () => {
     const lines = logged.join('\n');
     expect(lines).toContain('[auth] sign-in started');
     expect(lines).toContain('[auth] sign-in callback');
-    for (const value of ['secret-code-value', 'stub-refresh-token', encodeJwt(staffClaims()), CLIENT_AUTH, 'state=']) {
+    expect(state).not.toBe('');
+    for (const value of ['secret-code-value', 'stub-refresh-token', encodeJwt(staffClaims()), CLIENT_AUTH, 'state=', state, idToken]) {
       expect(lines).not.toContain(value);
     }
   });
