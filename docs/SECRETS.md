@@ -105,7 +105,9 @@ MINDBODY_SOURCE_PASSWORD=op://<vault>/<prod-item-name>/SOURCE_PASSWORD
 MINDBODY_TOKEN_STORE_KEY=op://<vault>/<prod-item-name>/TOKEN_STORE_KEY
 ```
 
-With `MINDBODY_AUTH_MODE=per-user` the server never reads the two source credentials or calls `/usertoken/issue`, so a ref file needs only `MINDBODY_API_KEY` and `MINDBODY_SITE_ID`. Each caller's Mindbody token belongs to the server's token store, never to a ref file. A local per-user run also needs `MINDBODY_TOKEN_STORE_DIR` (a local directory) and `MINDBODY_TOKEN_STORE_KEY`; the key line above is only for such a run. On Railway the directory is on the volume and the key is a platform variable.
+With `MINDBODY_CREDENTIAL=oauth` the server never reads the two source credentials or calls `/usertoken/issue`, so a ref file needs only `MINDBODY_API_KEY` and `MINDBODY_SITE_ID`, plus the OAuth client settings. Each caller's Mindbody token belongs to the server's token store, never to a ref file. A remote run needs `MINDBODY_TOKEN_STORE_DIR` and `MINDBODY_TOKEN_STORE_KEY`; the key line above is only for such a run. On Railway the directory is on the volume and the key is a platform variable.
+
+A local + oauth run (`MINDBODY_DEPLOYMENT=local`, `MINDBODY_CREDENTIAL=oauth`, signed in with `bun run signin`) needs neither: the store defaults to `~/.mindbody-mcp/tokens`, and when `MINDBODY_TOKEN_STORE_KEY` is unset the sign-in command or the server generates a key once into `~/.mindbody-mcp/token-store.key`, outside the store directory. 1Password is optional for that mode. The local Web OAuth client's `MINDBODY_OAUTH_CLIENT_ID`, `MINDBODY_OAUTH_CLIENT_SECRET` and `MINDBODY_OAUTH_REDIRECT_URI` can be `op://` references resolved by `op run --`, or plain values in the MCP client's `env` block or a gitignored env file. Without 1Password the client secret is plain text on that machine. That is accepted for a client used only locally, whose tokens still pass the staff and site checks; use a client separate from the hosted one, so its secret never reaches staff machines. Rotating the local client's secret means creating a new client, which signs out every local user.
 
 The sandbox template uses `op://<vault>/<sandbox-item>/<FIELD>` placeholders
 and omits `MINDBODY_SITE_ID`: `scripts/dev-sandbox.ts` pins the site to `-99`
@@ -324,14 +326,14 @@ AZURE_KEYVAULT=my-vault bun run scripts/seed-platform-secrets.ts azure productio
    or Azure Key Vault secrets pick up the new values. Restart the deployments.
 4. Revoke the old SAT.
 
-The per-user token store key (`MINDBODY_TOKEN_STORE_KEY`) rotates separately: a
+The OAuth token store key (`MINDBODY_TOKEN_STORE_KEY`) rotates separately: a
 new key makes every stored record unreadable, so each caller signs in again.
 Unreadable records are removed as they are read; delete the token store directory
 to clear them at once. Losing or replacing the volume does the same. To remove one
 person without rotating the key, run `bun run scripts/token-store-admin.ts <email>`
 where the store lives (see [Removing a person](RAILWAY.md#removing-a-person)).
 
-Per-user sign-in also reads the Web OAuth client's secret
+Remote sign-in also reads the Web OAuth client's secret
 (`MINDBODY_OAUTH_CLIENT_SECRET`) and its registered callback URL
 (`MINDBODY_OAUTH_REDIRECT_URI`) as platform variables beside
 `MINDBODY_OAUTH_CLIENT_ID`. The secret is sent only to Mindbody's token

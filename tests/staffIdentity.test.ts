@@ -3,7 +3,7 @@ import axios, { type AxiosRequestConfig } from 'axios';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mindbodyAuth } from '../src/api/auth.js';
-import { AUTH_MODE_ENV } from '../src/api/authMode.js';
+import { AUTH_SETUP_ENV, useRemoteOAuth, useSharedLogin } from './support/auth-setup.js';
 import { runWithCaller } from '../src/api/callerContext.js';
 import type { IMindbodyClient } from '../src/api/client.js';
 import { InMemoryTokenStore, type StoredMindbodyToken } from '../src/api/tokenStore.js';
@@ -11,7 +11,7 @@ import { SimpleCache } from '../src/cache/index.js';
 import { getSignedInStaffTool } from '../src/tools/staffIdentity.js';
 
 const MANAGED_ENV = [
-  AUTH_MODE_ENV,
+  ...AUTH_SETUP_ENV,
   'MINDBODY_API_KEY',
   'MINDBODY_SITE_ID',
   'MINDBODY_SOURCE_NAME',
@@ -154,7 +154,7 @@ describe('getSignedInStaffTool', () => {
 
   beforeEach(() => {
     envSnapshot = snapshotEnv();
-    delete process.env[AUTH_MODE_ENV];
+    useSharedLogin();
     process.env['MINDBODY_API_KEY'] = 'stub-api-key';
     process.env.MINDBODY_SITE_ID = '-99';
     process.env.MINDBODY_SOURCE_NAME = 'stub-source';
@@ -294,7 +294,7 @@ describe('getSignedInStaffTool', () => {
   });
 
   it("uses the caller's stored token in per-user mode and never issues a source token", async () => {
-    process.env[AUTH_MODE_ENV] = 'per-user';
+    useRemoteOAuth();
     const store = new InMemoryTokenStore();
     store.set(CALLER, storedToken(CALLER_BEARER));
     const identity = await startIdentityServer();

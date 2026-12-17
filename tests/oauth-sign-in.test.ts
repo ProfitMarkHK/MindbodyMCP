@@ -1,18 +1,15 @@
 import { describe, expect, it, spyOn } from 'bun:test';
-import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { SIGN_IN_CALLBACK_BODY_LIMIT_BYTES, createHttpServer, type AccessJwtVerifier, type HttpServerOptions } from '../src/httpServer.js';
 import {
   OAuthSignIn,
   SIGN_IN_STATE_TTL_MS,
-  STAFF_USER_TYPE,
   codeHash,
   pkceChallenge,
   resolveOAuthSignInSettings,
@@ -20,139 +17,27 @@ import {
 } from '../src/api/oauthSignIn.js';
 import { InMemoryTokenStore, type TokenStore } from '../src/api/tokenStore.js';
 import { EncryptedFileTokenStore, parseTokenStoreKey } from '../src/api/fileTokenStore.js';
-import { AUTH_MODE_ENV } from '../src/api/authMode.js';
+import { AUTH_SETUP_ENV, REMOTE_SERVER_ENV, useRemoteOAuth } from './support/auth-setup.js';
 import { runWithCaller } from '../src/api/callerContext.js';
 import { mindbodyAuth } from '../src/api/auth.js';
 import { buildStubEnv } from './support/mindbody-stub.js';
+import {
+  CLIENT_ID,
+  SITE,
+  encodeJwt,
+  idTokenKeys,
+  idpResponse,
+  staffClaims,
+  startIdentityProvider,
+  strangerKeys,
+  tokenAnswer,
+  type StubIdentityProvider,
+} from './support/stub-identity-provider.js';
 
-const SITE = '-99';
-const CLIENT_ID = 'stub-web-client';
 const CLIENT_AUTH = 'stub-web-secret';
 const REDIRECT_URI = 'https://mcp.example.com/oauth/callback';
 const ALICE = 'alice@example.com';
 const BOB = 'bob@example.com';
-
-const encodePart = (value: Record<string, unknown>): string =>
-  Buffer.from(JSON.stringify(value)).toString('base64url');
-
-const encodeJwt = (claims: Record<string, unknown>): string =>
-  `${encodePart({ alg: 'none', typ: 'JWT' })}.${encodePart(claims)}.stub-signature`;
-
-const staffClaims = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
-  UserType: STAFF_USER_TYPE,
-  SubscriberId: SITE,
-  sub: 'staff-sub-1',
-  ...overrides,
-});
-
-const signingKeys = await generateKeyPair('RS256');
-const strangerKeys = await generateKeyPair('RS256');
-const idTokenKeys = createLocalJWKSet({
-  keys: [{ ...(await exportJWK(signingKeys.publicKey)), alg: 'RS256', kid: 'stub-key' }],
-});
-
-async function signIdToken(claims: Record<string, unknown>, key: CryptoKey = signingKeys.privateKey): Promise<string> {
-  const present = Object.fromEntries(Object.entries(claims).filter(([, value]) => value !== undefined));
-  return new SignJWT(present).setProtectedHeader({ alg: 'RS256', kid: 'stub-key' }).sign(key);
-}
-
-interface IdTokenOptions {
-  claims?: Record<string, unknown>;
-  key?: CryptoKey;
-}
-
-interface IdpAnswer {
-  status: number;
-  body: unknown;
-}
-
-interface StubIdentityProvider {
-  url: string;
-  tokenRequests: Record<string, string>[];
-  userinfoRequests: () => number;
-  respond: (answer: (fields: Record<string, string>) => IdpAnswer) => void;
-  stop: () => Promise<void>;
-}
-
-function tokenAnswer(claims: Record<string, unknown>, overrides: Record<string, unknown> = {}): IdpAnswer {
-  return {
-    status: 200,
-    body: {
-      access_token: encodeJwt(claims),
-      refresh_token: 'stub-refresh-token',
-      expires_in: 3600,
-      token_type: 'Bearer',
-      ...overrides,
-    },
-  };
-}
-
-async function startIdentityProvider(): Promise<StubIdentityProvider> {
-  const tokenRequests: Record<string, string>[] = [];
-  let userinfoRequests = 0;
-  let responder: (fields: Record<string, string>) => IdpAnswer = () => ({ status: 200, body: {} });
-  const server = http.createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      const path = new URL(req.url ?? '/', 'http://localhost').pathname;
-      if (path === '/connect/token' && req.method === 'POST') {
-        const fields = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString('utf8')));
-        tokenRequests.push(fields);
-        const answer = responder(fields);
-        res.writeHead(answer.status, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(answer.body));
-        return;
-      }
-      if (path === '/connect/userinfo') userinfoRequests += 1;
-      res.writeHead(404, { 'Content-Type': 'application/json' });
-      res.end('{}');
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = (server.address() as AddressInfo).port;
-  return {
-    url: `http://127.0.0.1:${port}`,
-    tokenRequests,
-    userinfoRequests: () => userinfoRequests,
-    respond: (answer) => {
-      responder = answer;
-    },
-    stop: () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      }),
-  };
-}
-
-async function idpResponse(
-  idp: StubIdentityProvider,
-  authorize: URL,
-  code: string,
-  options: IdTokenOptions = {}
-): Promise<URLSearchParams> {
-  const now = Math.floor(Date.now() / 1000);
-  const idToken = await signIdToken(
-    {
-      iss: idp.url,
-      aud: CLIENT_ID,
-      sub: 'staff-sub-1',
-      nonce: authorize.searchParams.get('nonce'),
-      c_hash: codeHash(code),
-      iat: now,
-      exp: now + 300,
-      ...options.claims,
-    },
-    options.key
-  );
-  return new URLSearchParams({
-    code,
-    id_token: idToken,
-    state: authorize.searchParams.get('state')!,
-    session_state: 'stub-session-state.stub-salt',
-  });
-}
 
 function settingsFor(
   idp: StubIdentityProvider,
@@ -257,8 +142,10 @@ describe('authorize request', () => {
     for (const doc of ['README.md', 'AGENTS.md', 'Claude.md']) {
       const text = readFileSync(new URL(`../${doc}`, import.meta.url), 'utf8');
       expect(text).toContain(
-        "The authorize request asks for `code id_token` by `form_post` with a nonce, and the callback verifies the id_token (RS256 signature against Mindbody's JWKS, `iss`, `aud`, `exp`, `nonce` and `c_hash`) before it exchanges the code; the S256 PKCE challenge and the single-use, caller-bound state also protect the flow."
+        "A Mindbody Web client allows only the hybrid flow (`code id_token`, with a nonce); the id_token is verified (RS256 signature against Mindbody's JWKS, `iss`, `aud`, `exp`, `nonce` and `c_hash`) before the code is exchanged, and the S256 PKCE challenge and the single-use, caller-bound state also protect the flow."
       );
+      expect(text).toContain('The authorize request uses `form_post`, and the redirect URI is `https://<hostname>/oauth/callback`.');
+      expect(text).toContain('It prints a Mindbody sign-in link with `response_mode=fragment`.');
     }
   });
 
@@ -322,9 +209,9 @@ describe('callback stores the caller token', () => {
   it('sends the stored token on the next tool call', async () => {
     const idp = await startIdentityProvider();
     const tokens = new InMemoryTokenStore();
-    const keys = [AUTH_MODE_ENV, 'MINDBODY_API_KEY', 'MINDBODY_SITE_ID'];
+    const keys = [...AUTH_SETUP_ENV, 'MINDBODY_API_KEY', 'MINDBODY_SITE_ID'];
     const env = snapshotEnv(keys);
-    process.env[AUTH_MODE_ENV] = 'per-user';
+    useRemoteOAuth();
     process.env['MINDBODY_API_KEY'] = 'stub-api-key';
     process.env.MINDBODY_SITE_ID = SITE;
     mindbodyAuth.resetTokenState();
@@ -799,7 +686,7 @@ describe('sign-in settings', () => {
     try {
       const env: Record<string, string> = {
         ...buildStubEnv({ apiUrl: 'http://127.0.0.1:1', scratchDir: scratch }),
-        MINDBODY_AUTH_MODE: 'per-user',
+        ...REMOTE_SERVER_ENV,
         MINDBODY_TOKEN_STORE_DIR: join(scratch, 'tokens'),
         MINDBODY_TOKEN_STORE_KEY: randomBytes(32).toString('base64'),
         MINDBODY_OAUTH_CLIENT_ID: CLIENT_ID,

@@ -28,7 +28,7 @@ only the HTTP transport and Railway.
   (The 5-minute cache sweep timer sends no packets and does not matter.)
 - Static outbound IPs keep a service awake; leave that feature off.
 - Sleep or restart loses only in-memory caches and the shared Mindbody user token, which are
-  re-fetched on demand. In per-user mode a signed-in caller's token is kept on the volume (see
+  re-fetched on demand. A signed-in caller's token is kept on the volume (see
   [Per-user token store and App Sleeping](#per-user-token-store-and-app-sleeping)), so a sleep,
   restart or deploy does not force a new sign-in.
 - **Deploys and restarts drain.** On SIGTERM the server stops accepting new
@@ -47,9 +47,11 @@ only the HTTP transport and Railway.
 
 1. New Railway project with a service named `mindbody-mcp` (it builds `Dockerfile`;
    Railway injects `PORT`, which wins over `MCP_PORT`).
-2. Variables: `MINDBODY_API_KEY`, `MINDBODY_SITE_ID`, `MINDBODY_SOURCE_NAME`,
-   `MINDBODY_SOURCE_PASSWORD`, plus the Cloudflare variables below. Start on the
-   `-99` sandbox. Do not import `.env.example` wholesale.
+2. Variables: `MINDBODY_API_KEY`, `MINDBODY_SITE_ID`, plus the Cloudflare
+   variables below. The image sets `MINDBODY_DEPLOYMENT=remote` and
+   `MINDBODY_CREDENTIAL=oauth`, the only combination a remote server allows, so
+   it never reads `MINDBODY_SOURCE_NAME` or `MINDBODY_SOURCE_PASSWORD`; step 5 is
+   required. Start on the `-99` sandbox. Do not import `.env.example` wholesale.
 3. Apply the service settings with `railway link`, then `railway config plan` and
    `railway config apply` (needs `bun install` for the `railway` dev dependency).
    `.railway/railway.ts` sets the `/health` healthcheck, App Sleeping, the 30 s drain
@@ -61,7 +63,7 @@ only the HTTP transport and Railway.
 4. Pricing map: attach a volume at e.g. `/data`, set `MINDBODY_PRICING_MAP_DIR=/data`,
    and set `RAILWAY_RUN_UID=0` (the image runs as non-root). Run one replica.
    Whether a volume works with Serverless is not confirmed; test a sleep/wake cycle.
-5. Per-user token store and sign-in (only with `MINDBODY_AUTH_MODE=per-user`): on
+5. Per-user token store and sign-in (required: the image runs remote + oauth): on
    the same volume, set `MINDBODY_TOKEN_STORE_DIR` to a directory there (for
    example `/data/tokens`), `MINDBODY_TOKEN_STORE_KEY` (base64, 32 bytes;
    generate it once with `openssl rand -base64 32` and keep it in 1Password),
@@ -72,7 +74,7 @@ only the HTTP transport and Railway.
 
 ## Per-user token store and App Sleeping
 
-`MINDBODY_AUTH_MODE=per-user` keeps each caller's Mindbody token in one
+Remote + oauth (`MINDBODY_DEPLOYMENT=remote`, `MINDBODY_CREDENTIAL=oauth`) keeps each caller's Mindbody token in one
 AES-256-GCM-encrypted file under `MINDBODY_TOKEN_STORE_DIR`, named by a hash of
 `(site, sub)` and carrying the OAuth client ID and every caller who shares that
 staff login. The volume is what makes a sign-in survive App Sleeping, a restart
@@ -227,10 +229,9 @@ offered, it needs:
 
 ## Limits
 
-- Everyone acts as one shared Mindbody login, and Mindbody records show that
-  login, not the person; there is no per-person attribution. In read-only mode
-  the server blocks its own writes, so callers can only read. In read-write mode
-  any caller Cloudflare Access admits can check out and cancel. Per-user
-  identity and attribution is a separate investigation.
+- Each caller acts as their own Mindbody staff login, so Mindbody records show
+  that person. In read-only mode the server blocks its own writes, so callers can
+  only read. In read-write mode any caller Cloudflare Access admits, once signed
+  in, can check out and cancel within their own Mindbody permissions.
 - Revoke a person's access in Cloudflare Access (policy or session), then remove
   their stored token (see [Removing a person](#removing-a-person)).

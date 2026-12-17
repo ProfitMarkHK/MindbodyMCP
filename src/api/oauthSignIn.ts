@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import axios from 'axios';
 import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTVerifyGetKey } from 'jose';
-import { AUTH_MODE_ENV } from './authMode.js';
+import { LOGIN_ENV, isLocalOAuth, LOCAL_SIGN_IN_COMMAND, SIGN_IN_PATH, type AuthSetup } from './authMode.js';
 import { OAUTH_CLIENT_ID_ENV } from './fileTokenStore.js';
 import type { StoredMindbodyToken, TokenStore } from './tokenStore.js';
 
@@ -13,6 +13,7 @@ export const STAFF_USER_TYPE = 'MindbodyAccountStaff';
 export const SIGN_IN_STATE_TTL_MS = 10 * 60 * 1000;
 export const SIGN_IN_RESPONSE_TYPE = 'code id_token';
 export const SIGN_IN_RESPONSE_MODE = 'form_post';
+export const PASTE_SIGN_IN_RESPONSE_MODE = 'fragment';
 export const ID_TOKEN_ALGORITHMS = ['RS256'];
 export const ID_TOKEN_CLOCK_TOLERANCE_SECONDS = 30;
 
@@ -27,6 +28,16 @@ export interface OAuthSignInSettings {
   identityUrl?: string;
   idTokenKeys?: JWTVerifyGetKey;
   now?: () => number;
+  responseMode?: SignInResponseMode;
+  restartInstruction?: string;
+}
+
+export type SignInResponseMode = typeof SIGN_IN_RESPONSE_MODE | typeof PASTE_SIGN_IN_RESPONSE_MODE;
+
+export interface SignInOutcome {
+  status: number;
+  title: string;
+  detail: string;
 }
 
 export interface SignInPage {
@@ -66,7 +77,11 @@ interface ResolvedSettings {
   identityUrl: string;
   idTokenKeys: JWTVerifyGetKey;
   now: () => number;
+  responseMode: SignInResponseMode;
+  restartInstruction: string;
 }
+
+const PROVIDER_ERROR_CODE = /^[a-z_]{1,64}$/;
 
 const CHECK_DETAIL: Record<TokenCheck, string> = {
   'user type': 'the token is not a Mindbody staff token',
@@ -164,24 +179,34 @@ export function checkStaffToken(claims: Record<string, unknown> | undefined, sit
   return subject && failures.length === 0 ? { subject } : { failures };
 }
 
-function page(status: number, title: string, detail: string): SignInPage {
+function outcome(status: number, title: string, detail: string): SignInOutcome {
+  return { status, title, detail };
+}
+
+export function signInPage(result: SignInOutcome): SignInPage {
   return {
-    status,
+    status: result.status,
     html: `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>${title}</title></head>
-<body><h1>${title}</h1><p>${detail}</p></body>
+<head><meta charset="utf-8"><title>${result.title}</title></head>
+<body><h1>${result.title}</h1><p>${result.detail}</p></body>
 </html>`,
   };
 }
 
-function refusalPage(failures: TokenCheck[]): SignInPage {
+function refusal(failures: TokenCheck[]): SignInOutcome {
   const named = failures.map((failure) => `the ${failure} check failed: ${CHECK_DETAIL[failure]}`);
-  return page(403, 'Mindbody sign-in refused', `${named.join('; ')}. Nothing was stored.`);
+  return outcome(403, 'Mindbody sign-in refused', `${named.join('; ')}. Nothing was stored.`);
 }
 
-function idTokenRefusalPage(failure: IdTokenCheck): SignInPage {
-  return page(400, 'Mindbody sign-in refused', `The ${failure} check failed: ${ID_TOKEN_DETAIL[failure]}. Nothing was stored.`);
+function idTokenRefusal(failure: IdTokenCheck): SignInOutcome {
+  return outcome(400, 'Mindbody sign-in refused', `The ${failure} check failed: ${ID_TOKEN_DETAIL[failure]}. Nothing was stored.`);
+}
+
+function providerErrorDetail(params: URLSearchParams): string {
+  const code = params.get('error') ?? '';
+  const named = PROVIDER_ERROR_CODE.test(code) ? ` (${code})` : '';
+  return `The identity provider did not complete the sign-in${named}.`;
 }
 
 function jsonObject(value: unknown): Record<string, unknown> | undefined {
@@ -220,6 +245,8 @@ export class OAuthSignIn {
       idTokenKeys:
         settings.idTokenKeys ?? createRemoteJWKSet(new URL(`${identityUrl}/.well-known/openid-configuration/jwks`)),
       now: settings.now ?? (() => Date.now()),
+      responseMode: settings.responseMode ?? SIGN_IN_RESPONSE_MODE,
+      restartInstruction: settings.restartInstruction ?? `Start again at ${SIGN_IN_PATH}.`,
     };
   }
 
@@ -233,16 +260,45 @@ export class OAuthSignIn {
   }
 
   async callback(caller: string, params: URLSearchParams): Promise<SignInPage> {
+    return signInPage(await this.complete(caller, params));
+  }
+
+  async completeFromPastedAddress(caller: string, pasted: string): Promise<SignInOutcome> {
+    const params = this.pastedRedirectParams(pasted);
+    return 'status' in params ? params : this.complete(caller, params);
+  }
+
+  private pastedRedirectParams(pasted: string): URLSearchParams | SignInOutcome {
+    const notCompleted = (detail: string) =>
+      outcome(400, 'Mindbody sign-in was not completed', `${detail} Nothing was stored. ${this.settings.restartInstruction}`);
+    let address: URL;
+    try {
+      address = new URL(pasted.trim());
+    } catch {
+      return notCompleted('The pasted text is not a web address. Paste the whole address from the browser\'s address bar.');
+    }
+    const expected = new URL(this.settings.redirectUri);
+    if (address.origin !== expected.origin || address.pathname !== expected.pathname) {
+      return notCompleted(`The pasted address is not the registered redirect ${expected.origin}${expected.pathname}.`);
+    }
+    const params = new URLSearchParams(address.hash.slice(1));
+    if (!params.get('state') && !params.get('error')) {
+      return notCompleted('The pasted address carries no sign-in result. Paste the whole address, including everything after #.');
+    }
+    return params;
+  }
+
+  private async complete(caller: string, params: URLSearchParams): Promise<SignInOutcome> {
     const pending = this.take(params.get('state'));
-    if (!pending) return page(400, 'Mindbody sign-in link is invalid or expired', 'Start again at /oauth/start.');
+    if (!pending) return outcome(400, 'Mindbody sign-in link is invalid or expired', this.settings.restartInstruction);
     if (pending.accessEmail !== caller) {
-      return page(403, 'Mindbody sign-in refused', 'This sign-in was started by a different caller. Nothing was stored.');
+      return outcome(403, 'Mindbody sign-in refused', 'This sign-in was started by a different caller. Nothing was stored.');
     }
     if (params.get('error')) {
-      return page(400, 'Mindbody sign-in was not completed', 'The identity provider did not complete the sign-in.');
+      return outcome(400, 'Mindbody sign-in was not completed', `${providerErrorDetail(params)} ${this.settings.restartInstruction}`);
     }
     const code = params.get('code');
-    if (!code) return page(400, 'Mindbody sign-in was not completed', 'The callback carried no authorization code.');
+    if (!code) return outcome(400, 'Mindbody sign-in was not completed', 'The callback carried no authorization code.');
     const idToken = await verifyIdToken(params.get('id_token'), {
       issuer: this.settings.identityUrl,
       clientId: this.settings.clientId,
@@ -251,17 +307,17 @@ export class OAuthSignIn {
       keys: this.settings.idTokenKeys,
       now: this.settings.now(),
     });
-    if ('failure' in idToken) return idTokenRefusalPage(idToken.failure);
+    if ('failure' in idToken) return idTokenRefusal(idToken.failure);
     const exchanged = await this.exchange(code, pending.verifier);
-    if ('failure' in exchanged) return page(400, 'Mindbody sign-in failed', exchanged.failure);
+    if ('failure' in exchanged) return outcome(400, 'Mindbody sign-in failed', exchanged.failure);
     const check = checkStaffToken(decodeTokenClaims(exchanged.grant.accessToken), this.settings.siteId);
     if ('failures' in check) {
       this.settings.tokens.delete(caller);
-      return refusalPage(check.failures);
+      return refusal(check.failures);
     }
-    if (check.subject !== idToken.subject) return idTokenRefusalPage('subject');
+    if (check.subject !== idToken.subject) return idTokenRefusal('subject');
     this.settings.tokens.set(caller, this.storedToken(exchanged.grant, check.subject));
-    return page(200, 'Mindbody sign-in complete', 'Your staff token is stored. You can return to your MCP client.');
+    return outcome(200, 'Mindbody sign-in complete', 'Your staff token is stored. You can return to your MCP client.');
   }
 
   private authorizeUrl(state: string, verifier: string, nonce: string): string {
@@ -270,7 +326,7 @@ export class OAuthSignIn {
     query.set('client_id', this.settings.clientId);
     query.set('redirect_uri', this.settings.redirectUri);
     query.set('response_type', SIGN_IN_RESPONSE_TYPE);
-    query.set('response_mode', SIGN_IN_RESPONSE_MODE);
+    query.set('response_mode', this.settings.responseMode);
     query.set('scope', SIGN_IN_SCOPE);
     query.set('state', state);
     query.set('nonce', nonce);
@@ -333,16 +389,35 @@ export class OAuthSignIn {
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name]?.trim();
-  if (!value) throw new Error(`${name} must be set when ${AUTH_MODE_ENV}=per-user`);
+  if (!value) throw new Error(`${name} must be set when ${LOGIN_ENV}=oauth`);
   return value;
 }
 
-export function resolveOAuthSignInSettings(env: NodeJS.ProcessEnv, tokens: TokenStore): OAuthSignInSettings {
+function httpsRedirect(value: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error(`${OAUTH_REDIRECT_URI_ENV} must be an https URL; got "${value}"`);
+  }
+  if (parsed.protocol !== 'https:') throw new Error(`${OAUTH_REDIRECT_URI_ENV} must be an https URL; got "${value}"`);
+  return value;
+}
+
+export function resolveOAuthSignInSettings(
+  env: NodeJS.ProcessEnv,
+  tokens: TokenStore,
+  setup: AuthSetup = { deployment: 'remote', credential: 'oauth' }
+): OAuthSignInSettings {
+  const local = isLocalOAuth(setup);
   return {
     siteId: required(env, 'MINDBODY_SITE_ID'),
     clientId: required(env, OAUTH_CLIENT_ID_ENV),
     clientSecret: required(env, OAUTH_WEB_CLIENT_AUTH_ENV),
-    redirectUri: required(env, OAUTH_REDIRECT_URI_ENV),
+    redirectUri: httpsRedirect(required(env, OAUTH_REDIRECT_URI_ENV)),
     tokens,
+    ...(local
+      ? { responseMode: PASTE_SIGN_IN_RESPONSE_MODE, restartInstruction: `Sign in again: run \`${LOCAL_SIGN_IN_COMMAND}\`.` }
+      : {}),
   };
 }

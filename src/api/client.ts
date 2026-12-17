@@ -1,6 +1,6 @@
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
 import { mindbodyAuth, MindbodyAuthError } from './auth.js';
-import { isPerUserAuthMode } from './authMode.js';
+import { usesCallerTokens } from './authMode.js';
 import { errorMessage } from '../utils/errors.js';
 import { assertMethodAllowed, isReadOnlyMode } from '../readOnly.js';
 import { classifyFailure, nextStep, type RetryState } from './retryPolicy.js';
@@ -99,7 +99,7 @@ export class MindbodyApiClient implements IMindbodyClient {
   }
 
   private async reauthenticate(unauthorized: unknown): Promise<void> {
-    if (!isPerUserAuthMode()) {
+    if (!usesCallerTokens()) {
       mindbodyAuth.resetTokenState();
       return;
     }

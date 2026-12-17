@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { MindbodyAuthError, mindbodyAuth } from '../src/api/auth.js';
 import { runWithCaller } from '../src/api/callerContext.js';
 import type { IMindbodyClient } from '../src/api/client.js';
-import { AUTH_MODE_ENV } from '../src/api/authMode.js';
+import { AUTH_SETUP_ENV, useRemoteOAuth } from './support/auth-setup.js';
 import { InMemoryTokenStore, type StoredMindbodyToken } from '../src/api/tokenStore.js';
 import { cacheScopeForCaller } from '../src/cache/callerScope.js';
 import { runWithCacheScopeOrBypass, SimpleCache } from '../src/cache/index.js';
 import { addClientToClassTool, getClassDescriptionsTool, getClassesTool } from '../src/tools/classManagement.js';
 
-const MANAGED_ENV = [AUTH_MODE_ENV, 'MINDBODY_API_KEY', 'MINDBODY_SITE_ID'] as const;
+const MANAGED_ENV = [...AUTH_SETUP_ENV, 'MINDBODY_API_KEY', 'MINDBODY_SITE_ID'] as const;
 const START_DATE = '2026-01-01';
 const END_DATE = '2026-01-02';
 
@@ -96,7 +96,7 @@ describe('per-user cache scopes', () => {
 
   beforeEach(() => {
     envSnapshot = snapshotEnv();
-    process.env[AUTH_MODE_ENV] = 'per-user';
+    useRemoteOAuth();
     process.env['MINDBODY_API_KEY'] = 'stub-api-key';
     process.env.MINDBODY_SITE_ID = '-99';
     store.clear();

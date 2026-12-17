@@ -21,4 +21,7 @@ EXPOSE 3000
 # still select SSE. Auth for http comes from CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD; without
 # them the server refuses to start (MCP_ALLOW_UNAUTHENTICATED=true works on loopback only).
 ENV MCP_TRANSPORT=http
+# The image is the remote deployment: http behind Cloudflare Access, each caller
+# signed in with their own Mindbody staff login (docs/RAILWAY.md).
+ENV MINDBODY_DEPLOYMENT=remote MINDBODY_CREDENTIAL=oauth
 ENTRYPOINT ["bun", "src/index.ts"]

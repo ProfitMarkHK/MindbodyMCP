@@ -3,7 +3,7 @@ import axios from 'axios';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mindbodyAuth, MindbodyAuthError } from '../src/api/auth.js';
-import { AUTH_MODE_ENV } from '../src/api/authMode.js';
+import { AUTH_SETUP_ENV, useRemoteOAuth, useSharedLogin } from './support/auth-setup.js';
 import { runWithCaller, type CallerContext } from '../src/api/callerContext.js';
 import { MindbodyApiClient } from '../src/api/client.js';
 import { STAFF_USER_TYPE } from '../src/api/oauthSignIn.js';
@@ -22,7 +22,7 @@ const CLIENT_AUTH = 'stub-web-auth';
 const MARGIN_START = Date.parse('2026-12-13T12:00:00.000Z');
 
 const MANAGED_ENV = [
-  AUTH_MODE_ENV,
+  ...AUTH_SETUP_ENV,
   'MINDBODY_API_KEY',
   'MINDBODY_SITE_ID',
   'MINDBODY_SOURCE_NAME',
@@ -213,7 +213,7 @@ const emptyBalances = { status: 200, body: { Clients: [], PaginationResponse: { 
 
 beforeEach(() => {
   envSnapshot = Object.fromEntries(MANAGED_ENV.map((key) => [key, process.env[key]]));
-  process.env[AUTH_MODE_ENV] = 'per-user';
+  useRemoteOAuth();
   process.env['MINDBODY_API_KEY'] = 'stub-api-key';
   process.env.MINDBODY_SITE_ID = SITE;
   delete process.env.MINDBODY_SOURCE_NAME;
@@ -578,7 +578,7 @@ describe('transient refresh failures', () => {
 
 describe('shared mode', () => {
   it('still re-issues the source user token and replays a 401', async () => {
-    process.env[AUTH_MODE_ENV] = 'shared';
+    useSharedLogin();
     process.env.MINDBODY_SOURCE_NAME = 'stub-source';
     process.env['MINDBODY_SOURCE_PASSWORD'] = 'stub-source-password';
     mindbodyAuth.resetTokenState();
