@@ -146,7 +146,12 @@ async function idpResponse(
     },
     options.key
   );
-  return new URLSearchParams({ code, state: authorize.searchParams.get('state')!, id_token: idToken });
+  return new URLSearchParams({
+    code,
+    id_token: idToken,
+    state: authorize.searchParams.get('state')!,
+    session_state: 'stub-session-state.stub-salt',
+  });
 }
 
 function settingsFor(

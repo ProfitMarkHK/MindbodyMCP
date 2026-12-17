@@ -630,6 +630,31 @@ with a wrong nonce, another code and another client ID.
   carries; `Lax` or `Strict` would drop it and the callback would answer 401.
 - No recovery step is needed: a web sign-in does not change which response types a client may use.
 
+**`form_post` replayed into the server's callback, 2026-12-17 07:58Z (Edge, two fresh sign-ins).**
+Nothing is deployed, so the server's own sign-in code (`OAuthSignIn` and `createHttpServer` from
+this branch) ran on loopback with a temporary encrypted token store and key, and only Cloudflare
+Access stubbed. The identity provider, JWKS, token endpoint and API were the real sandbox.
+`/oauth/start` built the authorize request (`code id_token`, `form_post`, nonce, S256), and the
+redirect URI was the client's registered `https://oauth.pstmn.io/v1/callback`. Edge signed the
+source user in on the `-99` staff form. The browser's POST to Postman was intercepted and aborted
+in the browser, so the code never reached Postman, and its exact body and content type were
+replayed to the local `/oauth/callback`.
+
+| Item | Observed |
+|---|---|
+| `/connect/authorize/callback` | 200, `text/html; charset=UTF-8`, 3,179 bytes |
+| Form | `method="post"`, `action` the registered redirect URI, no `enctype` (so URL-encoded), two `<script>` tags that submit it, a `<noscript>` submit button |
+| Inputs (all hidden) | `code`, `id_token`, `state`, `session_state` |
+| Browser POST | `application/x-www-form-urlencoded`, 1,527 bytes; field lengths `code` 66, `id_token` 1,305, `state` 43, `session_state` 76; no percent-encoding or `+` needed |
+| Replay 1 | 200 "Mindbody sign-in complete": `id_token` verified, code exchanged, staff and site checks passed |
+| Store | one encrypted file; reopened with the key, the caller's record had site `-99`, the client ID, a subject and a refresh token; neither token appears in plain text in the file |
+| Replay 2, same body | 400 "Mindbody sign-in link is invalid or expired" (single-use state); still one file |
+
+The temporary store was deleted after each run. The form matches what the callback expects: the
+extra `session_state` field is ignored, and the body is about 1.5 KB against the 64 KiB limit. No
+code change was needed. The stub tests now include `session_state` so that they post the same
+fields Mindbody sends.
+
 `bun run` echoes the command line it runs, so `bun run oauth:probe --code <code>` prints the code.
 The code is single use and is spent by that same run, but keep that output out of shared logs.
 
