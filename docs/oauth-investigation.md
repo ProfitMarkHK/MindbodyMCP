@@ -681,9 +681,26 @@ server with a self-signed certificate. The browser was told to ignore certificat
 - `response_mode=form_post`: the local server received an `application/x-www-form-urlencoded` POST
   with the same four fields. `state` and `nonce` matched.
 
-So Mindbody's HTTPS-only rule allows a loopback redirect. A local deployment can receive the
-callback itself, but it needs a certificate the browser accepts. With a self-signed certificate,
-the user sees a warning before the browser hands over the code.
+### Without a certificate override (2026-12-17)
+
+These runs used a new throwaway Web client with the redirect `https://127.0.0.1:8787/callback`.
+Each was one sandbox sign-in in Edge with certificate checking left on. No code was exchanged, and
+the client was deleted afterwards.
+
+| Case | What the user sees | Where the code is |
+|---|---|---|
+| Nothing listening, fragment mode | *"Hmmm… can't reach this page. 127.0.0.1 refused to connect"* | The identity provider's redirect and the failed navigation entry both hold `code`, `id_token`, `state` and `session_state` in the fragment; `state` matched. The page itself is `chrome-error://chromewebdata/` |
+| Self-signed server, fragment mode | *"Your connection isn't private"* (title "Privacy error"), with **Advanced** → *"Continue to 127.0.0.1 (unsafe)"* | Before the click-through, the navigation entry holds the four fragment fields and the server receives nothing. After it, the page loads from the local server and the fragment is intact |
+| Self-signed server, `form_post` | The same warning | The server receives nothing before the click-through. After it, the server receives an `application/x-www-form-urlencoded` POST with the four fields, and `state` matched |
+
+So Mindbody's HTTPS-only rule allows a loopback redirect, and the code reaches the browser whatever
+listens there.
+- With nothing listening, the code is only in the failed URL, which a user can copy and paste back
+  (fragment mode only; `form_post` has no URL to copy).
+- A local server with a certificate the browser does not trust gets the code only after the user
+  clicks past a security warning. That works in both modes, but it teaches users to ignore the
+  warning.
+- A local server needs a certificate the browser trusts to receive the code without a warning.
 
 ## Remaining blockers / next steps
 
