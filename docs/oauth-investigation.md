@@ -1,4 +1,4 @@
-# Mindbody OAuth 2.0 investigation (2026-11-18, updated 2026-12-08)
+# Mindbody OAuth 2.0 investigation (2026-11-18, updated 2026-12-17)
 
 ## Verdict
 
@@ -30,6 +30,12 @@ then showed that a second use of an old refresh token is accepted (Q3), and that
 unchanged across a refresh (Q4). A production sign-in on 2026-12-11 gave the same answers, and its
 kept refresh token was still accepted 48.5 hours later (Q5, 2026-12-13). See "Web client, refresh
 and key-only reads (2026-12-08)".
+
+**Update 2026-12-17 (#194).** The sandbox Web client accepts only the hybrid flow: `response_type=code`
+is refused with `unauthorized_client` in every response mode, before and after a staff web sign-in,
+while `code id_token` reaches the staff form and completes. This is the client's configuration, not
+sandbox state. Hosted sign-in now uses `code id_token` with `form_post` and validates the `id_token`.
+See "Web client response types (2026-12-17)".
 
 This investigation gathers the evidence that
 the [beta deployment model](beta-smoke.md#beta-deployment-model) names as the condition for a hosted,
@@ -500,9 +506,8 @@ The probe prints a `Qn` line for each answer.
 3. **Sign in.** Run `bun run oauth:probe --url`, open the printed URL and sign in through the staff
    form with a sandbox staff login. A Web client asks for `code id_token` by default, so the
    browser lands on `https://oauth.pstmn.io/v1/callback#code=…&id_token=…&state=…`. Copy only the
-   `code` value. If the sign-in page refuses the request (`unsupported_response_type` or
-   `invalid_request`), set `MB_OAUTH_RESPONSE_TYPE=code`, run `--url` again, and take the code
-   from `?code=…` instead.
+   `code` value. Do not fall back to `MB_OAUTH_RESPONSE_TYPE=code` for a Web client: it is refused
+   with `unauthorized_client` (2026-12-17). That setting is for a Native client.
 4. **Q1, Q2, Q3, Q4 and Q6.** At once, since a code is short-lived and single use:
 
    ```bash
@@ -543,6 +548,90 @@ The probe prints a `Qn` line for each answer.
 7. **Clean up.** `bun run oauth:probe --forget-token` deletes both kept tokens.
 
 Record each answer in the table at the top of this section, with the date.
+
+## Web client response types (2026-12-17)
+
+Issue #194: on 2026-12-16 the sandbox Web client (redirect `https://oauth.pstmn.io/v1/callback`,
+scope `openid email profile Mindbody.Api.Public.v6 offline_access`, `staff=true`,
+`subscriberId=-99`) refused `response_type=code` at `/connect/authorize` but accepted
+`code id_token`. Three causes were open: (1) the client's configuration, (2) sandbox state that a
+Mindbody web sign-in clears, as it did for `/usertoken/issue` on 2026-12-11, or (3) a disabled
+client or changed redirect URI.
+
+Method: each authorize request was opened in a browser and stopped at the first page. Refusals land
+on `https://signin.mindbodyonline.com/Error?error=<base64 JSON>`; the JSON's `detail` is the OAuth
+error. State, nonce and PKCE challenge were fixed dummy values for the refusal tests, so no
+request could complete. The client ID is the public ID of the sandbox Web client
+(`MB_OAUTH_CLIENT_ID` in `~/.config/mindbody/sandbox.env`).
+
+**Variants, 2026-12-17 (T3 preview browser, incognito profile, about 07:30Z):**
+
+| `response_type` | `response_mode` | Other change | Result |
+|---|---|---|---|
+| `code` | `query` | none | refused, 400 `invalid-parameter`, `unauthorized_client` |
+| `code` | `query` | no `staff`, no `subscriberId` | refused, `unauthorized_client` |
+| `code` | `query` | unknown client ID (all zeros) | refused, `unauthorized_client` |
+| `id_token` | `fragment` | none | refused, `unauthorized_client` |
+| `code token` | `fragment` | none | refused, `invalid_request` |
+| `code id_token` | `form_post` | none | **accepted**: staff sign-in form for `-99` |
+| `code id_token` | `form_post` | no `nonce` | refused, `invalid_request` |
+
+**Before and after a staff web sign-in, 2026-12-17 (Microsoft Edge, fresh context each):**
+
+| Time (UTC) | Step | `code` + `query` | `code` + `form_post` | `code id_token` + `form_post` |
+|---|---|---|---|---|
+| 07:47:38 | before | refused, `unauthorized_client` | refused, `unauthorized_client` | accepted, staff form |
+| 07:48:17 | `scripts/mb-web-login.ts` (Edge, `CHROME_CHANNEL=msedge`) signed the sandbox source user in; landed on `/ASP/login_sel_loc.asp` | | | |
+| 07:48:22 | after | refused, `unauthorized_client` | refused, `unauthorized_client` | accepted, staff form |
+
+**Full hybrid sign-in, 2026-12-17 07:49Z (Edge):** `bun run oauth:probe --url` (Web default,
+`code id_token`, `fragment`, nonce sent), signed in as the sandbox source user on the `-99` staff
+form, then `bun run oauth:probe --code <code>`. The fragment carried `code`, `id_token`,
+`session_state` and `state`. The exchange answered 200 with a refresh token; the access token was
+`MindbodyAccountStaff` for `SubscriberId` `-99`; the refresh rotated and kept `UserType`,
+`SubscriberId` and `sub`; `/client/clients` returned `TotalResults` 4,514. The front-channel
+`id_token` was RS256 with a `kid`, `iss` `https://signin.mindbodyonline.com`, `aud` the client ID
+(a string), a 300-second lifetime, the sent nonce, and a `c_hash`; its claims were `amr`, `aud`,
+`auth_time`, `c_hash`, `exp`, `iat`, `idp`, `iss`, `nbf`, `nonce`, `sid`, `sub`. It carries no
+`UserType` or `SubscriberId`, so the staff and site checks stay on the access token. The server's
+`verifyIdToken` (`src/api/oauthSignIn.ts`) accepted it against the published JWKS and refused it
+with a wrong nonce, another code and another client ID.
+
+**Finding: cause (1), the client's configuration.**
+
+- Authorize validation happens before anyone signs in, so no user or session state is involved,
+  and the refusal is the same without `staff` and `subscriberId`, so site state is not either.
+- A staff web sign-in did not change it: refused before and after, a minute apart.
+- The client is known and enabled: the same client, redirect and scopes reach the staff form with
+  `code id_token`, and complete a sign-in.
+- The errors match an IdentityServer client whose only allowed grant is hybrid: `code` (the
+  authorization-code grant) and `id_token` (implicit) give `unauthorized_client`; `code token`
+  (hybrid, but an access token in the browser) and a hybrid request without a nonce give
+  `invalid_request`. An unknown client ID also gives `unauthorized_client`, which is why the
+  hybrid acceptance is needed to rule out (3).
+- The portal shows a Web client no grant-type setting; the Native client (PKCE) did use `code`
+  (2026-12-02). Mindbody's own `Mindbody.Web.Clients` uses `code id_token` with `form_post`
+  (2026-11-18, above).
+
+**Consequences.**
+
+- Hosted sign-in sends `response_type=code id_token`, `response_mode=form_post` and a nonce, and
+  `/oauth/callback` accepts the identity provider's form POST. Before the code is exchanged, the
+  `id_token` is verified: RS256 signature against
+  `https://signin.mindbodyonline.com/.well-known/openid-configuration/jwks`, `iss`, `aud` equal to
+  the client ID, `exp` (30 s tolerance), `nonce` equal to the one sent, and `c_hash` equal to the
+  left half of SHA-256 of the code. The access token's `sub` must equal the `id_token`'s.
+- This reverses #190 (#184), which removed the nonce because the `code` flow did not need it. The
+  hybrid flow does: Mindbody refuses a hybrid request without a nonce, and OpenID Connect requires
+  the client to check it. #184's acceptance criterion "a callback whose id_token nonce does not
+  match the started value is refused with 400 and stores nothing" is now the behaviour.
+- `form_post` is a cross-site POST from `signin.mindbodyonline.com` to the hosted callback. The
+  Cloudflare Access application cookie defaults to `SameSite=None`, which a cross-site POST
+  carries; `Lax` or `Strict` would drop it and the callback would answer 401.
+- No recovery step is needed: a web sign-in does not change which response types a client may use.
+
+`bun run` echoes the command line it runs, so `bun run oauth:probe --code <code>` prints the code.
+The code is single use and is spent by that same run, but keep that output out of shared logs.
 
 ## Remaining blockers / next steps
 

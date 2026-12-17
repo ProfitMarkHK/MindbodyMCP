@@ -174,6 +174,25 @@ async function handleMcpRequest(
   }
 }
 
+export const SIGN_IN_CALLBACK_BODY_LIMIT_BYTES = 64 * 1024;
+
+type FormBody = { params: URLSearchParams } | { status: number; error: string };
+
+async function readFormBody(req: http.IncomingMessage): Promise<FormBody> {
+  const contentType = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/x-www-form-urlencoded') {
+    return { status: 415, error: 'Unsupported Media Type' };
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > SIGN_IN_CALLBACK_BODY_LIMIT_BYTES) return { status: 413, error: 'Payload Too Large' };
+    chunks.push(chunk as Buffer);
+  }
+  return { params: new URLSearchParams(Buffer.concat(chunks).toString('utf8')) };
+}
+
 async function handleSignInRequest(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -181,20 +200,28 @@ async function handleSignInRequest(
   who: string,
   path: string
 ): Promise<void> {
-  if (req.method !== 'GET') {
-    json(res, 405, { error: 'Method Not Allowed' }, { Allow: 'GET' });
-    return;
-  }
   if (path === SIGN_IN_PATH) {
+    if (req.method !== 'GET') {
+      json(res, 405, { error: 'Method Not Allowed' }, { Allow: 'GET' });
+      return;
+    }
     console.error(`[auth] sign-in started client=${who}`);
     res.writeHead(302, { Location: signIn.start(who), 'Cache-Control': 'no-store' });
     res.end();
     return;
   }
-  const params = new URL(req.url ?? '/', 'http://localhost').searchParams;
+  if (req.method !== 'POST') {
+    json(res, 405, { error: 'Method Not Allowed' }, { Allow: 'POST' });
+    return;
+  }
+  const body = await readFormBody(req);
+  if ('error' in body) {
+    json(res, body.status, { error: body.error });
+    return;
+  }
   let answer: SignInPage;
   try {
-    answer = await signIn.callback(who, params);
+    answer = await signIn.callback(who, body.params);
   } catch {
     console.error(`[auth] sign-in request failed client=${who}`);
     json(res, 500, { error: 'Internal server error' });

@@ -84,9 +84,14 @@ reports that as a mass sign-out, not as a caller who never signed in.
 
 A caller signs in at `https://<hostname>/oauth/start`, behind the same
 Cloudflare Access application as `/mcp`. The route redirects to Mindbody's staff
-sign-in for `MINDBODY_SITE_ID`; `/oauth/callback` receives the code and stores
-the token for the caller's Access email, after checking that the token is a staff
-token for this site. `MINDBODY_OAUTH_REDIRECT_URI` must be exactly the callback
+sign-in for `MINDBODY_SITE_ID` with `response_type=code id_token` and
+`response_mode=form_post`, the only flow the Web client accepts. The identity
+provider posts the code and an `id_token` to `/oauth/callback`, which verifies the
+`id_token` (signature, issuer, audience, expiry, nonce and `c_hash`), exchanges the
+code and stores the token for the caller's Access email, after checking that the
+token is a staff token for this site. That POST is cross-site, so leave the Access
+application's cookie at `SameSite=None` (the default): with `Lax` or `Strict` the
+browser drops the Access cookie and the callback answers 401. `MINDBODY_OAUTH_REDIRECT_URI` must be exactly the callback
 URL registered on the Web OAuth client. Both routes answer 404 when the auth mode
 is `shared`.
 
