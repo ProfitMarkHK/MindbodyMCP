@@ -88,7 +88,7 @@
     "spec:coverage": "bun run scripts/spec-coverage.ts"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.1",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "axios": "^1.22.0",
     "dotenv": "^18.0.10",
     "jose": "^6.3.1",
