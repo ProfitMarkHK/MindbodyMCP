@@ -891,7 +891,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       
       {
         name: 'getStaffAppointments',
-        description: 'Get staff appointments',
+        description: "Get staff appointments. clientServiceId is the purchased service paying for the appointment: a service id in getClientCompleteInfo",
         inputSchema: {
           type: 'object',
           properties: {

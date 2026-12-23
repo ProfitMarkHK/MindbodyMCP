@@ -436,6 +436,9 @@ View appointments. Every filter is optional. With no dates, it covers today thro
 - `appointmentIds` (optional): Specific appointment IDs
 - `clientId` (optional): A single client ID (not a list)
 
+Each row's `clientServiceId` is the purchased service that pays for the appointment. It matches a service `id` in
+`getClientCompleteInfo`, which gives the purchase date and session count, and is absent when nothing has paid yet.
+
 ### `addAppointment`
 Book a new appointment.
 
