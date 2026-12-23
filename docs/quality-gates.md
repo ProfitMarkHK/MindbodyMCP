@@ -108,6 +108,15 @@ One caveat if you make checks required: a matrix job skipped this way
 (`Test with Node.js`) reports a single unexpanded check, not one per Node
 version, so require that name rather than the per-version names.
 
+The `Gates on Windows` job runs the whole of `bun run check` on a Windows
+runner. The other jobs run on Linux, where tests skipped on Windows still count
+towards the coverage floor, so they cannot catch a file that falls below it only
+on Windows. The job also runs the Windows-only test in
+`tests/open-browser.test.ts`, which registers a temporary per-user link type
+under `HKCU\Software\Classes`, opens a link of that type with the command the
+server uses for the browser, checks the whole link arrives, and deletes the
+registration. It opens no browser and needs no administrator rights.
+
 `bun run build` writes to `dist/`, which is gitignored. The runner prints it in
 its output so the side effect is never a surprise.
 
