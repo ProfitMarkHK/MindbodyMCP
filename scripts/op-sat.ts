@@ -195,25 +195,23 @@ export function defaultSatContext(): SatContext {
   };
 }
 
-export const MACOS_INSTALL_SWIFT = [
-  "import Foundation",
-  "import Security",
-  "let data = FileHandle.standardInput.readDataToEndOfFile()",
-  "let pw = data.count > 0 && data.last == 0x0a ? Data(data.dropLast()) : data",
-  "let service = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : \"\"",
-  "let account = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : \"\"",
-  "let label = CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : \"\"",
-  "let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]",
-  "SecItemDelete(query as CFDictionary)",
-  "var add = query",
-  "add[kSecValueData as String] = pw",
-  "add[kSecAttrLabel as String] = label",
-  "let status = SecItemAdd(add as CFDictionary, nil)",
-  "if status != errSecSuccess {",
-  "  FileHandle.standardError.write(Data(\"SecItemAdd failed: \\(status)\\n\".utf8))",
-  "  exit(1)",
-  "}",
-].join("\n");
+export const MACOS_MAX_COMMAND_LENGTH = 4000;
+
+function quoteForSecurity(value: string): string {
+  if (!/^[\x20-\x7e]*$/.test(value)) {
+    throw new Error("The macOS Keychain installer accepts only single-line printable ASCII secrets; nothing was stored");
+  }
+  return `"${value.replace(/[\\"]/g, "\\$&")}"`;
+}
+
+function macosInstallCommands(slot: SecretSlot, secret: string): string {
+  const item = `-a ${quoteForSecurity(slot.macAccount)} -s ${quoteForSecurity(slot.macService)}`;
+  const add = `add-generic-password ${item} -l ${quoteForSecurity(slot.label)} -w ${quoteForSecurity(secret)}`;
+  if (add.length > MACOS_MAX_COMMAND_LENGTH) {
+    throw new Error("The secret is too long for the macOS Keychain installer, which would truncate it; nothing was stored");
+  }
+  return `delete-generic-password ${item}\n${add}\n`;
+}
 
 export interface SecretSlot {
   macService: string;
@@ -254,7 +252,7 @@ export function secretStoreCommand(
     if (operation === "delete") {
       return { command: "security", args: ["delete-generic-password", "-a", slot.macAccount, "-s", slot.macService] };
     }
-    return { command: "swift", args: ["-e", MACOS_INSTALL_SWIFT, slot.macService, slot.macAccount, slot.label], ...input };
+    return { command: "security", args: ["-i"], input: macosInstallCommands(slot, options.input ?? "") };
   }
   if (ctx.platform === "win32") {
     if (!ctx.localAppData) {
@@ -340,6 +338,11 @@ export async function installSat(
   if (result.exitCode !== 0) {
     throw new Error(
       `Unable to store the 1Password service account token (SAT) for ${profile} in the OS store`,
+    );
+  }
+  if ((await readSat(profile, ctx)) !== input) {
+    throw new Error(
+      `The 1Password service account token (SAT) for ${profile} did not read back as entered; install it again`,
     );
   }
 }

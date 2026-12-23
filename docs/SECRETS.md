@@ -22,10 +22,14 @@ Store the SAT in the OS credential store for one profile at a time:
 bun run scripts/op-sat.ts install sandbox   # or: prod
 ```
 
-- **macOS:** the installer reads the SAT through its own masked prompt and pipes
-  it on stdin to a small Swift helper that writes it with `SecItemAdd`. It does
-  not use the `security add-generic-password -w` prompt, which truncated long
-  tokens at 128 characters. The SAT never appears in argv or process listings.
+- **macOS:** the installer reads the SAT through its own masked prompt and sends
+  the whole save command to `security -i` on stdin. Nothing needs installing: no
+  Swift and no Xcode Command Line Tools. It does not use the
+  `security add-generic-password -w` prompt, which truncated long tokens at 128
+  characters. The SAT never appears in argv or process listings. `security -i`
+  truncates a line at about 4,096 characters, so the installer refuses a command
+  over 4,000 characters, and any secret that is not one line of printable ASCII,
+  before it stores anything.
 - **Windows and Linux:** in an interactive terminal, paste the SAT at the
   masked prompt and press Enter. No Ctrl+Z is needed. When stdin is piped or
   redirected, the installer reads the SAT through EOF; use `--raw` if piping
@@ -33,8 +37,9 @@ bun run scripts/op-sat.ts install sandbox   # or: prod
   message will be stored as the token.
 - On Linux, `secret-tool store --label ... service mindbody-op-sat account <profile>`
   is used, so `secret-tool` (libsecret) and a D-Bus session are required.
-- Nothing checks the token at install time. A wrong or empty token is stored as
-  given, and the first launch or `doctor` run fails at `op`.
+- The installer reads the token back and fails if it is empty or differs from
+  what was entered. It does not check that 1Password accepts the token: run
+  `doctor` for that.
 - On Windows, the token is written from stdin to
   `%LOCALAPPDATA%\mindbody-op-sat\<profile>.bin`, protected with DPAPI
   (`DataProtectionScope.CurrentUser`) and given a restrictive ACL where `icacls`
