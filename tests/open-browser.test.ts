@@ -35,34 +35,15 @@ describe.skipIf(process.platform === 'win32')('openInDefaultBrowser', () => {
   });
 });
 
-describe('openInDefaultBrowser with a stand-in opener', () => {
-  let dir: string;
-
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'mindbody-open-'));
-  });
+describe('openInDefaultBrowser on a platform with no known opener', () => {
+  const originalPlatform = process.platform;
 
   afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
+    Object.defineProperty(process, 'platform', { value: originalPlatform });
   });
 
-  it('hands the whole link to the opener after its own arguments, on every platform', async () => {
-    const received = join(dir, 'received');
-    const script = join(dir, 'opener.mjs');
-    writeFileSync(
-      script,
-      `import { renameSync, writeFileSync } from 'node:fs';
-const [target, ...rest] = process.argv.slice(2);
-writeFileSync(target + '.part', JSON.stringify(rest));
-renameSync(target + '.part', target);
-`
-    );
-    expect(await openInDefaultBrowser(LINK, [process.execPath, script, received])).toBe(true);
-    for (let tries = 0; tries < 80 && !existsSync(received); tries += 1) await Bun.sleep(50);
-    expect(JSON.parse(readFileSync(received, 'utf8'))).toEqual([LINK]);
-  });
-
-  it('reports false when the opener is not installed', async () => {
-    expect(await openInDefaultBrowser(LINK, [join(dir, 'missing-opener')])).toBe(false);
+  it('reports false without starting a process', async () => {
+    Object.defineProperty(process, 'platform', { value: 'aix' });
+    expect(await openInDefaultBrowser(LINK)).toBe(false);
   });
 });

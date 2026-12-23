@@ -9,6 +9,7 @@ import { stageExtension } from '../scripts/build-extension.js';
 import { COMPLETE_SIGN_IN_TOOL, LOCAL_CALLER, SIGN_OUT_TOOL, START_SIGN_IN_TOOL } from '../src/api/authMode.js';
 import { EncryptedFileTokenStore, resolveLocalTokenStoreSettings } from '../src/api/fileTokenStore.js';
 import { WRITE_TOOL_NAMES } from '../src/readOnly.js';
+import { SIGN_IN_PROMPT } from '../src/tools/localSignIn.js';
 import { MindbodyStub, STUB_FIXTURES } from './support/mindbody-stub.js';
 
 const NODE_BINARY = Bun.which('node');
@@ -77,6 +78,16 @@ describe('the Claude Desktop extension bundle under Node', () => {
       const names = (await client.listTools()).tools.map((tool) => tool.name);
       expect(names).toEqual(expect.arrayContaining([...SIGN_IN_TOOLS, 'getClients']));
       expect(names.filter((name) => WRITE_TOOL_NAMES.has(name))).toEqual([]);
+    });
+  }, 30_000);
+
+  it('offers a sign-in prompt that names the sign-in tool, and refuses any other prompt', async () => {
+    await withClient(entry, {}, async (client) => {
+      expect((await client.listPrompts()).prompts).toEqual([SIGN_IN_PROMPT]);
+      const { messages } = await client.getPrompt({ name: SIGN_IN_PROMPT.name });
+      expect(JSON.stringify(messages)).toContain(START_SIGN_IN_TOOL);
+      const refusal = await client.getPrompt({ name: 'other' }).then(() => 'answered', (error: Error) => error.message);
+      expect(refusal).toContain('Unknown prompt: other');
     });
   }, 30_000);
 

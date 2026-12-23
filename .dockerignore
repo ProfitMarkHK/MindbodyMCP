@@ -34,7 +34,6 @@ coverage/
 docs/
 *.md
 !README.md
-!Claude.md
 
 # Build artifacts
 dist/

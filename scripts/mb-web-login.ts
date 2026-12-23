@@ -21,7 +21,7 @@ export const HELP = [
   USAGE,
   '',
   'Dev-only recovery for a 403 from POST /usertoken/issue: signs the source staff user in',
-  "through Mindbody's web launch page (AGENTS.md, \"Recovering a refused user token\").",
+  "through Mindbody's web launch page (docs/LOCAL_DEV.md, \"Recovering a refused user token\").",
   '  op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/mb-web-login.ts',
   '',
   'Reads MINDBODY_SITE_ID, MINDBODY_SOURCE_NAME and MINDBODY_SOURCE_PASSWORD. Drives the',

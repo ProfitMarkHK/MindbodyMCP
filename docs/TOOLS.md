@@ -1,0 +1,666 @@
+# Tool reference
+
+Every tool, its parameters, guards and return shape. Settings the tools read are in
+[CONFIGURATION.md](CONFIGURATION.md); field-level detail and spec deviations are in [API.md](API.md).
+
+## 📅 Class Management
+
+### `getClasses`
+Get all classes with comprehensive filtering options.
+
+**Parameters:**
+- `startDate` (optional): Start date in YYYY-MM-DD format
+- `endDate` (optional): End date in YYYY-MM-DD format
+- `locationIds` (optional): Array of location IDs
+- `classDescriptionIds` (optional): Array of class type IDs
+- `staffIds` (optional): Array of instructor IDs
+
+**Returns:** List of classes with availability, instructor, location, and booking status
+
+### `getClassDescriptions`
+Get all class types offered (Vinyasa, Hatha, Hot Yoga, etc.).
+
+**Returns:** Complete list of class types with descriptions and prerequisites
+
+### `getClassSchedules`
+Get recurring class schedules/templates.
+
+**Parameters:**
+- `locationIds` (optional): Filter by locations
+- `sessionTypeIds` (optional): Filter by session type. There is no class-description filter on this endpoint.
+- `staffIds` (optional): Filter by instructors
+- `programIds` (optional): Filter by programs
+
+A legacy `classDescriptionIds` argument is ignored: the endpoint has no
+class-description filter, so its values were never a valid filter here. Send
+`sessionTypeIds` instead.
+
+### `addClientToClass`
+Book a client into a class.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `classId` (required): Class ID to book
+- `requirePayment` (optional): Require payment (default true)
+- `waitlist` (optional): Add to waitlist if full
+- `test` (optional, default false): Dry run, sent as `Test: true`. Mindbody validates the booking and saves no visit; the result has `dryRun: true` and no `visitId`, and the class cache is not cleared. Observed on `-99` (2026-11-17)
+
+### `removeClientFromClass`
+Cancel a client's class booking.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `classId` (required): Class ID
+- `lateCancel` (optional): Mark as late cancellation. Refused unless a late-cancel window applies (see [Late-cancel windows](CONFIGURATION.md#late-cancel-windows)), and then only for a class starting within that many hours. The class and the client's booked seat are checked first, as for any cancel (see Guards); the seat's pricing option is read for a `serviceId` rule
+- `sendEmail` (optional): Email the client about the cancellation (default false), sent as `SendEmail`. Not a dry run: `true` can email a real client. A refused cancel sends nothing, so no email
+
+**Guards** (every cancel, late or normal; all before the POST, each refusing with `success: false` and no write):
+- The site timezone resolves.
+- The class is found as an upcoming class: `GET /class/classes` by `ClassIds`, from now through two years ahead. Not found, returned twice, or started (site zone) is refused.
+- The client holds exactly one visit for that class: `GET /client/clientschedule` for the class's day, waitlist entries included. None (or only another client's) is "not found for this client"; two is refused as ambiguous.
+- The visit's seat state (`seatState` in `src/tools/seatState.ts`) is `booked`. A waitlist entry is refused with a pointer to waitlist removal; a signed-in or already late-cancelled visit is refused.
+
+Any failed lookup refuses. So every cancel costs two GETs plus the cached site lookup. A late cancel then applies its late-cancel window (see Configuration). The POST body is unchanged: `ClientId`, `ClassId`, `LateCancel` (true or false), `SendEmail`.
+
+### `getWaitlistEntries`
+View waitlist entries for classes. At least one filter is required; with none, the call is refused before any request (the endpoint answers 400 `MissingRequiredFields`, C-10). Entries carry no queue position (C-9).
+
+**Parameters:**
+- `classScheduleIds` (optional): Class schedule IDs
+- `classIds` (optional): Specific class IDs
+- `clientIds` (optional): Filter by clients
+
+### `substituteClassTeacher`
+Substitute an instructor for a class.
+
+**Parameters:**
+- `classId` (required): Class ID
+- `substituteTeacherId` (required): The incoming instructor's staff ID, sent as `StaffId`. The original teacher is implied by the class, so it is not a parameter (C-11). Unverified against the sandbox: the endpoint has no `Test` flag (E-1)
+
+### `getClassVisits`
+Get client visits and attendance for one class, including sign-in status and late cancellations. A `Visit` carries no client name, email or phone, so each row returns `clientId` and `clientUniqueId` instead (C-13); `locationName` comes from the cached location catalogue and is `undefined` when it does not hold the id.
+
+**Parameters:**
+- `classId` (required): Class ID
+- `lastModifiedDate` (optional): Only visits modified after this date (YYYY-MM-DD)
+
+## 👥 Client Management
+
+### `getClients`
+Search and retrieve client information.
+
+**Parameters:**
+- `searchText` (optional): Search by name/email/phone
+- `clientIds` (optional): Specific client IDs, any number. Mindbody refuses more than 20 per request, so the server sends them in batches of 20 (`MAX_CLIENT_IDS_PER_REQUEST`), one after another, and merges the results de-duplicated by ID; `totalClients` is the merged count. If any batch fails, the call fails.
+- `lastModifiedDate` (optional): Recently modified clients
+- `isProspect` (optional): Filter prospects
+
+**Returns:** Client details including contact info, emergency contacts, membership status
+
+### `addClient`
+Register a new client.
+
+**Parameters:**
+- `firstName` (required): First name
+- `lastName` (required): Last name
+- `email` (optional): Email address
+- `mobilePhone` (optional): Mobile phone
+- `birthDate` (optional): Birth date
+- Plus address, emergency contact, and preference fields
+
+### `updateClient`
+Update existing client information.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `updates` (required): Object with fields to update
+
+### `getClientVisits`
+Get client's attendance history.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `startDate` (optional): Start date
+- `endDate` (optional): End date
+
+Default window: the last 30 days through today in the site's zone.
+
+**Returns:** Visit history with attendance stats, no-shows, late cancels. A visit carries ids only (C-15), so `location` and `instructor` come from the cached location and staff catalogues and are `undefined` when the catalogue does not hold the id; `locationId` and `staffId` are always on the row. The `byLocation` and `byInstructor` roll-ups count signed-in visits under the resolved name, else the raw id, and skip a visit with neither.
+
+### `getClientSchedule`
+A client's bookings in a window, one flat row per booking, for working out which booking to cancel. Read-only. Reads `GET /client/clientschedule` (every page, `IncludeWaitlistEntries: true`). When some rows have a `ClassId`, it also reads `GET /class/classes` for those classes, to learn their program. It does not decide whether a cancellation would be late: that is the cancel path's job. This tool reports timestamps only.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `startDate`, `endDate` (optional): YYYY-MM-DD, sent unchanged. Default: today through 30 days ahead in the site's zone (`DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS`)
+
+`productId` (the visit's pricing option) and `sessionTypeId` (from the class) are also returned; late-cancel rules match on them.
+
+**`kind`**, checked in this order:
+1. `waitlist`: `WaitlistInfo.WaitlistId` is set. Not a seat; `waitlistEntryId` is the entry
+2. `appointment`: `AppointmentId > 0`. Cancel with `cancelAppointments`
+3. `enrollment`: the class's program has `ScheduleType: Enrollment`. Cancel with `cancelEnrollmentVisits` (`visitId`)
+4. `class`: any other class visit, including a class `/class/classes` did not return. Cancel with `removeClientFromClass` (`classId`)
+
+**Returns:** `{ bookings: [{ kind, visitId, classId, classScheduleId, appointmentId, appointmentStatus, startDateTime, endDateTime, name, staffId, staffName, locationId, locationName, serviceId, serviceName, programId, programName, state, signedIn, lateCancelled, missed, isWaitlisted, waitlistEntryId }], totalBookings }`, sorted by start. `state` is the seat state (`waitlisted`, `late-cancelled`, `signed-in` or `booked`, in that precedence) on class, enrollment and waitlist rows, and `undefined` on appointments, which keep `appointmentStatus`. `classId` is `undefined` on appointments and `appointmentId` on class rows. Staff and location names come from the cached catalogues, and a name is `undefined` when the catalogue does not hold the id. `programId`/`programName`/`classScheduleId` are `undefined` on appointments. The exported function is `getClientScheduleTool(clientId, startDate?, endDate?, client?, cache?)` in `src/tools/clientSchedule.ts`.
+
+### `getClientMemberships`
+View client's active memberships.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `locationId` (optional): Filter by location
+
+### `addClientArrival`
+Check in a client at the studio.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `locationId` (required): Location ID
+
+### `getClientAccountBalances`
+Get client's account and credit balances.
+
+**Parameters:**
+- `clientId` (required): Client ID
+
+### `getClientContracts`
+View client's contracts and auto-renewing memberships.
+
+**Parameters:**
+- `clientId` (required): Client ID
+
+### `getClientFormulaNotes`
+Read a client's formula notes (`GET /client/clientformulanotes`, every page fetched). Read-only: adding and deleting notes are not exposed. There is no site-wide listing; each call is scoped to a client, an appointment, or both.
+
+**Parameters** (at least one is required; with neither, the call is refused before any request):
+- `clientId` (optional): Client ID
+- `appointmentId` (optional): Only notes tied to this appointment
+
+**Returns:** `{ formulaNotes: [{ id, clientId, appointmentId, entryDate, note, siteId, siteName, staffName }], totalFormulaNotes }`. Notes are cross-regional, so a note's `clientId` is the client's ID at the site the note came from and can differ from the requested one. `staffName` is set only for notes tied to an appointment.
+
+### `getClientPurchases`
+A client's purchase history with prices (`GET /client/clientpurchases`, every page fetched, list key `Purchases`). Read-only. Use it to value what a client bought, to check for an existing sale before a `checkoutShoppingCart` (a one-day window), or to read a sale back afterwards by `saleId`, including a web-app sale at an overridden price (it reads back as plain `price`/`unitPrice`; there is no override flag).
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `startDate`, `endDate` (optional): YYYY-MM-DD, site-local, sent as `StartDate` `T00:00:00` and `EndDate` `T23:59:59`. Both are always sent, because the endpoint's own defaults (`now` through end of today) return almost nothing. Default: 365 days back through today in the site's zone.
+- `saleId` (optional): Only the record for this sale
+
+**Returns:** `{ purchases: [{ description, price, amountPaid, discount, tax, returned, quantity, accountPayment, sale: { id, saleDateTime, locationId, purchasedItems: [{ id, isService, description, unitPrice, quantity, totalAmount, returned, contractId, expDate, activeDate }], payments: [{ id, amount, method, type, transactionId }] } }], totalPurchases }`. An `AccountPayment: true` record (a payment onto the account) is kept and reported as `accountPayment: true`. `saleDateTime` is site-local: Mindbody sends the site's date with a UTC time of day, so the time is converted and the date kept; the call fails if the site zone cannot be resolved (D-11). Do not convert it again. No per-session value is computed.
+
+### `getClientCompleteInfo`
+A client's whole wallet in one call (`GET /client/clientcompleteinfo`): the client record with `AccountBalance`, purchased services, contracts, memberships and arrival programs. Use it instead of four separate reads.
+
+By default only services **expiring on or after today** are returned (observed API behaviour; the spec claims a purchase-date window). Pass `startDate: "2000-01-01"` to include expired purchase history.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `requiredClientData` (optional): array of `Services`, `Contracts`, `Memberships`, `ArrivalPrograms` — collections to return; omit for all four. Other values are rejected, because the API ignores them silently and returns every collection
+- `showActiveOnly` (optional): `true` keeps only services that can pay now (`current: true`)
+- `startDate` (optional): include services expiring on or after this ISO date
+
+**Returns:** `{ client: { id, firstName, lastName, accountBalance }, services, contracts, memberships, arrivals }`. `arrivals[].locations` carries `{ id, name }`, where `name` is `undefined` if the location catalogue does not hold the id. See [`docs/API.md`](API.md#getclientcompleteinfo) for the fields, the parameters the tool does not send and the probe evidence behind each choice.
+
+## 💰 Sales & Commerce
+
+### `getServices`
+Get available services (class packages, memberships).
+
+**Parameters:**
+- `programIds` (optional): Filter by programs
+- `sessionTypeIds` (optional): Filter by session types
+- `locationId` (optional): Filter by location
+- `classId` (optional): Services for specific class
+
+**Returns:** `{ services: [{ id, name, price, onlinePrice, taxIncludedAmount, taxRate, programId, count, expirationUnit, expirationLength, membershipId, priority }], totalServices }`. `taxIncludedAmount` is the amount of tax already in `price` (the spec's `TaxIncluded` is a number, not a flag). `priority` is the string `High`, `Medium` or `Low`. A service has no session type or prerequisite of its own (C-19).
+
+### `resolveCheckoutService`
+Pick the single-visit service that a staff member's title books for a session type, from the local [pricing map](API.md#pricing-map-checkout-service-by-stylist-title), and check it against the live catalogue.
+
+**Parameters:**
+- `staffId` (required): Staff ID of the stylist performing the session
+- `sessionTypeId` (required): Session type ID of the appointment
+- `locationId` (optional): Location ID
+
+**Returns:** `{ status: 'resolved', staffId, sessionTypeId, tier, serviceId, serviceName, price, mapVersion }`. Pass `serviceId` as the cart item's `metadata.id` in `checkoutShoppingCart`. Any other `status` (`map_absent`, `map_invalid`, `no_tier`, `no_service_mapping`, `service_not_in_catalogue`) comes with a `reason` and means stop and ask; never guess a title.
+
+### `getPricingMap`
+Read the local pricing map with live staff names. Takes no parameters.
+
+**Returns:** `{ status: 'ok', mapVersion, tiers, staff: [{ staffId, name, tier, inLiveStaff }], sessionTypeServices: [{ sessionTypeId, services }] }`. `services` maps a title to a service ID. `inLiveStaff: false` with a null `name` marks someone no longer on the staff list. With no usable map: `{ status: 'absent' | 'invalid', reason, tiers }`.
+
+### `setStylistTier`
+Set or clear one staff member's title in the local pricing map. Writes a local file, not Mindbody, but read-only mode still hides it.
+
+**Parameters:**
+- `staffId` (required): Must be on the live staff list
+- `tier` (required): `emerging`, `stylist`, `senior`, `creative` or `director`, or `null` to clear
+
+**Returns:** `{ status: 'updated', staffId, name, old, new, mapVersion }`. Refused when `MINDBODY_SITE_ID` or `MINDBODY_PRICING_MAP_DIR` is unset, the map is invalid, or the file changed since it was read. After a conflict, read the map again and retry.
+
+### `getSessionTypePricingOptions`
+List the single-visit services offered for a session type, to choose values for `setSessionTypeService`.
+
+**Parameters:**
+- `sessionTypeId` (required): Session type ID
+- `locationId` (optional): Location ID
+
+**Returns:** `{ sessionTypeId, options: [{ serviceId, name, price, count, suggestedTier }], currentMapping, mapStatus }`. `suggestedTier` is a guess from the service name and may be `null`; confirm it before storing it. `currentMapping` is `null` when there is no usable map.
+
+### `setSessionTypeService`
+Set or clear the single-visit service that a title books for a session type. Writes the same local file as `setStylistTier`, with the same refusals.
+
+**Parameters:**
+- `sessionTypeId` (required): Session type ID
+- `tier` (required): One of the five titles above
+- `serviceId` (required): Service ID, or `null` to clear. It must be offered for the session type in the live catalogue, and packs are refused
+- `locationId` (optional): Location ID
+
+**Returns:** `{ status: 'updated', sessionTypeId, tier, old, new, serviceName, mapVersion }`.
+
+### `getPackages`
+Get class package options.
+
+**Parameters:**
+- `locationId` (optional): Filter by location
+- `packageIds` (optional): Specific packages
+- `sellOnline` (optional): Only packages that can be sold online
+
+**Returns:** `{ packages: [{ id, name, discountPercentage, sellOnline, classCount, price, services, products }], totalPackages }`. A `Package` has no price or count of its own (C-20), so `classCount` and `price` are sums over its `services[]`, `price` before `discountPercentage`; both are `undefined` when it has no services. There is no package-level online price: each service carries its own `onlinePrice`. `GET /sale/services` is the authoritative per-service price.
+
+### `getProducts`
+Get retail products (mats, blocks, apparel).
+
+**Parameters:**
+- `productIds` (optional): Specific products
+- `searchText` (optional): Search products
+- `categoryIds` (optional): Filter by category
+- `sellOnline` (optional): Online products only
+
+**Returns:** `{ products: [{ id, name, price, onlinePrice, description, longDescription, categoryId, subCategoryId, color, size, taxIncludedAmount, taxRate }], totalProducts }`. `description` is `ShortDescription`. The API returns category ids, not names (C-21); resolve a name with `GET /sale/categories`. `taxIncludedAmount` is the tax already in `price`.
+
+### `getContracts`
+Get membership contract types.
+
+**Parameters:**
+- `contractIds` (optional): Specific contracts
+- `soldOnline` (optional): Online contracts only
+- `locationId` (optional): Filter by location
+
+### `checkoutShoppingCart`
+Process a complete purchase transaction.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `items` (required): Cart items, each `{ item: { type, metadata }, quantity, appointmentIds?, discountAmount?, appointmentBookingRequests? }`
+  - `item.type`: `Service`, `Product`, `Package` or `Tip`.
+  - `item.metadata`: `{ id }` for `Service` (pricing option ID), `Product` and `Package`; `{ amount }` for `Tip`. Only that key is sent. Any other key, such as `price` or `name`, is dropped without error.
+  - `discountAmount` (optional, per item): Amount taken off the item, sent as `DiscountAmount`. Must be a non-negative number, or the whole checkout is refused before anything is sent. Omitted, no `DiscountAmount` is sent. Mindbody ignores it for packages. The discount shows in the result's `shoppingCart.discountTotal` and `grandTotal` only; a line's `discountAmount` is as Mindbody reports it (0 on the sandbox) and its `total` is `price × quantity` before discount.
+  - `appointmentBookingRequests` (optional, per item, pricing option items only): New appointments to book and pay for with this item, sent as `AppointmentBookingRequests`. Each entry has `staffId`, `locationId`, `sessionTypeId`, `startDateTime` (site-local `yyyy-mm-ddThh:mm:ss`) and optional `notes`. `notes` is sent as `Notes` but **Mindbody ignores it**: the spec does not define it for this object, and the sandbox books the appointment with no notes. Use `updateAppointment` to add notes. No ownership guard applies: these create appointments.
+  - `appointmentIds` (optional, per item): Existing appointment IDs this item pays for. Checkout reconciles them, linking the sale to the booked appointment. The response lists the reconciled IDs on each cart item as `appointments`. Every ID is verified to belong to `clientId` (same lookup as `cancelAppointments`) before anything is sent; if any fails, or the lookup cannot run, the whole checkout is refused and nothing is charged.
+- `payments` (required): Payment methods, each `{ type, metadata: { amount, ... } }`. `type` is `Cash`, `Check`, `CreditCard`, `Comp`, `Custom` or `StoredCard`.
+  - `Custom`: `metadata` is `{ amount, id }`, where `id` comes from `getCustomPaymentMethods`. A `Custom` payment without a positive integer `id` refuses the whole checkout before anything is sent.
+  - `Cash`/`Check`: optional `notes`. `StoredCard`: `lastFour`.
+- `inStore` (optional): In-store purchase
+- `promotionCode` (optional): Discount code
+- `sendEmail` (optional): Send receipt (default true)
+- `locationId` (optional): Location ID
+- `test` (optional, default false): Dry run, sent as `Test: true`. Mindbody validates the cart and returns its totals but records no sale; omitted or false, `Test` is never sent. Every guard above still runs and refuses before any request. Mindbody does **not** check payments in test mode (sandbox: Cash 107 against a total of 100 passed), so the tool compares the sum of `payments[].metadata.amount` with `GrandTotal` in whole cents and returns `success: false` with both figures on a mismatch. The result carries `dryRun: true` and never the response's `SaleId`, which names no recorded sale in test mode.
+
+**No per-sale price override.** Each item sells at its catalogue price. The Mindbody REST API has no field that sets a different price for one sale (22 candidate keys were ignored on the sandbox), and `discountAmount` can only lower a price. Record a sale that needs another price, including any 0-priced, hourly-billed option, in the Mindbody web app; a client purchases read can then confirm it. Evidence: [`docs/API.md`](API.md#no-per-sale-price-override).
+
+### `getCustomPaymentMethods`
+List the site's custom payment methods (`GET /sale/custompaymentmethods`). Takes no parameters; every page is fetched.
+
+**Returns:** `{ paymentMethods: [{ id, name }], totalPaymentMethods }`. The back office shows only names; a `Custom` checkout payment needs the `id`. The `-99` sandbox reports `TotalResults: 0` alongside its rows (2026-10-28), so this tool ignores the reported total and counts the rows.
+
+### `getSales`
+Read-only sales history (`GET /sale/sales`, every page fetched, list key `Sales`). Answers "which staff sold retail products": `SalesRepId` is the rep Mindbody credits at checkout.
+
+**Parameters** (all optional):
+- `startDate`, `endDate`: YYYY-MM-DD, site-local. Default: the 1st of the current month through today in the site's zone. Sent as `StartSaleDateTime` `T00:00:00` and `EndSaleDateTime` `T23:59:59`.
+- `productsOnly`: keep only retail items (`IsService: false`) and drop sales left with no items
+- `salesRepIds`, `clientIds`: filters applied client-side (the endpoint has none)
+- `matchAppointments` (default false): also read `GET /appointment/staffappointments` for the same range and credit each product sale to the staff on every appointment the same client had on the same site-local day
+
+**Returns:** `{ startDate, endDate, sales: [{ id, saleDateTime, salesRepId, clientId, locationId, items: [{ id, description, isService, categoryId, unitPrice, quantity, totalAmount, returned }], payments: [{ id, amount, method, type }] }], totalSales, bySalesRep: [{ salesRepId, staffName, saleCount, productItemCount, productTotal }] }`. With `matchAppointments`, also `byAppointmentStaff` (same shape, keyed `staffId`), `unmatchedProductSales` and `appointmentMatchNote`. Tip lines (a non-service item described `Tip`; v6 has no tip flag, and `CategoryId` is site-specific, so the description is the only test) are dropped from `items` and every summary, and a sale that was only a tip is dropped. Gift cards stay. Summaries count product lines only and skip returned lines; `saleCount` counts every sale for the rep. `saleDateTime` is site-local: Mindbody sends the site's date with a UTC time of day and a `Z`, so the time is converted and the date kept, and the call fails if the site zone cannot be resolved. Do not convert it again. The API's date filter matches the sale date only (`docs/mindbody-spec-discrepancies.md` D-11). The endpoint's `TotalResults` counts sale-payment pairs, not sales (D-12), so it is ignored: paging ends on the first short page and `totalSales` counts the sales returned. Staff names come from one cached `GET /staff/staff`. The appointment match is a correlation, not a record: a client seen by two staff that day credits both.
+
+### `getSale`
+Read exactly one sale by id (`GET /sale/sales`, every page fetched, list key `Sales`). The parameters are required and always sent together:
+
+- `saleId`: the sale ID
+- `date`: the sale's site-local day (YYYY-MM-DD; a real calendar day, not a date-time)
+
+**Why the day is required.** `SaleId` is a documented filter and is honoured, but without `StartSaleDateTime`/`EndSaleDateTime` the API searches only a recent window: a real sale from weeks earlier comes back as an empty `{Sales: [], TotalResults: 0}` with HTTP 200, while the same id with the day's `T00:00:00`–`T23:59:59` bounds returns it (`docs/mindbody-spec-discrepancies.md` D-15). The tool therefore always sends `SaleId` with those bounds, filters the rows to the exact id, and throws a not-found error naming the id and day when the pair matches nothing. It also refuses an ambiguous response carrying that id twice.
+
+**Returns:** `{ sale: { id, saleDateTime, salesRepId, clientId, locationId, purchasedItems, payments } }`. `purchasedItems` and `payments` are the API's arrays unchanged, including tip and returned lines (unlike `getSales`, which drops tips and summarises). `saleDateTime` is site-local: Mindbody sends the site's date with a UTC time of day and a `Z`, so the time is converted and the date kept (D-11); do not convert it again.
+
+The same helper is callable from a script: `op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/get-sale.ts <saleId> <YYYY-MM-DD>`. The script has no sandbox site guard, so use the sandbox references by default and the prod references only for a deliberate read-only production lookup.
+
+### `purchaseContract`
+Purchase a membership/contract.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `contractId` (required): Contract type ID
+- `startDate` (required): Start date
+- `firstPaymentOccurs` (optional): Payment timing
+- `promotionCode` (optional): Discount code
+- `locationId` (optional): Location ID
+- `useAccountCredit` (optional): Bill the client's account balance. **The only way to make this tool succeed.** The API refuses the request unless one of CreditCardInfo, StoredCardInfo, UseDirectDebit or UseAccountCredit is present, and this server deliberately exposes only the last — it takes no card or bank details. The flag is accepted against a zero balance, so the contract commits and the charge is left on the client account.
+
+Returns `clientContractId` (the id of the ClientContract that was created), `contractId`, `locationId` and `totals`. It commits for real: v6's `Test` dry-run flag is not exposed. See [`tests/live/README.md`](../tests/live/README.md) for what that leaves behind.
+
+## 🏢 Site & Location Management
+
+### `getSites`
+Get business/site information for the site this server operates on.
+
+**Parameters:**
+- `siteId` (optional): Explicit site ID to query. Overrides the configured default `MINDBODY_SITE_ID`, except in a sandbox launch (see below).
+
+**Returns:** `{ site }` with details, payment settings, branding and IANA timezone, or `{ error, availableSites }` and no `site`.
+
+**Multi-site policy.** The lookup sends `SiteIds` for the chosen site, and the result must resolve to exactly one site. When the API key reaches more than one site and neither a default (`MINDBODY_SITE_ID`) nor an explicit `siteId` picks one, no site data is returned; `availableSites` lists the reachable IDs and names so the operator can choose. The server never falls back to the first site returned. The site timezone used for date handling follows the same selection.
+
+**Sandbox launches.** `dev:sandbox`, the sandbox sidecar profile and `launch:sandbox` set `MINDBODY_RESTRICT_TO_CONFIGURED_SITE=true`. An explicit `siteId` other than the pinned `-99` is then refused before any request, so a multi-site API key cannot read another site's record.
+
+### `getLocations`
+Get all studio locations.
+
+**Returns:** Locations with addresses, hours, amenities, coordinates
+
+### `getPrograms`
+Get programs offered (Yoga, Pilates, Barre, etc.).
+
+**Parameters:**
+- `scheduleType` (optional): Filter by type (Class/Enrollment/Appointment)
+- `onlineOnly` (optional): Online programs only
+
+### `getResources`
+Get resources (rooms, equipment).
+
+**Parameters:**
+- `sessionTypeIds` (optional): Filter by session type
+- `locationId` (optional): Filter by location
+- `startDateTime` (optional): Available from
+- `endDateTime` (optional): Available until
+
+### `getSessionTypes`
+Get session types (class formats, appointment types).
+
+**Parameters:**
+- `programIds` (optional): Filter by programs
+- `onlineOnly` (optional): Online sessions only
+
+### `getStaff`
+Get all staff members.
+
+**Parameters:**
+- `staffIds` (optional): Specific staff IDs
+- `filters` (optional): Apply filters
+- `sessionTypeIds` (optional): Staff for session types
+- `locationIds` (optional): Staff at locations
+
+### `getSignedInStaff`
+Report the staff identity behind the current Mindbody credential. Takes no parameters.
+
+It reads the signed-in login's email from `/connect/userinfo` with the current bearer token (the source login with the shared credential, the caller's stored token with `oauth`), then reads `GET /staff/staff` (cached 60 minutes) and matches rows by `Email`, case-insensitively after trimming. In shared mode, Mindbody accepting a v6 `/usertoken/issue` token at `/connect/userinfo` is unverified (only OAuth access tokens were measured); the hosted rollout (#170) checks it.
+
+**Returns:** `{ staffId, firstName, lastName, displayName, email, siteId, userType, matchCount: 1 }` when exactly one row matches; `userType` is omitted when the bearer token is not a decodable JWT. With zero or several matches it returns `{ siteId, userType, matchCount, reason }` and no ID, never a guess. It never returns another staff member's email or name.
+
+### `getTeacherSchedule`
+Get a teacher's complete schedule.
+
+**Parameters:**
+- `teacherName` (required): Teacher's name
+- `startDate` (optional): Start date
+- `endDate` (optional): End date
+
+**Returns:** Detailed schedule with classes, locations, and availability
+
+### `getActivationCode`
+Get the site activation code. Takes no parameters.
+
+## 📆 Appointments
+
+### `getStaffAppointments`
+View appointments. Every filter is optional. With no dates, it covers today through seven days out.
+
+**Parameters:**
+- `staffIds` (optional): Staff member IDs
+- `locationIds` (optional): Filter by location
+- `startDate` (optional): Start date (YYYY-MM-DD), default today
+- `endDate` (optional): End date (YYYY-MM-DD), default seven days from today
+- `appointmentIds` (optional): Specific appointment IDs
+- `clientId` (optional): A single client ID (not a list)
+
+### `addAppointment`
+Book a new appointment.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `staffId` (required): Staff member ID
+- `locationId` (required): Location ID
+- `sessionTypeId` (required): Service type ID
+- `startDateTime` (required): Start time (ISO format)
+- `notes` (optional): Appointment notes
+- `test` (optional, default false): Dry run, sent as `Test: true`. Mindbody validates the booking and saves no appointment; the result has `dryRun: true` and no `appointment`. Refused with `sendEmail` or `applyPayment`. Observed on `-99` (2026-11-27, E-6)
+
+### `updateAppointment`
+Update an existing appointment: reschedule, change staff, session type or notes, or apply a status action. Rescheduling is an update with a new `startDateTime`. This tool does not cancel; use `cancelAppointments`.
+
+**Parameters:**
+- `clientId` (required): Client ID who owns the appointment. Ownership is verified before anything is written.
+- `appointmentId` (required): Appointment ID
+- `startDateTime` (optional): New start date/time (reschedule)
+- `endDateTime` (optional): New end date/time
+- `staffId` (optional): Change staff
+- `sessionTypeId` (optional): Change the session type (service), sent as `SessionTypeId`. A positive integer; anything else is refused before any request. Allowed on `Booked`, `Confirmed`, `Requested` and `Arrived` appointments (the usual case: a wrong service corrected before checkout). Mindbody may reset the end time to the new type's duration; the result returns `startDateTime`, `endDateTime` and `sessionTypeId` from the response. A Mindbody error, such as staff not set up for the new type, is returned unchanged as `success: false`.
+- `resourceIds` (optional): Resource IDs
+- `notes` (optional): Update notes
+- `execute` (optional): Status action: `confirm`, `unconfirm`, `arrive`, `unarrive` or `complete`. `cancel` and `latecancel` are refused with no API call.
+- `executePayment` (optional): Deprecated and ignored (not part of the Mindbody API)
+- `sendEmail` (optional): Send email
+- `applyPayment` (optional): Apply a current applicable client service from that client's account
+- `test` (optional, default false): Dry run, sent as `Test: true`. Every guard below still runs, so a dry run is refused wherever a real call would be, with no POST. A successful dry run returns `dryRun: true`, no `appointment`, and a message saying nothing was saved. A non-boolean is refused before any request. Verified on `-99` (2026-11-16): a dry run of a notes change left the notes unchanged on re-read.
+
+**Guards.** All are checked before any write, and none can be skipped by omitting an argument:
+- `clientId` must be a non-empty string and `appointmentId` a positive integer.
+- Ownership: the appointment must belong to `clientId`, checked with the same `GET /appointment/staffappointments` lookup `cancelAppointments` uses. Someone else's appointment, or one outside the lookup window (a year back through two years ahead, so a finished appointment can still be annotated), is reported as "not found for this client".
+- Status: one table decides every status × action pair ("Appointment status table" in `docs/API.md`, code `src/tools/appointmentStatus.ts`). A `Cancelled`, `LateCancelled` or `None` appointment, or one with a status outside the spec's enum, accepts no update at all. A `Completed` or `NoShow` one accepts no status action (`confirm`/`unconfirm` included), no `applyPayment`, no reschedule and no `sessionTypeId` change (it has been checked out, so a new service would desync the sale) — but notes, staff and resources are still fine, because staff do annotate a finished appointment. `Booked`, `Confirmed`, `Requested` and `Arrived` accept every update.
+- Timing: `execute: complete` needs the appointment to have started, compared in the site's timezone. `arrive`/`unarrive` are deliberately *not* time-gated: arrival is recorded against a booked appointment, including one booked for a later day. If the site timezone cannot be resolved, nothing is looked up or written.
+- `applyPayment` is refused in the same call as a reschedule. It applies a service chosen against the appointment's current time, so move first, pay second; no MCP path reverses a sale. A `sessionTypeId` change is not a reschedule, so it may be combined with `applyPayment`.
+
+**Returns:** `{ success, appointment?, rejected: [{ id, reason }], message }`
+
+### `cancelAppointments`
+Cancel future appointments for one client. This is the only cancel path in the server.
+
+**Parameters:**
+- `clientId` (required): Client ID who owns every appointment
+- `appointmentIds` (required): 1 to 3 appointment IDs, no duplicates
+- `lateCancel` (optional): Record as late cancellations (default false). Refused unless a late-cancel window applies (see [Late-cancel windows](CONFIGURATION.md#late-cancel-windows)), and then only for an appointment starting within that many hours (the v6 spec does not expose the site's window). Appointment rules key on `programId`/`sessionTypeId`: an appointment has no pricing-option id, so a `serviceId` rule ahead of the match refuses
+- `sendEmail` (optional): Email the client about the cancellation (default false)
+- `test` (optional, default false): Dry run, sent as `Test: true` with `Execute: cancel`. Every guard still runs; nothing is saved and the result has `dryRun: true` with an empty `cancelled` list. Refused with `lateCancel` or `sendEmail`. Observed on `-99` (2026-11-27, E-7)
+
+**Guards.** All are checked before any cancellation is sent:
+- One client per call.
+- 1 to 3 IDs (`MAX_CANCELLATIONS_PER_REQUEST`), no duplicates.
+- Each appointment must belong to `clientId`. Ownership is checked with `GET /appointment/staffappointments` filtered by `ClientId`. An appointment that belongs to someone else, or falls outside the lookup window (today through two years out), is reported as "not found for this client".
+- Each appointment must start in the future, compared in the site's timezone (see [Dates and timezones](CONFIGURATION.md#dates-and-timezones)). If that zone cannot be resolved, nothing is written.
+- Each appointment's status must allow `cancel` in the status table: only `Booked`, `Confirmed` and `Requested` do. `Cancelled`, `LateCancelled`, `Completed`, `NoShow`, `Arrived`, `None` and unknown statuses are refused. `Arrived` is refused by decision: see "Arrived appointments" in `docs/API.md`.
+
+All-or-nothing: if any ID fails a guard, nothing is cancelled and `rejected` gives the reason for each failing ID. If the verification lookup itself fails, nothing is cancelled. Once the guards pass, cancellations are sent one at a time via `POST /appointment/updateappointment` with `Execute: cancel` (or `latecancel`). If one of those writes fails, the cancellations already made stand: they are listed in `cancelled`, and the failing ID appears in `rejected`.
+
+**Returns:** `{ success, dryRun?, cancelled: [{ id, status, startDateTime }], rejected: [{ id, reason }], message }`
+
+### `cancelClientBooking`
+Cancel one booking for one client and choose late or normal. A resolver: it finds the booking and decides, then hands the write to `cancelAppointments`, `cancelEnrollmentVisits` or `removeClientFromClass`, so every guard of those tools still applies. It never calls a write endpoint itself. Code: `cancelClientBookingTool(request, client?, cache?)` in `src/tools/cancelBooking.ts`.
+
+**Parameters:**
+- `clientId` (required)
+- Exactly one locator: `classId`, `appointmentId`, `visitId`, or `startDateTime` (site-local `YYYY-MM-DDTHH:MM[:SS]`, optionally narrowed by `classScheduleId`)
+- `lateCancel` (optional): omitted, the resolver decides; `true` is refused outside the window or when no window applies (before any read when nothing is configured); `false` forces a normal cancel
+- `sendEmail` (optional, default false). Passed to whichever tool does the write
+- `observeBalance` (optional, default false): read the paying service's `Remaining` and the client's `AccountBalance` before and after the write, and return `impact`
+
+**Resolution.** Reads `getClientSchedule` over the locator's day for `startDateTime`, otherwise today through 30 days (a booking further out is not found). Matched rows whose seat `state` is waitlisted, late-cancelled or signed in, rows already started, or appointments whose status refuses `cancel` in the status table (anything but `Booked`, `Confirmed` or `Requested`, checked before any further read) are not cancellable. Exactly one cancellable match proceeds. None, or more than one, is refused with `candidates` and no write; the message names why each matched row was not cancellable. Routing: `appointment` → `cancelAppointments`, `enrollment` → `cancelEnrollmentVisits` (`visitId`), `class` → `removeClientFromClass` (`classId`), `waitlist` refused.
+
+**Decision.** The booking's window is the first matching `MINDBODY_LATE_CANCEL_WINDOW_RULES` entry, else `MINDBODY_LATE_CANCEL_WINDOW_HOURS` (see [Late-cancel windows](CONFIGURATION.md#late-cancel-windows)); an appointment's program and session type cost one `GET /appointment/staffappointments`, only when rules are set. With `lateCancel` omitted: late when the start is within that window of now (site zone), normal otherwise, and normal when no window applies. Refused, with no write, when a rule cannot be decided or the rules are invalid (for `true` and omitted alike).
+
+**Failures.** The POST is never retried. If it fails, the schedule is re-read once: `outcome: 'cancelled'` when the booking is gone or released, `still-booked` when it is still there, `unknown` when the re-read fails. The re-read is returned as `reconcile`.
+
+**Returns:** `{ success, outcome: 'cancelled'|'still-booked'|'unknown'|'refused', mode?: 'late'|'normal', booking?, candidates?, decision?: { mode, requested, windowHours, windowSource, hoursUntilStart, reason }, receipt?: { tool, endpoint, request, response, error, sentAt, toolResult }, reconcile?: { readAt, booking, error }, impact?, message }`. `receipt.request` is the exact POST body (including `LateCancel`, and `Execute` for appointments); it is `undefined` when the delegate refused before writing. See `docs/API.md` for the field reference.
+
+**Observed forfeit.** With `observeBalance: true`, `impact` is `{ observed, reason?, serviceId, serviceName, remainingBefore, remainingAfter, consumed, accountBalanceBefore, accountBalanceAfter, accountBalanceDelta, readAtBefore, readAtAfter, caveats }`. The paying service is the visit's `ServiceId`, or the appointment's `ClientServiceId` (one `GET /appointment/staffappointments`); `Remaining` and `AccountBalance` come from one `GET /client/clientcompleteinfo` before and one after, so it adds two GETs (three for an appointment). `consumed` is before minus after. It is never a fee: the API has no fee ledger, so `caveats` always says a fee may be posted outside the read window. `observed` is false, with `reason`, when there is no service id, the service is not found, it has no `Remaining` (unlimited), or a read fails; a failed read never fails the cancel. Code: `src/tools/cancelImpact.ts`.
+
+### `getBookableItems`
+Find availability windows in which a session could be booked — **windows, not slots**. Each row spans a range (typically 120–750 minutes), so a start must still be validated against `getActiveSessionTimes` before it can be booked.
+
+**Naming:** "bookable items" is only the endpoint and tool name. No response field is called `BookableItems`; the list key is `Availabilities`, and reading `BookableItems` silently yields an empty list. The same `Availabilities` key also appears nested under `StaffMembers[]` from `getScheduleItems`, where it serves schedule display rather than booking discovery. See "getBookableItems" in `docs/API.md` for the distinction and use cases.
+
+**Parameters:**
+- `sessionTypeIds` (required): Service types
+- `locationIds` (optional): Locations
+- `staffIds` (optional): Specific staff
+- `startDate` (optional): Search from
+- `endDate` (optional): Search until
+- `appointmentId` (optional): Appointment ID for rescheduling
+
+**Reads:** only the `Availabilities` list of the response, the one list key `docs/openapi.json` documents for `GetBookableItemsResponse`. Other keys are ignored. All pages are fetched through `fetchAllPages`.
+
+### `getActiveSessionTimes`
+Get the active session start times: the business-hours increments at which a session can start. This is not bookable availability; use `getBookableItems` for that. A booking's start must also be one of these times.
+
+**Parameters:**
+- `scheduleType` (optional): Type filter (`All`, `Class`, `Enrollment`, `Appointment`; default `All`)
+- `sessionTypeIds` (optional): Session types
+- `startTime`, `endTime` (optional): Time-of-day window
+- `days` (optional): Days of week
+
+**Returns:** `{ activeTimes: string[], bySessionType: [{ sessionTypeId, activeTimes }], totalActiveTimes }`. Times are `HH:MM:SS` strings.
+
+### `getScheduleItems`
+Get detailed schedule availability.
+
+**Parameters:**
+- `locationIds` (optional): Locations
+- `staffIds` (optional): Staff members
+- `startDate` (optional): Start date
+- `endDate` (optional): End date
+
+## 🎓 Enrollments (Courses/Workshops)
+
+Mindbody has no enrollment record of its own. An enrollment is a class schedule whose program has `ScheduleType: Enrollment`; each session is a class on that schedule; a client's seat in a session is a visit on the client's schedule. The visit record carries no enrollment marker (`VisitType`/`TypeGroup` are identical for enrollment and drop-in visits on the sandbox), so the tools resolve each visit's class and keep it only when the class's program is an enrollment program. Changing a client's dates has no API operation: cancel the sessions with `cancelEnrollmentVisits`, then `addClientToEnrollment` again with `enrollOpenDates` or `enrollDateForward`.
+
+### `getEnrollments`
+List enrollments scheduled at the site (`GET /enrollment/enrollments`, paginated, list key `Enrollments`). Each row is a ClassSchedule; its `id` is the `classScheduleId` that `addClientToEnrollment` takes. Sessions are not included (`Classes` is null on this endpoint); use `getClasses` with `classScheduleIds` for them.
+
+**Parameters** (all optional; these are the only filters the spec defines):
+- `locationIds`, `staffIds`, `programIds`, `sessionTypeIds`, `classScheduleIds`
+- `startDate`, `endDate`: default today through 365 days ahead in the site's zone
+
+**Returns:** `{ enrollments: [{ id, name, description, courseId, courseName, programId, programName, sessionTypeId, sessionTypeName, staffId, staffName, locationId, locationName, semesterId, startDate, endDate, startTime, endTime, days, allowOpenEnrollment, allowDateForwardEnrollment, isAvailable }], totalEnrollments }`
+
+### `addClientToEnrollment`
+Book one client into one enrollment (`POST /enrollment/addclienttoenrollment`). Body field names follow the spec exactly: `ClientId`, `ClassScheduleId` (singular), `EnrollDateForward`, `EnrollOpen`, `Waitlist`, `WaitlistEntryId`, `SendEmail`, `Test`. The sandbox refuses a plural `ClassScheduleIds` with `MissingRequiredFields`.
+
+**Parameters:**
+- `clientId` (required)
+- `classScheduleId` (required): the enrollment `id` from `getEnrollments`
+- `enrollDateForward` (optional): book every session from this site-local date-time on (the enrollment must allow date-forward enrollment); takes priority over `enrollOpenDates`
+- `enrollOpenDates` (optional): book only these session date-times (the enrollment must allow open enrollment)
+- `waitlist` (optional, default false), `waitlistEntryId` (optional), `sendEmail` (optional, default false), `test` (optional, default false: validate only)
+
+**Returns:** `{ success, classScheduleId, name, sessions: [{ classId, startDateTime, endDateTime, totalBooked }], message }`. With neither date option the client is booked into the whole enrollment.
+
+**Duplicate guard.** Mindbody books the same client into the same session twice without complaint (verified on the sandbox). Before writing, the tool reads the enrollment's window (`GET /enrollment/enrollments`) and the client's sessions in it; if the client already holds a seat in any session the request would book, nothing is booked and the message lists the held visit IDs. Late-cancelled visits and waitlist entries do not count as seats, and `waitlist: true` requests skip the check. An enrollment the read does not return holds no seats, so the booking is sent and Mindbody decides.
+
+### `getClientEnrollments`
+A client's enrollments with every session they hold, grouped by enrollment. Reads `GET /client/clientschedule` (paginated, `IncludeWaitlistEntries: true`), then `GET /class/classes` by `ClassIds` (paginated, in chunks of 50) to resolve each visit's class. A visit is kept only when its class's `ClassDescription.Program.ScheduleType` is `Enrollment`; drop-in classes and appointments are excluded.
+
+**Parameters:**
+- `clientId` (required)
+- `startDate`, `endDate` (optional): default today through 365 days ahead in the site's zone, so past sessions appear only when `startDate` is given
+
+**Returns:** `{ enrollments: [{ classScheduleId, name, programId, programName, staffId, staffName, locationId, locationName, semesterId, sessions: [{ visitId, classId, startDateTime, endDateTime, signedIn, lateCancelled, missed, makeUp, isWaitlisted, waitlistEntryId }], totals: { sessions, attended, missed, lateCancelled, waitlisted } }], totalEnrollments, totalSessions }`. `visitId` is what `cancelEnrollmentVisits` takes.
+
+### `cancelEnrollmentVisits`
+Cancel 1 to 3 future enrollment sessions for one client, by visit ID, via `POST /class/removeclientfromclass` (`ClientId`, `ClassId`, `VisitId`, `LateCancel`, `SendEmail`). This is the only path that drops a client from an enrollment.
+
+**Parameters:**
+- `clientId` (required): owner of every visit
+- `visitIds` (required): 1 to 3 visit IDs (`MAX_ENROLLMENT_CANCELLATIONS_PER_REQUEST`), no duplicates
+- `lateCancel` (optional, default false; bounded by the late-cancel window as in `cancelAppointments`; rules match the visit's `ProductId`, program and session type), `sendEmail` (optional, default false)
+
+**Guards.** All are checked before any cancellation is sent:
+- One client per call; 1 to 3 IDs; no duplicates.
+- The site timezone must resolve (see [Dates and timezones](CONFIGURATION.md#dates-and-timezones)); otherwise nothing is written.
+- Each visit must be on the client's own schedule (`GET /client/clientschedule`, today through two years out). A visit that belongs to someone else, or is outside that window, is reported as "not found for this client".
+- Each visit must be a booked enrollment session: not an appointment (no `ClassId`), not a waitlist entry, and its class must belong to an `Enrollment` program (a drop-in class is refused with a pointer to `removeClientFromClass`).
+- Each session must start in the future in the site's zone, and the visit must not already be late-cancelled or signed in. Mindbody's `Missed` flag is not a guard: the sandbox sets it on every future, not-yet-attended enrollment visit.
+
+All-or-nothing: if any ID fails a guard, nothing is cancelled and `rejected` gives the reason per ID. If a lookup fails, nothing is cancelled. Once the guards pass, cancellations are sent one at a time; if one write fails, the ones already made stand and are listed in `cancelled`, and the failing ID is in `rejected`.
+
+**Returns:** `{ success, cancelled: [{ visitId, classId, classScheduleId, startDateTime }], rejected: [{ visitId, reason }], message }`
+
+## Common Use Cases
+
+### Daily Operations
+```
+"Show me today's yoga classes"
+"Check in Sarah Johnson" 
+"Book John into the 6pm Vinyasa class"
+"Who's on the waitlist for tomorrow's Hot Yoga?"
+```
+
+### Staff Management
+```
+"Get Alexia's teaching schedule this week"
+"Find a substitute for Maria's Thursday class"
+"Show me which instructors teach Pilates"
+"What appointments does Dr. Smith have today?"
+```
+
+### Client Services
+```
+"Add new client Jennifer Wilson"
+"What's Michael's attendance this month?"
+"Show Sarah's active memberships"
+"Get client balance for ID 12345"
+```
+
+### Sales Operations
+```
+"What class packages are available?"
+"Show me unlimited membership options"
+"Process purchase of 10-class package for Amy"
+"What products do we sell online?"
+```
+
+### Business Analytics
+```
+"How many spots available in this week's classes?"
+"Show class attendance by instructor"
+"Get waitlist counts by class type"
+"List all studio locations and hours"
+```
+
+### Salon/Spa Appointment Lifecycle
+One appointment, followed from booking to checkout. Each step names its tool.
+```
+"Book Sarah Johnson a 60-minute massage with Lena on Friday at 2pm"
+"Move Sarah's Friday massage to 3pm"
+"Check Sarah in for her massage"
+"Check Sarah out and charge the massage to her card"
+"Cancel Sarah's Friday massage"
+```
+- **Book:** `getBookableItems` finds a window, then `addAppointment` books it (`clientId`, `staffId`, `locationId`, `sessionTypeId`, `startDateTime`). A window is not enough: the start must be one of the session type's active times (`getActiveSessionTimes`), or Mindbody refuses it with `InvalidBookingTime`. Choose a `startDateTime` on one of those times.
+- **Reschedule:** `updateAppointment` with a new `startDateTime`.
+- **Check in:** `updateAppointment` with `execute: "arrive"` marks the appointment arrived. `addClientArrival` checks the client in at the location. It is a no-op in the live tier by decision, because it consumes a paid visit (see [No-op policy](../tests/live/README.md#no-op-policy)).
+- **Check out:** `checkoutShoppingCart`. Pay with the pricing option that covers the appointment: find it with `getServices` filtered by `sessionTypeIds` (an array, e.g. `[sessionTypeId]`), and send that service as the cart item with the booked appointment's ID in `appointmentIds`, so the sale reconciles it. Pick the service with `resolveCheckoutService(staffId, sessionTypeId)`, which reads the local pricing map (see docs/API.md, "Pricing map"); stop and ask on any status other than `resolved`.
+- **Cancel:** `cancelAppointments` (`clientId`, `appointmentIds`). It works only before check-out. A checked-out appointment is `Completed`, and the guard refuses it.
+
+Before the write-committing live tier, a tester can run the read-only preflight in [`docs/beta-smoke.md`](beta-smoke.md): it proves credential resolution, staff-token attachment and representative read-only tools against the sandbox without writing a record. The live tier ([`tests/live/README.md`](../tests/live/README.md)) runs this lifecycle against the Mindbody sandbox. By default it covers booking, reschedule, appointment arrival, a comp-paid checkout, a contract purchase funded by account credit, and cancellation (which the checkout prevents: the appointment is re-noted as a LEFTOVER instead). One workflow is a deliberate no-op there: `addClientArrival`, because it consumes a paid visit. See the [No-op policy](../tests/live/README.md#no-op-policy). The tier has run against the sandbox with authentication; its last recorded result is in that file's Status section, and the field behaviour it asserts is still being verified.

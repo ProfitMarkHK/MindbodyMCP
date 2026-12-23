@@ -120,7 +120,7 @@ its output so the side effect is never a surprise.
 | 3 | Linters / formatters / static analysis pass (incl. complexity ≤ 10, tests excluded) | applies | `bun run lint` (`oxlint --deny-warnings src tests scripts`) — exits 0. `.oxlintrc.json` keeps oxlint's default plugins and rules, adds `import/no-cycle`, and turns the `complexity` rule on at 10 in an override scoped to `src/` (off elsewhere, so tests and scripts are excluded). `import/no-cycle` means a module that imports its own barrel (for example `clientProfile.ts` importing `clientManagement.ts`, which re-exports it) fails the gate. Run by the runner and by CI. No formatter: see 3a. The complexity budget: see 3b. |
 | 4 | New code covered by non-trivial tests | applies | manual review against [good-tests.md](good-tests.md) — the change's tests must exercise real logic paths, assert on outputs or state, and cover error paths, not just "returns without error". An assertion may depend on the implementation only in one of the four forms that reference lists. See Gate 4 below. |
 | 4b | Implemented state transitions are covered | applies | manual review against [good-tests.md](good-tests.md) — enumerate the state the changed code retains across calls and enter every implemented transition with a test, or state why it is unreachable. See Gate 4b below. |
-| 5 | Documentation updated | applies | manual review — `README.md`, `Claude.md`, `AGENTS.md`, and `docs/` (notably `docs/quality-gates.md`) stay in sync with the change. |
+| 5 | Documentation updated | applies | manual review — `README.md`, `AGENTS.md`, and `docs/` (notably `docs/TOOLS.md` and `docs/quality-gates.md`) stay in sync with the change. |
 | 6 | Type checking passes | applies | `bun run typecheck` (`tsc --noEmit`) — currently exits 0. Run by the runner. |
 | 7 | Build / compile succeeds | applies | `bun run build` (`tsc && chmod +x dist/index.js`) — currently exits 0, writes gitignored `dist/`. Run by the runner. |
 | 8 | Security / secrets checks pass | applies | `npm audit --audit-level=moderate` → **found 0 vulnerabilities** (exit 0), plus the fail-closed secret scan below. The audit was verified green 2026-10-15; the secret scan passed on 2026-10-17 (see Gate 8). **The secret scan half is wired into the runner and runs on every `bun run check` and every commit** — `bash scripts/secret-scan.sh .`, then an index-only guard that refuses a staged `.env*` file. The scan prints filenames only and fails closed. `npm audit` stays CI-only: it needs the registry, and a pre-commit hook must not depend on the network. |
@@ -350,8 +350,9 @@ part. It does not claim the part is unnecessary.
 
 No violations are baselined: the `entries` array in
 `scripts/review-gates-baseline.json` is empty. The two finding-83 issues were
-fixed in this change. The `AGENTS.md` pointer to the workspace-level file is now
-prose, and the `package.json` `files` entry matches the tracked `Claude.md`.
+fixed: the bounded review loop protocol is in this repository
+([`docs/agents/review-loops.md`](agents/review-loops.md)), and every `package.json`
+`files` entry matches a tracked file.
 
 ### Not in Phase 1
 
@@ -1077,7 +1078,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   full `npx --yes` sweep needs network access, which is why this gate was never
   in the pre-commit runner.
 - **Not in the runner, and why.** Gates 4, 4b, 5, 9, 10, 11 and 17 need human
-  judgement and are enforced by the done-done block in `AGENTS.md`, `Claude.md`, and
+  judgement and are enforced by the done-done block in `AGENTS.md` (which `Claude.md` imports) and
   `.github/copilot-instructions.md` pointing at this file. Gate 12 is
   excluded for a different reason: it is retired outright — the skills it validated are no longer vendored
   in this repo (see its entry). Gate 8
