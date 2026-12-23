@@ -215,6 +215,50 @@ Get available services (class packages, memberships).
 
 **Returns:** `{ services: [{ id, name, price, onlinePrice, taxIncludedAmount, taxRate, programId, count, expirationUnit, expirationLength, membershipId, priority }], totalServices }`. `taxIncludedAmount` is the amount of tax already in `price` (the spec's `TaxIncluded` is a number, not a flag). `priority` is the string `High`, `Medium` or `Low`. A service has no session type or prerequisite of its own (C-19).
 
+### `resolveCheckoutService`
+Pick the single-visit service that a staff member's title books for a session type, from the local [pricing map](API.md#pricing-map-checkout-service-by-stylist-title), and check it against the live catalogue.
+
+**Parameters:**
+- `staffId` (required): Staff ID of the stylist performing the session
+- `sessionTypeId` (required): Session type ID of the appointment
+- `locationId` (optional): Location ID
+
+**Returns:** `{ status: 'resolved', staffId, sessionTypeId, tier, serviceId, serviceName, price, mapVersion }`. Pass `serviceId` as the cart item's `metadata.id` in `checkoutShoppingCart`. Any other `status` (`map_absent`, `map_invalid`, `no_tier`, `no_service_mapping`, `service_not_in_catalogue`) comes with a `reason` and means stop and ask; never guess a title.
+
+### `getPricingMap`
+Read the local pricing map with live staff names. Takes no parameters.
+
+**Returns:** `{ status: 'ok', mapVersion, tiers, staff: [{ staffId, name, tier, inLiveStaff }], sessionTypeServices: [{ sessionTypeId, services }] }`. `services` maps a title to a service ID. `inLiveStaff: false` with a null `name` marks someone no longer on the staff list. With no usable map: `{ status: 'absent' | 'invalid', reason, tiers }`.
+
+### `setStylistTier`
+Set or clear one staff member's title in the local pricing map. Writes a local file, not Mindbody, but read-only mode still hides it.
+
+**Parameters:**
+- `staffId` (required): Must be on the live staff list
+- `tier` (required): `emerging`, `stylist`, `senior`, `creative` or `director`, or `null` to clear
+
+**Returns:** `{ status: 'updated', staffId, name, old, new, mapVersion }`. Refused when `MINDBODY_SITE_ID` or `MINDBODY_PRICING_MAP_DIR` is unset, the map is invalid, or the file changed since it was read. After a conflict, read the map again and retry.
+
+### `getSessionTypePricingOptions`
+List the single-visit services offered for a session type, to choose values for `setSessionTypeService`.
+
+**Parameters:**
+- `sessionTypeId` (required): Session type ID
+- `locationId` (optional): Location ID
+
+**Returns:** `{ sessionTypeId, options: [{ serviceId, name, price, count, suggestedTier }], currentMapping, mapStatus }`. `suggestedTier` is a guess from the service name and may be `null`; confirm it before storing it. `currentMapping` is `null` when there is no usable map.
+
+### `setSessionTypeService`
+Set or clear the single-visit service that a title books for a session type. Writes the same local file as `setStylistTier`, with the same refusals.
+
+**Parameters:**
+- `sessionTypeId` (required): Session type ID
+- `tier` (required): One of the five titles above
+- `serviceId` (required): Service ID, or `null` to clear. It must be offered for the session type in the live catalogue, and packs are refused
+- `locationId` (optional): Location ID
+
+**Returns:** `{ status: 'updated', sessionTypeId, tier, old, new, serviceName, mapVersion }`.
+
 ### `getPackages`
 Get class package options.
 

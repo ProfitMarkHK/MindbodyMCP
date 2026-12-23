@@ -156,7 +156,9 @@ Four roles, defined in `.claude/agents/` and `.opencode/agents/`. Delegate by ro
 - If a provider fails with a 403 or a network error, report the exact error and retry once on another eligible
   provider. If that fails too, stop and report. Do not bypass delegation without the user's say-so.
 - Before you run a bounded review loop on an issue, change or decision in its own thread, read and follow
-  [`docs/agents/review-loops.md`](docs/agents/review-loops.md). Its pinned reviewer has no fallback.
+  [`docs/agents/review-loops.md`](docs/agents/review-loops.md). Its reviewer has no fallback.
+- A Claude model never reviews or rubber-ducks work that a Claude model planned, proposed or implemented. Ask the
+  user which model to use before you start the review.
 
 ## SLM memory (SuperLocalMemory)
 

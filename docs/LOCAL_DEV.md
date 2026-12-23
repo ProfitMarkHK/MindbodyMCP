@@ -42,8 +42,9 @@ servers they spawn.
   the file is missing — you cannot hit the live site by forgetting a flag.
 - Both files hold `op://` pointers only, never values, and live outside the repo, so every
   worktree shares one copy. `MINDBODY_OP_REF_FILE` points either profile at another file.
-  The `.prod` variant does not exist yet: copy the sandbox template and point it at a
-  separate production item whose `MINDBODY_SITE_ID` is the live site, per
+  Create each file from its template, `config/op-refs/sandbox.env.example` or
+  `config/op-refs/prod.env.example`. The production references point at a separate
+  1Password item whose `MINDBODY_SITE_ID` is the live site, per
   [Repository credential policy](SECRETS.md#repository-credential-policy).
 - The `sandbox` profile starts through `scripts/dev-sandbox.ts`, the same launcher as
   `dev:sandbox`, so the site is pinned to `-99` in code: any `MINDBODY_SITE_ID` in
