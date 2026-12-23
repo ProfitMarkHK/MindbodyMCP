@@ -39,6 +39,12 @@ Allow the tool if Claude asks. The Mindbody sign-in page opens in your usual bro
 
 The browser then shows an error such as "can't reach this page". **That is expected.** Wait for it, then click the address bar and check that the address starts with `https://127.0.0.1:8787/callback#`. Copy the whole address and paste it into the same chat within 5 minutes. Claude should say the sign-in is complete.
 
+**You may not see a sign-in page.** If that browser is already signed in to Mindbody, Mindbody reuses that session and goes straight to the error page. That is fine if the session is yours: copy the address as above. If someone else may have signed in to Mindbody in that browser, do not paste the address. Instead:
+
+1. In the same browser, go to `https://clients.mindbodyonline.com`, open your business if asked, and sign out from the account menu.
+2. Ask Claude for a new sign-in link. The sign-in page should now appear.
+3. If it still does not, copy the link from the chat into a private window (**File > New Private Window** in Safari, **File > New Incognito Window** in Chrome). A private window does not use the existing session, so Mindbody asks you to sign in. Copy the final address from that window.
+
 Never type your Mindbody password into the chat, and do not send the copied address to anyone else.
 
 **4. Check that it works.** Ask Claude:
@@ -62,6 +68,7 @@ You do not need to start anything after this. Claude Desktop starts the extensio
 | Claude opens a Mindbody website, such as `clients.mindbodyonline.com`, in its own browser | Close that page. Signing in there does not connect the extension. Send the exact message in step 3 |
 | Claude says the pasted address is not the registered redirect | You copied the address too early. Ask for a new link, finish signing in, and copy the address that starts with `https://127.0.0.1:8787/callback#` |
 | The sign-in link is invalid or expired, or the address carries no sign-in result | Ask for a new link, and copy the whole address, including everything after `#` |
+| The browser goes straight to the error page without asking you to sign in | That browser is already signed in to Mindbody. See "You may not see a sign-in page" in step 3 |
 | The Mindbody page shows an error before you can sign in | Check the client ID and site ID in the extension's settings against 1Password |
 | Sign-in works but lookups fail | Check the API key in the extension's settings against 1Password |
 | The extension will not start | Check that all four values are filled in, then quit Claude with **Cmd+Q** and reopen it |
