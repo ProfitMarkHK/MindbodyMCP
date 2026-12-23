@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -23,6 +23,7 @@ describe('the Claude Desktop extension bundle under Node', () => {
   let entry: string;
   let stub: MindbodyStub;
   let home: string;
+  let openedUrl: string;
 
   beforeAll(async () => {
     scratch = mkdtempSync(join(tmpdir(), 'mindbody-extension-'));
@@ -37,12 +38,19 @@ describe('the Claude Desktop extension bundle under Node', () => {
 
   beforeEach(() => {
     home = mkdtempSync(join(scratch, 'home-'));
+    openedUrl = join(home, 'opened-url');
+    const openers = join(home, 'bin');
+    mkdirSync(openers);
+    for (const name of ['open', 'xdg-open']) {
+      writeFileSync(join(openers, name), `#!/bin/sh\nprintf %s "$1" > '${openedUrl}.part' && mv '${openedUrl}.part' '${openedUrl}'\n`, { mode: 0o755 });
+    }
     stub.requests.length = 0;
   });
 
   function env(extra: Record<string, string> = {}): Record<string, string> {
     return {
       HOME: home,
+      PATH: `${join(home, 'bin')}${delimiter}${process.env.PATH ?? ''}`,
       MINDBODY_API_URL: stub.apiUrl,
       MINDBODY_API_KEY: STUB_FIXTURES.apiKey,
       MINDBODY_SITE_ID: '-99',
@@ -72,17 +80,23 @@ describe('the Claude Desktop extension bundle under Node', () => {
     });
   }, 30_000);
 
+  it.skipIf(process.platform === 'win32')('opens the sign-in link it returns in the default browser', async () => {
+    await withClient(entry, {}, async (client) => {
+      const started = toolText(await client.callTool({ name: START_SIGN_IN_TOOL, arguments: {} }));
+      expect(started).toContain('https://signin.mindbodyonline.com/connect/authorize?');
+      expect(started).toContain('response_mode=fragment');
+      expect(started).not.toContain('pw-test');
+      for (let tries = 0; tries < 100 && !existsSync(openedUrl); tries += 1) await Bun.sleep(50);
+      expect(started.split('\n')).toContain(readFileSync(openedUrl, 'utf8'));
+    });
+  }, 30_000);
+
   it('refuses data before sign-in, then sends a token stored while it runs, with no restart', async () => {
     await withClient(entry, {}, async (client) => {
       const before = await client.callTool({ name: 'getLocations', arguments: {} });
       expect(before.isError).toBe(true);
       expect(toolText(before)).toContain(START_SIGN_IN_TOOL);
       expect(stub.requests).toEqual([]);
-
-      const link = toolText(await client.callTool({ name: START_SIGN_IN_TOOL, arguments: {} }));
-      expect(link).toContain('https://signin.mindbodyonline.com/connect/authorize?');
-      expect(link).toContain('response_mode=fragment');
-      expect(link).not.toContain('pw-test');
 
       new EncryptedFileTokenStore(resolveLocalTokenStoreSettings(env())).set(LOCAL_CALLER, {
         accessToken: 'extension-staff-access',

@@ -25,6 +25,8 @@ describe('signing in from the chat', () => {
   let idp: StubIdentityProvider;
   let stored: Map<string, StoredMindbodyToken>;
   let handlers: ReturnType<typeof localSignInHandlers>;
+  let opened: string[];
+  let browserOpens: boolean;
 
   beforeAll(async () => {
     idp = await startIdentityProvider();
@@ -38,6 +40,8 @@ describe('signing in from the chat', () => {
     idp.tokenRequests.length = 0;
     idp.respond(() => tokenAnswer(staffClaims()));
     stored = new Map();
+    opened = [];
+    browserOpens = true;
     const tokens: TokenStore = {
       get: (caller) => stored.get(caller),
       set: (caller, token) => void stored.set(caller, token),
@@ -54,7 +58,10 @@ describe('signing in from the chat', () => {
       responseMode: PASTE_SIGN_IN_RESPONSE_MODE,
       restartInstruction: `Start again with the ${START_SIGN_IN_TOOL} tool.`,
     });
-    handlers = localSignInHandlers(signIn, tokens);
+    handlers = localSignInHandlers(signIn, tokens, async (url) => {
+      opened.push(url);
+      return browserOpens;
+    });
   });
 
   async function redirectParams(options: IdTokenOptions = {}): Promise<URLSearchParams> {
@@ -64,6 +71,18 @@ describe('signing in from the chat', () => {
   }
 
   const complete = (address?: unknown) => handlers[COMPLETE_SIGN_IN_TOOL]({ address });
+
+  it('opens the sign-in link in the browser and always returns the same link', async () => {
+    for (const outcome of [true, false]) {
+      opened.length = 0;
+      browserOpens = outcome;
+      const started = textOf(await handlers[START_SIGN_IN_TOOL]({}));
+      expect(opened).toHaveLength(1);
+      expect(opened[0]).toStartWith(idp.url);
+      expect(started.split('\n')).toContain(opened[0]);
+      expect(started.includes('could not be opened')).toBe(!outcome);
+    }
+  });
 
   it('stores the token for a valid pasted address without repeating it, and signs out again', async () => {
     const params = await redirectParams();

@@ -2,6 +2,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { COMPLETE_SIGN_IN_TOOL, LOCAL_CALLER, SIGN_OUT_TOOL, START_SIGN_IN_TOOL } from '../api/authMode.js';
 import type { OAuthSignIn } from '../api/oauthSignIn.js';
 import type { TokenStore } from '../api/tokenStore.js';
+import { openInDefaultBrowser } from '../utils/openBrowser.js';
 
 const LOCAL_STATE_ONLY = { readOnlyHint: false, destructiveHint: false } as const;
 
@@ -9,7 +10,7 @@ export const LOCAL_SIGN_IN_TOOLS = [
   {
     name: START_SIGN_IN_TOOL,
     description:
-      `Start signing the user in to Mindbody. Returns a sign-in link: show it to the user as a clickable link, with the steps in the result. The user then pastes back a web address, which goes to ${COMPLETE_SIGN_IN_TOOL}. Use it when another tool says no Mindbody credential is stored, or when the user asks to sign in. Never ask the user for their Mindbody password.`,
+      `Start signing the user in to Mindbody. Opens the sign-in page in the user's default browser and returns the same link: show it to the user as a clickable link, with the steps in the result. Do not open the link yourself or in a built-in browser. The user then pastes back a web address, which goes to ${COMPLETE_SIGN_IN_TOOL}. Use it when another tool says no Mindbody credential is stored, or when the user asks to sign in. Never ask the user for their Mindbody password.`,
     inputSchema: { type: 'object' as const, properties: {} },
     annotations: LOCAL_STATE_ONLY,
   },
@@ -40,21 +41,32 @@ function text(message: string, isError = false): CallToolResult {
   return { content: [{ type: 'text', text: message }], ...(isError ? { isError } : {}) };
 }
 
-function signInSteps(link: string): string {
+function signInSteps(link: string, opened: boolean): string {
   return [
-    'Give the user this link and these steps:',
+    opened
+      ? 'The sign-in page should now be open in the user\'s default browser. Give the user these steps, and this link in case it did not open:'
+      : 'The browser could not be opened. Give the user this link and these steps:',
     '',
     link,
     '',
-    '1. Open the link and sign in with your own Mindbody staff login.',
+    opened
+      ? '1. In your browser, sign in with your own Mindbody staff login.'
+      : '1. Open the link in your usual browser, such as Safari or Chrome, and sign in with your own Mindbody staff login.',
     '2. The browser then shows an error such as "can\'t reach this page" or "can\'t connect to the server". That is expected.',
-    '3. Copy the whole address from the address bar, including everything after #, and paste it into this chat within 5 minutes.',
+    '3. Only then, copy the whole address of that error page from the address bar, including everything after #, and paste it into this chat within 5 minutes.',
   ].join('\n');
 }
 
-export function localSignInHandlers(signIn: OAuthSignIn, tokens: TokenStore): Record<string, LocalSignInHandler> {
+export function localSignInHandlers(
+  signIn: OAuthSignIn,
+  tokens: TokenStore,
+  openBrowser: (url: string) => Promise<boolean> = openInDefaultBrowser
+): Record<string, LocalSignInHandler> {
   return {
-    [START_SIGN_IN_TOOL]: async () => text(signInSteps(signIn.start(LOCAL_CALLER))),
+    [START_SIGN_IN_TOOL]: async () => {
+      const link = signIn.start(LOCAL_CALLER);
+      return text(signInSteps(link, await openBrowser(link)));
+    },
     [COMPLETE_SIGN_IN_TOOL]: async (args) => {
       const address = args?.address;
       if (typeof address !== 'string' || !address.trim()) {

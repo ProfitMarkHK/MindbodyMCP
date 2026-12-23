@@ -25,7 +25,7 @@ An administrator does [Part 1](#part-1-administrator). The person using the Mac 
 
 You need Claude Desktop, 1Password, your Mindbody staff login, and the `.mcpb` file from your administrator.
 
-**1. Install.** Double-click the `.mcpb` file. Claude Desktop opens and shows "Mindbody (read-only)". Click **Install**. If double-clicking does nothing, open **Claude > Settings > Extensions** and drag the file into that window.
+**1. Install.** Double-click the `.mcpb` file. Claude Desktop opens and shows "Mindbody (read-only)". A red warning says the extension gets access to everything on your computer and that its developer is not verified. Claude shows this for extensions from outside its own directory; continue only if the file came from your administrator. Click **Install**. If double-clicking does nothing, open **Claude > Settings > Extensions** and drag the file into that window.
 
 **2. Fill in the form.** Claude Desktop asks for four values. Copy each one from the 1Password item your administrator shared: the API key, the site ID, the OAuth client ID and the OAuth client secret. Save, and check that the extension is switched on.
 
@@ -33,20 +33,22 @@ You need Claude Desktop, 1Password, your Mindbody staff login, and the `.mcpb` f
 
 > Sign me in to Mindbody.
 
-Allow the tool if Claude asks. Claude gives you a link. Open it and sign in with your own Mindbody staff login. The browser then shows an error such as "can't reach this page". **That is expected.** Click the address bar, copy the whole address and paste it into the same chat within 5 minutes. Claude should say the sign-in is complete.
+Allow the tool if Claude asks. The Mindbody sign-in page opens in your usual browser. If it does not, copy the link from the chat into Safari or Chrome; do not use Claude's built-in browser. Sign in with your own Mindbody staff login.
+
+The browser then shows an error such as "can't reach this page". **That is expected.** Wait for it, then click the address bar and check that the address starts with `https://127.0.0.1:8787/callback#`. Copy the whole address and paste it into the same chat within 5 minutes. Claude should say the sign-in is complete.
 
 Never type your Mindbody password into the chat, and do not send the copied address to anyone else.
 
 **4. Check that it works.** Ask Claude:
 
-- "Use Mindbody to tell me which staff member I'm signed in as." It should name you.
+- "Use Mindbody to tell me which staff member I'm signed in as." It should name you. Claude may not know your name or which member of staff you are unless the contact email on your Mindbody staff record matches the email you sign in with.
 - "Find the Mindbody client called …", with a client you know.
 
 You do not need to start anything after this. Claude Desktop starts the extension itself, and the sign-in renews itself. If it ever lapses, Claude says so; sign in again as in step 3.
 
 ### Later on
 
-- **Update:** double-click the new `.mcpb` file your administrator sends and install it over the old one.
+- **Update:** double-click the new `.mcpb` file your administrator sends and click **Upgrade**. Your four values and your sign-in are kept.
 - **Sign out:** ask Claude to sign you out of Mindbody. This removes the sign-in from this Mac only, so tell your administrator if you are leaving or your Mac is lost.
 - **Remove it:** sign out first, then uninstall it in **Claude > Settings > Extensions**.
 
@@ -55,6 +57,7 @@ You do not need to start anything after this. Claude Desktop starts the extensio
 | What you see | What to do |
 |---|---|
 | Claude says no Mindbody sign-in is stored | Ask it to sign you in, as in step 3 |
+| Claude says the pasted address is not the registered redirect | You copied the address too early. Ask for a new link, finish signing in, and copy the address that starts with `https://127.0.0.1:8787/callback#` |
 | The sign-in link is invalid or expired, or the address carries no sign-in result | Ask for a new link, and copy the whole address, including everything after `#` |
 | The Mindbody page shows an error before you can sign in | Check the client ID and site ID in the extension's settings against 1Password |
 | Sign-in works but lookups fail | Check the API key in the extension's settings against 1Password |
