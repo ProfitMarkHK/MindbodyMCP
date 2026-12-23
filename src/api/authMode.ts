@@ -5,6 +5,9 @@ export const SIGN_IN_PATH = '/oauth/start';
 export const SIGN_IN_CALLBACK_PATH = '/oauth/callback';
 export const LOCAL_SIGN_IN_COMMAND = 'bun run signin';
 export const LOCAL_SIGN_OUT_COMMAND = 'bun run signout';
+export const START_SIGN_IN_TOOL = 'startMindbodySignIn';
+export const COMPLETE_SIGN_IN_TOOL = 'completeMindbodySignIn';
+export const SIGN_OUT_TOOL = 'signOutOfMindbody';
 export const LOCAL_CALLER = 'local-user';
 
 export type Deployment = 'local' | 'remote';
@@ -61,7 +64,7 @@ export function isLocalOAuth(setup: AuthSetup): boolean {
 
 export function signInInstruction(setup: AuthSetup = currentAuthSetup()): string {
   return setup.deployment === 'local'
-    ? `run \`${LOCAL_SIGN_IN_COMMAND}\` where this server is installed`
+    ? `call the ${START_SIGN_IN_TOOL} tool, or run \`${LOCAL_SIGN_IN_COMMAND}\` where this server is installed`
     : `sign in at ${SIGN_IN_PATH}`;
 }
 

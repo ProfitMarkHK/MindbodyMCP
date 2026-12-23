@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 dotenv.config();
 
 import { getTeacherScheduleTool } from './tools/teacherSchedule.js';
+import { LOCAL_SIGN_IN_TOOLS, localSignInHandlers } from './tools/localSignIn.js';
 import { errorMessage } from './utils/errors.js';
 import {
   assertToolAllowed,
@@ -34,6 +35,7 @@ import {
   effectiveHttpHost,
   isLocalOAuth,
   LOCAL_CALLER,
+  START_SIGN_IN_TOOL,
   type AuthSetup,
 } from './api/authMode.js';
 import { runWithCaller } from './api/callerContext.js';
@@ -152,7 +154,8 @@ Deployment and credential:
   (default) or oauth. Allowed: local + shared, local + oauth, remote + oauth.
   local serves stdio, sse (shared only) or http on a loopback host.
   local + oauth uses one staff member's own Mindbody login: sign in with
-  bun run signin, sign out with bun run signout.
+  bun run signin or the ${START_SIGN_IN_TOOL} tool, sign out with
+  bun run signout or the signOutOfMindbody tool.
   remote + oauth requires the http transport behind Cloudflare Access and
   serves no caller without a stored Mindbody token; sign-in is served at
   /oauth/start and /oauth/callback. MINDBODY_AUTH_MODE was removed.
@@ -228,7 +231,7 @@ interface ToolDef {
 
 export const listToolsHandler = async (): Promise<ListToolsResult> => {
   return {
-    tools: decorateTools<ToolDef>([
+    tools: [...(isLocalOAuth(authSetup) ? LOCAL_SIGN_IN_TOOLS : []), ...decorateTools<ToolDef>([
       {
         name: 'getTeacherSchedule',
         description: 'Get a teacher\'s class schedule for a specified date range',
@@ -1154,7 +1157,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           required: ['clientId', 'visitIds'],
         },
       },
-    ], isReadOnlyMode()),
+    ], isReadOnlyMode())],
   };
 };
 
@@ -1675,10 +1678,14 @@ const toolHandlers: Record<string, ToolHandler> = {
   ...enrollmentToolHandlers,
 };
 
+let signInHandlers: ReturnType<typeof localSignInHandlers> = {};
+
 export const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult> => {
   const { name, arguments: args } = request.params;
 
   try {
+    const signInHandler = signInHandlers[name];
+    if (signInHandler) return await signInHandler(args);
     assertCallerCredential();
     assertToolAllowed(name);
     const handler = toolHandlers[name];
@@ -1930,15 +1937,17 @@ function resolveCallerTokenStore(): EncryptedFileTokenStore | undefined {
 function resolveCallerAuth(
   setup: AuthSetup,
   tokens: TokenStore | undefined
-): { signIn?: OAuthSignIn; renewal?: CallerTokenRenewal } {
+): { signIn?: OAuthSignIn; renewal?: CallerTokenRenewal; chatSignIn?: OAuthSignIn } {
   if (setup.credential !== 'oauth') return {};
   if (!tokens) throw new Error('OAuth sign-in needs the caller token store');
   const settings = resolveOAuthSignInSettings(process.env, tokens, setup);
   const renewal = new CallerTokenRenewal(settings);
-  return setup.deployment === 'remote' ? { signIn: new OAuthSignIn(settings), renewal } : { renewal };
+  if (setup.deployment === 'remote') return { signIn: new OAuthSignIn(settings), renewal };
+  const restartInstruction = `Start again with the ${START_SIGN_IN_TOOL} tool.`;
+  return { chatSignIn: new OAuthSignIn({ ...settings, restartInstruction }), renewal };
 }
 
-async function main() {
+export async function startServer(): Promise<void> {
   const config = parseArgs();
 
   try {
@@ -1958,7 +1967,9 @@ async function main() {
   let renewal: CallerTokenRenewal | undefined;
   try {
     callerTokens = resolveCallerTokenStore();
-    ({ signIn, renewal } = resolveCallerAuth(authSetup, callerTokens));
+    const callerAuth = resolveCallerAuth(authSetup, callerTokens);
+    ({ signIn, renewal } = callerAuth);
+    if (callerAuth.chatSignIn) signInHandlers = localSignInHandlers(callerAuth.chatSignIn, callerTokens);
   } catch (error) {
     console.error(errorMessage(error));
     process.exit(1);
@@ -1981,7 +1992,7 @@ const isMainEntry =
   process.argv[1] === fileURLToPath(import.meta.url);
 
 if (isMainEntry) {
-  main().catch((error) => {
+  startServer().catch((error) => {
     console.error('Fatal error:', error);
     process.exit(1);
   });

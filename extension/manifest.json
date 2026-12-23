@@ -1,0 +1,57 @@
+{
+  "manifest_version": "0.3",
+  "name": "mindbody-read-only",
+  "display_name": "Mindbody (read-only)",
+  "version": "0.0.0",
+  "description": "Look things up in Mindbody with your own staff login. It cannot book, cancel, sell or change anything.",
+  "author": { "name": "ProfitMarkHK", "url": "https://github.com/ProfitMarkHK/MindbodyMCP" },
+  "repository": { "type": "git", "url": "https://github.com/ProfitMarkHK/MindbodyMCP.git" },
+  "license": "MIT",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.mjs"],
+      "env": {
+        "MINDBODY_API_KEY": "${user_config.api_key}",
+        "MINDBODY_SITE_ID": "${user_config.site_id}",
+        "MINDBODY_OAUTH_CLIENT_ID": "${user_config.client_id}",
+        "MINDBODY_OAUTH_CLIENT_SECRET": "${user_config.client_secret}"
+      }
+    }
+  },
+  "tools_generated": true,
+  "compatibility": {
+    "platforms": ["darwin", "win32"],
+    "runtimes": { "node": ">=20.0.0" }
+  },
+  "user_config": {
+    "api_key": {
+      "type": "string",
+      "title": "Mindbody API key",
+      "description": "From the 1Password item your administrator shared with you",
+      "sensitive": true,
+      "required": true
+    },
+    "site_id": {
+      "type": "string",
+      "title": "Mindbody site ID",
+      "description": "From the same 1Password item",
+      "required": true
+    },
+    "client_id": {
+      "type": "string",
+      "title": "OAuth client ID",
+      "description": "From the same 1Password item",
+      "required": true
+    },
+    "client_secret": {
+      "type": "string",
+      "title": "OAuth client secret",
+      "description": "From the same 1Password item",
+      "sensitive": true,
+      "required": true
+    }
+  }
+}

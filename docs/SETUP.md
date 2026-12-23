@@ -2,6 +2,8 @@
 
 This guide will walk you through setting up the Mindbody MCP Server from scratch.
 
+Setting up a staff member's Mac, read-only, with their own Mindbody login? Use the Claude Desktop extension instead: [Install in Claude Desktop on a Mac](INSTALL_MAC.md).
+
 ## Prerequisites
 
 Before you begin, ensure you have:

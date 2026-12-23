@@ -1,0 +1,62 @@
+# Install in Claude Desktop on a Mac (read-only)
+
+This lets Claude Desktop look things up in Mindbody using your own Mindbody staff login. It can read, but it cannot book, cancel, sell or change anything.
+
+An administrator does [Part 1](#part-1-administrator). The person using the Mac does [Part 2](#part-2-on-your-mac), which needs no Terminal.
+
+## Part 1: administrator
+
+1. **Create a separate 1Password vault** holding one item with only these four values: the API key, the site ID, and the client ID and client secret of the production Web OAuth client for local use. Register that client's redirect as exactly `https://127.0.0.1:8787/callback`. Do not share the main production vault: it also holds the shared source login. A separate Mindbody API key for each person lets you withdraw one without affecting the others.
+2. **Share that vault** with the person, view only.
+3. **Build the extension** from a checkout of this repository, after `bun install`:
+
+   ```bash
+   bun run build:extension
+   ```
+
+   It writes `build/mindbody-read-only-<version>.mcpb`. The file holds no credentials.
+4. **Send the person** the `.mcpb` file and Part 2 of this page.
+
+**To send an update:** raise `version` in `package.json`, build again and send the new file.
+
+**When someone leaves:** deactivate their Mindbody staff login, deactivate their API key, and remove them from the vault. Signing out on the Mac only deletes the sign-in stored there. They have seen the OAuth client secret, so replace that client if you need to be certain; doing so signs out everyone who uses it.
+
+## Part 2: on your Mac
+
+You need Claude Desktop, 1Password, your Mindbody staff login, and the `.mcpb` file from your administrator.
+
+**1. Install.** Double-click the `.mcpb` file. Claude Desktop opens and shows "Mindbody (read-only)". Click **Install**. If double-clicking does nothing, open **Claude > Settings > Extensions** and drag the file into that window.
+
+**2. Fill in the form.** Claude Desktop asks for four values. Copy each one from the 1Password item your administrator shared: the API key, the site ID, the OAuth client ID and the OAuth client secret. Save, and check that the extension is switched on.
+
+**3. Sign in.** Start a new chat and say:
+
+> Sign me in to Mindbody.
+
+Allow the tool if Claude asks. Claude gives you a link. Open it and sign in with your own Mindbody staff login. The browser then shows an error such as "can't reach this page". **That is expected.** Click the address bar, copy the whole address and paste it into the same chat within 5 minutes. Claude should say the sign-in is complete.
+
+Never type your Mindbody password into the chat, and do not send the copied address to anyone else.
+
+**4. Check that it works.** Ask Claude:
+
+- "Use Mindbody to tell me which staff member I'm signed in as." It should name you.
+- "Find the Mindbody client called …", with a client you know.
+
+You do not need to start anything after this. Claude Desktop starts the extension itself, and the sign-in renews itself. If it ever lapses, Claude says so; sign in again as in step 3.
+
+### Later on
+
+- **Update:** double-click the new `.mcpb` file your administrator sends and install it over the old one.
+- **Sign out:** ask Claude to sign you out of Mindbody. This removes the sign-in from this Mac only, so tell your administrator if you are leaving or your Mac is lost.
+- **Remove it:** sign out first, then uninstall it in **Claude > Settings > Extensions**.
+
+### If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| Claude says no Mindbody sign-in is stored | Ask it to sign you in, as in step 3 |
+| The sign-in link is invalid or expired, or the address carries no sign-in result | Ask for a new link, and copy the whole address, including everything after `#` |
+| The Mindbody page shows an error before you can sign in | Check the client ID and site ID in the extension's settings against 1Password |
+| Sign-in works but lookups fail | Check the API key in the extension's settings against 1Password |
+| The extension will not start | Check that all four values are filled in, then quit Claude with **Cmd+Q** and reopen it |
+| Anything else | Tell your administrator what you asked and what Claude said. Extension logs are in `~/Library/Logs/Claude`; they can contain client details, so send them privately |
