@@ -1,4 +1,4 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { ErrorCode, McpError, type CallToolResult, type GetPromptRequest, type GetPromptResult } from '@modelcontextprotocol/sdk/types.js';
 import { COMPLETE_SIGN_IN_TOOL, LOCAL_CALLER, SIGN_OUT_TOOL, START_SIGN_IN_TOOL } from '../api/authMode.js';
 import type { OAuthSignIn } from '../api/oauthSignIn.js';
 import type { TokenStore } from '../api/tokenStore.js';
@@ -10,7 +10,7 @@ export const LOCAL_SIGN_IN_TOOLS = [
   {
     name: START_SIGN_IN_TOOL,
     description:
-      `Start signing the user in to Mindbody. Opens the sign-in page in the user's default browser and returns the same link: show it to the user as a clickable link, with the steps in the result. Do not open the link yourself or in a built-in browser. The user then pastes back a web address, which goes to ${COMPLETE_SIGN_IN_TOOL}. Use it when another tool says no Mindbody credential is stored, or when the user asks to sign in. Never ask the user for their Mindbody password.`,
+      `Start signing the user in to Mindbody. Opens the sign-in page in the user's default browser and returns the same link: show it to the user as a clickable link, with the steps in the result. Do not open the link yourself or in a built-in browser. This tool is the only way to sign in: signing in on a Mindbody website such as clients.mindbodyonline.com does not connect these tools, so never open one for this. The user then pastes back a web address, which goes to ${COMPLETE_SIGN_IN_TOOL}. Use it when another tool says no Mindbody credential is stored, or when the user asks to sign in. Never ask the user for their Mindbody password.`,
     inputSchema: { type: 'object' as const, properties: {} },
     annotations: LOCAL_STATE_ONLY,
   },
@@ -34,6 +34,28 @@ export const LOCAL_SIGN_IN_TOOLS = [
     annotations: LOCAL_STATE_ONLY,
   },
 ];
+
+export const SIGN_IN_PROMPT = {
+  name: 'signInToMindbody',
+  title: 'Sign in to Mindbody',
+  description: 'Open the Mindbody sign-in page in your default browser',
+};
+
+export function getSignInPrompt({ params }: GetPromptRequest): GetPromptResult {
+  if (params.name !== SIGN_IN_PROMPT.name) throw new McpError(ErrorCode.InvalidParams, `Unknown prompt: ${params.name}`);
+  return {
+    description: SIGN_IN_PROMPT.description,
+    messages: [
+      {
+        role: 'user',
+        content: {
+          type: 'text',
+          text: `Use the ${START_SIGN_IN_TOOL} tool to sign me in to Mindbody. Do not open a Mindbody website yourself.`,
+        },
+      },
+    ],
+  };
+}
 
 type LocalSignInHandler = (args: Record<string, unknown> | undefined) => Promise<CallToolResult>;
 
