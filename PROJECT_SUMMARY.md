@@ -33,7 +33,7 @@ mindbody-mcp/
 ├── .gitignore            # Git ignore rules
 ├── bunfig.toml          # Bun configuration
 ├── CHANGELOG.md         # Version history
-├── Claude.md            # AI assistant instructions
+├── AGENTS.md            # AI assistant instructions (Claude.md imports it)
 ├── CONTRIBUTING.md      # Contribution guidelines
 ├── LICENSE              # MIT license
 ├── package.json         # Project dependencies
@@ -94,7 +94,7 @@ bun run benchmark
 - Architecture documentation
 - Setup and quick start guides
 - Examples directory
-- Claude.md for AI analysis
+- AGENTS.md for AI agents, docs/TOOLS.md for the tool reference
 
 ✅ **Code Quality**
 - TypeScript (`strict` off; discriminated unions for result types)
