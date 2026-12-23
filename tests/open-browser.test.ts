@@ -34,3 +34,16 @@ describe.skipIf(process.platform === 'win32')('openInDefaultBrowser', () => {
     expect(await openInDefaultBrowser(LINK)).toBe(false);
   });
 });
+
+describe('openInDefaultBrowser on a platform with no known opener', () => {
+  const originalPlatform = process.platform;
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: originalPlatform });
+  });
+
+  it('reports false without starting a process', async () => {
+    Object.defineProperty(process, 'platform', { value: 'aix' });
+    expect(await openInDefaultBrowser(LINK)).toBe(false);
+  });
+});

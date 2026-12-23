@@ -86,7 +86,8 @@ describe('the Claude Desktop extension bundle under Node', () => {
       expect((await client.listPrompts()).prompts).toEqual([SIGN_IN_PROMPT]);
       const { messages } = await client.getPrompt({ name: SIGN_IN_PROMPT.name });
       expect(JSON.stringify(messages)).toContain(START_SIGN_IN_TOOL);
-      await expect(client.getPrompt({ name: 'other' })).rejects.toThrow('Unknown prompt: other');
+      const refusal = await client.getPrompt({ name: 'other' }).then(() => 'answered', (error: Error) => error.message);
+      expect(refusal).toContain('Unknown prompt: other');
     });
   }, 30_000);
 
