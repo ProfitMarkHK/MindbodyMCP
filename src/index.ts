@@ -3,6 +3,8 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
   CallToolRequestSchema,
+  GetPromptRequestSchema,
+  ListPromptsRequestSchema,
   ListToolsRequestSchema,
   type CallToolRequest,
   type CallToolResult,
@@ -17,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 dotenv.config();
 
 import { getTeacherScheduleTool } from './tools/teacherSchedule.js';
-import { LOCAL_SIGN_IN_TOOLS, localSignInHandlers } from './tools/localSignIn.js';
+import { getSignInPrompt, LOCAL_SIGN_IN_TOOLS, localSignInHandlers, SIGN_IN_PROMPT } from './tools/localSignIn.js';
 import { errorMessage } from './utils/errors.js';
 import {
   assertToolAllowed,
@@ -1699,6 +1701,7 @@ export const callToolHandler = async (request: CallToolRequest): Promise<CallToo
 type ToolCallScope = (work: () => Promise<CallToolResult>) => Promise<CallToolResult>;
 
 function createMcpServerForOneConnection(scopeToolCall?: ToolCallScope): Server {
+  const chatSignIn = isLocalOAuth(authSetup);
   const server = new Server(
     {
       name: process.env.MCP_SERVER_NAME || 'mindbody-mcp',
@@ -1707,6 +1710,7 @@ function createMcpServerForOneConnection(scopeToolCall?: ToolCallScope): Server 
     {
       capabilities: {
         tools: {},
+        ...(chatSignIn ? { prompts: {} } : {}),
       },
     }
   );
@@ -1716,6 +1720,10 @@ function createMcpServerForOneConnection(scopeToolCall?: ToolCallScope): Server 
     CallToolRequestSchema,
     scopeToolCall ? (request) => scopeToolCall(() => callToolHandler(request)) : callToolHandler
   );
+  if (chatSignIn) {
+    server.setRequestHandler(ListPromptsRequestSchema, () => ({ prompts: [SIGN_IN_PROMPT] }));
+    server.setRequestHandler(GetPromptRequestSchema, getSignInPrompt);
+  }
 
   return server;
 }

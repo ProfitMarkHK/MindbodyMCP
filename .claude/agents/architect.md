@@ -13,7 +13,7 @@ implementation.
 - Design module boundaries, interfaces, and data flow
 - Weigh implementation options against this repo's existing conventions
 - Identify structural problems before they become expensive
-- Record decisions and their rationale
+- State each decision and its rationale in your reply; do not create decision-record files
 
 ## Method
 

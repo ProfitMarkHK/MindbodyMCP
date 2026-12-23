@@ -111,7 +111,7 @@ the code with `scripts/oauth-probe.ts --code`.
 | `/connect/userinfo` | 200, the same site and role claims | |
 | `/connect/introspect` (no secret) | 401 | expected for a Native client |
 | `GET /site/sites`, Bearer + `Api-Key` + `SiteId: -99` | 200, `TotalResults` 2 | |
-| `GET /client/clients?limit=5` | 200, **`TotalResults` 4,478**, 5 rows | the OAuth token unlocks client data (AGENTS.md defect class 4) |
+| `GET /client/clients?limit=5` | 200, **`TotalResults` 4,478**, 5 rows | the OAuth token unlocks client data (defect class 4 in [`mindbody-spec-discrepancies.md`](mindbody-spec-discrepancies.md)) |
 | `GET /staff/staff?limit=5` | 200, `TotalResults` 141 | |
 
 `UniqueSubscriberClaim` has the form `MindbodyStaffLogin:<site>:<id>:<login name>`, so it carries the
@@ -146,7 +146,7 @@ unblock the OAuth flow.
 > The consumer "Sign In" on that page authorizes with `staff=False` and cannot sign a source
 > account in. Durable runbook:
 > [`SETUP.md`](SETUP.md) → Troubleshooting → Authentication Errors, and
-> [`AGENTS.md`](../AGENTS.md) → "Recovering a refused user token".
+> [`LOCAL_DEV.md`](LOCAL_DEV.md) → "Recovering a refused user token".
 
 Mindbody's own staff sign-in (revealed by that link) confirms the parameter shape used here:
 `client_id=Mindbody.Web.Clients`, `response_type=code id_token`, `response_mode=form_post`,
@@ -453,7 +453,7 @@ Readings:
   not protect client data from anyone who holds the API key and a client ID, and a hosted
   per-user design cannot rely on Mindbody to refuse those reads: the server must check the caller
   itself. Whether a narrower staff role sees less with its token is a separate question.
-- **The two empty 200s are the trap AGENTS.md defect class 4 describes.** `/client/clients` and
+- **The two empty 200s are the trap defect class 4 (`mindbody-spec-discrepancies.md`) describes.** `/client/clients` and
   `/appointment/staffappointments` answer 200 with `TotalResults` 0 to the key alone, while the
   token gets 4,490 and 568 rows.
 - **Four paths refuse the key alone outright:** waitlist entries (400

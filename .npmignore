@@ -18,10 +18,10 @@ benchmarks/
 *.sublime-*
 
 # Documentation
-docs/
+docs/*
 *.md
 !README.md
-!Claude.md
+!docs/TOOLS.md
 
 # Build files
 tsconfig.json

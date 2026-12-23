@@ -9,7 +9,7 @@ Read that file and follow it. It is the single source of truth for:
 - Key design decisions and conventions
 - How to add a new tool
 - Testing patterns and performance constraints
-- The SLM runtime memory, token-optimization, and bounded-loop protocols
+- The SLM runtime memory, read-cache, and bounded-loop protocols
 
 This file exists only so Copilot CLI discovers the instructions via its conventional
 path. Do not add content here — put it in `AGENTS.md` instead, so every agent

@@ -139,7 +139,7 @@ describe('authorize request', () => {
   });
 
   it('is documented as a hybrid flow whose id_token is verified before the code is exchanged', () => {
-    for (const doc of ['README.md', 'AGENTS.md', 'Claude.md']) {
+    for (const doc of ['README.md', 'docs/AUTH.md']) {
       const text = readFileSync(new URL(`../${doc}`, import.meta.url), 'utf8');
       expect(text).toContain(
         "A Mindbody Web client allows only the hybrid flow (`code id_token`, with a nonce); the id_token is verified (RS256 signature against Mindbody's JWKS, `iss`, `aud`, `exp`, `nonce` and `c_hash`) before the code is exchanged, and the S256 PKCE challenge and the single-use, caller-bound state also protect the flow."
