@@ -85,6 +85,9 @@ jobs:
         run: git config --global core.autocrlf input
 
       - uses: actions/checkout@v7
+        with:
+          # Review gate G1 reads the history of deleted files.
+          fetch-depth: 0
 
       - uses: oven-sh/setup-bun@v2
         with:
