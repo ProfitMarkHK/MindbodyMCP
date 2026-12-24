@@ -102,7 +102,7 @@
     "railway": "3.26.0",
     "rimraf": "^6.1.6",
     "tsx": "^4.23.16",
-    "typescript": "^5.6.3",
+    "typescript": "^7.1.2",
     "wrangler": "^4.176.0"
   },
   "engines": {
