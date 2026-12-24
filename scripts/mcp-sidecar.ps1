@@ -189,6 +189,18 @@ if ($stale.Count -gt 0) {
   )
 }
 
+# Hyper-V and WSL reserve port ranges that can cover the defaults and move between
+# reboots. A reserved port has no listener, and Bun reports it as "in use".
+foreach ($line in (& netsh.exe interface ipv4 show excludedportrange protocol=tcp)) {
+  if ($line -match '^\s*(\d+)\s+(\d+)\b' -and $Port -ge [int]$Matches[1] -and $Port -le [int]$Matches[2]) {
+    Fail @(
+      "Windows has reserved ports $($Matches[1])-$($Matches[2]), so port $Port cannot be used although nothing listens on it.",
+      'Pass -Port with a port outside the ranges listed by:',
+      '  netsh interface ipv4 show excludedportrange protocol=tcp'
+    )
+  }
+}
+
 if (-not (Test-Path $refs)) {
   Fail @(
     "Missing refs file: $refs",
