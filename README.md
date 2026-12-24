@@ -108,7 +108,7 @@ Mindbody takes and returns every date and time as the studio's local time with n
 Add to your Claude Desktop configuration:
 
 **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`  
-**Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
+**Windows**: open it with **Settings > Developer > Edit Config**; the folder depends on the install, see [docs/SETUP.md](docs/SETUP.md#find-configuration-file)
 
 ```json
 {
