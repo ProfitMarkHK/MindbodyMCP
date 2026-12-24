@@ -71,6 +71,9 @@ is a bug.
   `lsof` and `ps -o`; without them a healthy port is refused.
 - Port held but unhealthy → it refuses and points at `-Stop` / `--stop`, rather than
   launching into `EADDRINUSE`.
+- On Windows, Hyper-V and WSL reserve port ranges that can cover 3000 and 3001 and can
+  change at reboot. The sidecar then refuses before launch; pass `-Port` with a port outside
+  the ranges listed by `netsh interface ipv4 show excludedportrange protocol=tcp`.
 - Stop, and the idempotence check, treat a process as this profile's sidecar only when its
   command line is this profile's launcher (`scripts/mcp-launch.ts <profile>`) or server
   entry (`scripts/dev-sandbox.ts` for sandbox, `src/index.ts` for prod) with
