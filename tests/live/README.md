@@ -540,7 +540,7 @@ The tallies below this point are from the 2026-10-28 run (29 tests), kept for th
   The generic sandbox logins in Mindbody's API FAQ answer `403 DeniedAccess` instead,
   so they are not substitutes for the source user. The flow is scripted as
   `bun run mb:web-login` (`scripts/mb-web-login.ts`) so the credentials stay in the
-  `op run` child environment; see AGENTS.md, "Recovering a refused user token".
+  `op run` child environment; see docs/LOCAL_DEV.md, "Recovering a refused user token".
 - **The same refusal returned on 2026-12-11** (`403`, "Staff user was not found for this
   site") and cleared the same way — a plain staff sign-in, no password reset and no lockout
   message. This time the entrance was `clients.mindbodyonline.com/classic/home?studioid=-99`

@@ -37,7 +37,7 @@ bun install
 
 ### 4. Update Claude Desktop Config
 
-Edit `%APPDATA%\Claude\claude_desktop_config.json`:
+Edit `claude_desktop_config.json` (on Windows, open it with **Settings > Developer > Edit Config**; [paths](../SETUP.md#find-configuration-file)):
 
 ```json
 {

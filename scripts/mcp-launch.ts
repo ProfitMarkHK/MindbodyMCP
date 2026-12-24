@@ -123,7 +123,7 @@ export const CONFIRM_PROD_FLAG = "--confirm-prod";
 export { ALLOW_WRITES_FLAG, CONFIRM_PROD_WRITES_FLAG, READ_ONLY_FLAGS };
 
 export const LAUNCH_USAGE =
-  "usage: mcp-launch <sandbox|prod> [--read-only|--no-writes|--allow-writes --confirm-prod-writes] [--confirm-prod] [--run <dev script> [args…]]";
+  "usage: mcp-launch <sandbox|prod> [--read-only|--no-writes|--allow-writes --confirm-prod-writes] [--confirm-prod] [--run <dev script> [args…]] [--transport <stdio|sse|http> --port <number> --host <host>]";
 
 export interface DevRun {
   script: string;
@@ -139,6 +139,38 @@ export interface LaunchModeOptions {
 export interface LaunchArgs extends LaunchModeOptions {
   profile: Profile;
   run?: DevRun;
+  serverArgs?: string[];
+}
+
+export const SERVER_FLAG_NAMES: ReadonlySet<string> = new Set([
+  "--transport",
+  "-t",
+  "--port",
+  "-p",
+  "--host",
+  "--ssl-cert",
+  "--ssl-key",
+]);
+
+const TRANSPORT_VALUES: ReadonlySet<string> = new Set(["stdio", "sse", "http"]);
+
+function parseServerArgs(args: string[]): string[] {
+  const parsed: string[] = [];
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i];
+    const value = args[i + 1];
+    if (!SERVER_FLAG_NAMES.has(flag) || value === undefined || value.length === 0) {
+      throw new Error(LAUNCH_USAGE);
+    }
+    if ((flag === "--transport" || flag === "-t") && !TRANSPORT_VALUES.has(value.toLowerCase())) {
+      throw new Error(LAUNCH_USAGE);
+    }
+    if ((flag === "--port" || flag === "-p") && !/^\d+$/.test(value)) {
+      throw new Error(LAUNCH_USAGE);
+    }
+    parsed.push(flag, value);
+  }
+  return parsed;
 }
 
 export function parseLaunchArgs(argv: string[]): LaunchArgs {
@@ -166,10 +198,16 @@ export function parseLaunchArgs(argv: string[]): LaunchArgs {
     throw new Error(`${ALLOW_WRITES_FLAG} requires ${CONFIRM_PROD_WRITES_FLAG}`);
   }
   const confirmProd = rest[0] === CONFIRM_PROD_FLAG;
-  const [flag, script, ...args] = confirmProd ? rest.slice(1) : rest;
   const parsed: LaunchArgs = { profile: profile as Profile };
   if (readOnly) parsed.readOnly = true;
   if (allowWrites) parsed.allowWrites = true;
+  if (runIndex === -1) {
+    if (confirmProd) throw new Error(LAUNCH_USAGE);
+    const serverArgs = parseServerArgs(rest);
+    if (serverArgs.length > 0) parsed.serverArgs = serverArgs;
+    return parsed;
+  }
+  const [flag, script, ...args] = confirmProd ? rest.slice(1) : rest;
   if (flag === undefined) {
     if (confirmProd) throw new Error(LAUNCH_USAGE);
     return parsed;
@@ -206,11 +244,14 @@ export function buildLaunchPlan(
   values: Record<string, string>,
   home?: string,
   run?: DevRun,
-  readOnlyValue?: string
+  readOnlyValue?: string,
+  serverArgs: readonly string[] = []
 ): CommandSpec {
   return {
     command: process.execPath,
-    args: run ? ["run", run.script, ...run.args] : ["run", profileConfig(profile, home).entry],
+    args: run
+      ? ["run", run.script, ...run.args]
+      : ["run", profileConfig(profile, home).entry, ...serverArgs],
     env: {
       ...values,
       [SAT_ENV_VAR]: undefined,
@@ -225,7 +266,8 @@ export async function launch(
   profile: Profile,
   ctx: LaunchContext = defaultLaunchContext(),
   run?: DevRun,
-  modeOptions: LaunchModeOptions = {}
+  modeOptions: LaunchModeOptions = {},
+  serverArgs: readonly string[] = []
 ): Promise<number> {
   if (run && profile !== "sandbox" && !(run.confirmedProd && PROD_DEV_SCRIPTS.has(run.script))) {
     throw new Error(`--run on prod needs ${CONFIRM_PROD_FLAG}`);
@@ -234,13 +276,23 @@ export async function launch(
   const values = await resolveRefs(refs, await readSat(profile, ctx), ctx.runner);
   const readOnlyValue = readOnlyEnvForLaunch(profile, ctx.env, modeOptions);
   const runEnv = run ? devRunEnv(ctx.env, refs) : {};
-  return (await ctx.runner.run(buildLaunchPlan(profile, { ...values, ...runEnv }, ctx.home, run, readOnlyValue))).exitCode;
+  return (
+    await ctx.runner.run(
+      buildLaunchPlan(profile, { ...values, ...runEnv }, ctx.home, run, readOnlyValue, serverArgs)
+    )
+  ).exitCode;
 }
 
 if (import.meta.main) {
   try {
     const parsed = parseLaunchArgs(process.argv.slice(2));
-    process.exitCode = await launch(parsed.profile, defaultLaunchContext(), parsed.run, parsed);
+    process.exitCode = await launch(
+      parsed.profile,
+      defaultLaunchContext(),
+      parsed.run,
+      parsed,
+      parsed.serverArgs ?? []
+    );
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

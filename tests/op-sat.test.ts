@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { join } from "node:path";
 import {
+  MACOS_MAX_COMMAND_LENGTH,
   SAT_ENV_VAR,
   SERVICE_NAME,
   defaultRunner,
@@ -18,6 +19,7 @@ import {
 } from "../scripts/op-sat.js";
 
 const SAT = "ops_fake";
+const STORED: CommandResult = { exitCode: 0, stdout: "", stderr: "" };
 const logs: string[] = [];
 let logSpy: ReturnType<typeof spyOn> | undefined;
 let errorSpy: ReturnType<typeof spyOn> | undefined;
@@ -90,14 +92,26 @@ describe("storeCommandFor", () => {
       args: ["find-generic-password", "-a", "mindbody-prod", "-s", SERVICE_NAME, "-w"],
     });
     const install = storeCommandFor("install", "sandbox", context(), { input: SAT });
-    expect(install.command).toBe("swift");
-    expect(install.args[0]).toBe("-e");
-    expect(install.args).toContain(SERVICE_NAME);
-    expect(install.args).toContain("mindbody-sandbox");
-    expect(install.args).toContain("MindbodyMCP sandbox 1Password SAT");
-    expect(install.args.join(" ")).not.toContain(SAT);
-    expect(install.input).toBe(SAT);
-    expect(install.stdio).toBeUndefined();
+    expect(install).toEqual({
+      command: "security",
+      args: ["-i"],
+      input:
+        `delete-generic-password -a "mindbody-sandbox" -s "${SERVICE_NAME}"\n` +
+        `add-generic-password -a "mindbody-sandbox" -s "${SERVICE_NAME}" -l "MindbodyMCP sandbox 1Password SAT" -w "${SAT}"\n`,
+    });
+  });
+
+  it("escapes quotes and backslashes in the macOS install command", () => {
+    const install = storeCommandFor("install", "prod", context(), { input: '{"a":"b\\c"}' });
+    expect(install.input).toEndWith(' -w "{\\"a\\":\\"b\\\\c\\"}"\n');
+  });
+
+  it("refuses a macOS secret that security -i would split or truncate, without echoing it", () => {
+    const attempt = (input: string) => () => storeCommandFor("install", "prod", context(), { input });
+    expect(attempt("ops_one\nops_two")).toThrow(/^The macOS Keychain installer accepts only single-line printable ASCII secrets; nothing was stored$/);
+    expect(attempt("ops_\u00e9")).toThrow(/printable ASCII/);
+    expect(attempt("A".repeat(MACOS_MAX_COMMAND_LENGTH))).toThrow(/^The secret is too long for the macOS Keychain installer, which would truncate it; nothing was stored$/);
+    expect(attempt("A".repeat(3800))).not.toThrow();
   });
 
   it("uses DPAPI on Windows with the path in env and the SAT on stdin", () => {
@@ -148,43 +162,35 @@ describe("readSat and installSat", () => {
     await expect(readSat("prod", context({ runner: failed }))).rejects.toThrow(/Unable to read.*SAT/);
   });
 
-  it("pipes the SAT to install and never places it in argv", async () => {
-    const runner = recordingRunner();
+  it("pipes the SAT to install, never places it in argv, and reads it back", async () => {
+    const runner = recordingRunner([STORED, { exitCode: 0, stdout: SAT, stderr: "" }]);
     await installSat("prod", context({
       runner,
       platform: "win32",
       localAppData: "/fake/appdata",
       readStdin: async () => `${SAT}\r\n`,
     }));
+    expect(runner.calls).toHaveLength(2);
     expect(runner.calls[0].command).toBe("powershell.exe");
-    expect(runner.calls[0].input).toBe(SAT);
-    expect(runner.calls[0].args.join(" ")).not.toContain(SAT);
-  });
-
-  it("pipes the SAT to the macOS Security helper and never places it in argv", async () => {
-    const runner = recordingRunner();
-    await installSat("prod", context({
-      runner,
-      platform: "darwin",
-      readStdin: async () => `${SAT}\n`,
-    }));
-    expect(runner.calls).toHaveLength(1);
-    expect(runner.calls[0].command).toBe("swift");
     expect(runner.calls[0].input).toBe(SAT);
     expect(runner.calls[0].args.join(" ")).not.toContain(SAT);
   });
 
   it("stores long macOS SATs without truncating them (regression: security -w prompt capped at 128 chars)", async () => {
     const longSat = `ops_${"A".repeat(860)}`;
-    const runner = recordingRunner();
-    await installSat("sandbox", context({
-      runner,
-      platform: "darwin",
-      readStdin: async () => `${longSat}\n`,
-    }));
-    expect(runner.calls[0].input).toBe(longSat);
-    expect(runner.calls[0].input?.length).toBe(longSat.length);
-    expect(runner.calls[0].args.join(" ")).not.toContain(longSat);
+    const runner = recordingRunner([STORED, { exitCode: 0, stdout: `${longSat}\n`, stderr: "" }]);
+    await installSat("sandbox", context({ runner, readStdin: async () => `${longSat}\n` }));
+    expect(runner.calls[0].command).toBe("security");
+    expect(runner.calls[0].args).toEqual(["-i"]);
+    expect(runner.calls[0].input).toEndWith(` -w "${longSat}"\n`);
+  });
+
+  it("fails the install when the store refuses or returns a different token, without echoing either", async () => {
+    const refused = recordingRunner([{ exitCode: 1, stdout: "", stderr: `unknown command "${SAT}"` }]);
+    await expect(installSat("prod", context({ runner: refused }))).rejects.toThrow(/^Unable to store the 1Password service account token \(SAT\) for prod in the OS store$/);
+    expect(refused.calls).toHaveLength(1);
+    const truncated = recordingRunner([STORED, { exitCode: 0, stdout: "ops_f", stderr: "" }]);
+    await expect(installSat("prod", context({ runner: truncated }))).rejects.toThrow(/^The 1Password service account token \(SAT\) for prod did not read back as entered; install it again$/);
   });
 
 });
@@ -265,13 +271,13 @@ describe("doctor and CLI", () => {
   });
 
   it("rejects bad CLI arguments and returns 0 for a valid install", async () => {
-    const runner = recordingRunner();
+    const runner = recordingRunner([STORED, { exitCode: 0, stdout: SAT, stderr: "" }]);
     captureLogs();
     errorSpy = spyOn(console, "error").mockImplementation(() => {});
     const ctx = context({ runner, platform: "win32" });
     expect(await main([], ctx)).toBe(2);
     expect(await main(["read", "staging"], ctx)).toBe(2);
     expect(await main(["install", "prod"], ctx)).toBe(0);
-    expect(runner.calls).toHaveLength(1);
+    expect(runner.calls).toHaveLength(2);
   });
 });

@@ -1477,6 +1477,7 @@ describe("getStaffAppointmentsTool — maps the spec's Appointment model (C-1)",
           duration: 60,
           confirmed: true,
           firstAppointment: false,
+          clientServiceId: 100234199,
           resources: [{ id: 7, name: "Mat" }],
         },
       ],
@@ -1509,6 +1510,17 @@ describe("getStaffAppointmentsTool — maps the spec's Appointment model (C-1)",
       Limit: 200,
       Offset: 0,
     });
+  });
+
+  it("leaves clientServiceId undefined when no client service pays for the appointment", async () => {
+    const unpaid = [0, null, undefined].map((clientServiceId, index) => ({
+      ...APPOINTMENT_ROW_WITH_ONLY_SPEC_KEYS_NO_CLIENT_SESSIONTYPE_LOCATION_OR_CONFIRMED,
+      Id: 9100 + index,
+      ClientServiceId: clientServiceId,
+    }));
+    const client = new RecordingValidatingClient(appointmentsFixture(unpaid));
+    const result = await getStaffAppointmentsTool([42], undefined, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.startDate, EXPLICIT_WINDOW_SO_NO_SITE_LOOKUP.endDate, undefined, undefined, client, client.cache);
+    expect(result.appointments.map((appointment) => appointment.clientServiceId)).toEqual([undefined, undefined, undefined]);
   });
 
   it("derives `confirmed` from Status; there is no Confirmed flag to read", async () => {

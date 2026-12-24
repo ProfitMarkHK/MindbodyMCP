@@ -26,7 +26,7 @@ This will attempt to fetch Alexia Bauer's schedule. If successful, you'll see he
 
 ## 4. Configure Claude Desktop
 
-Edit your Claude Desktop config — **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`, **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`:
+Edit your Claude Desktop config — **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`, **Windows**: open it with **Settings > Developer > Edit Config**, because the folder depends on the install ([paths](SETUP.md#find-configuration-file)):
 
 ```json
 {

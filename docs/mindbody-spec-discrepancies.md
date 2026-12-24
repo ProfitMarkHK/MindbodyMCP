@@ -534,7 +534,7 @@ behaviour is reachable only by a client that sends the API key alone.
 
 **Implication for this repo.** Any empty result from the client domain is
 unproven until the token state is confirmed. This is now defect class 4 in
-`AGENTS.md` ("Spec Conformance"). `GET /client/clientcompleteinfo` was probed
+"Classes of defect to watch for" below. `GET /client/clientcompleteinfo` was probed
 both ways on 2026-10-27: it returns **full data with the API key alone**
 (collections identical to the token-authenticated call), so it does not degrade
 — but that is the exception being verified, not the assumption.
@@ -637,3 +637,46 @@ else — `EndDate`, `useActivateDate`, the cross-regional trio, `Limit`/`Offset`
 | E-7 | `POST /appointment/updateappointment` with `Execute: cancel` + `Test: true` (`cancelAppointments test: true`) | **RESOLVED 2026-11-27.** On `-99` Mindbody accepted the dry run of a Booked appointment; status, times and staff were unchanged on re-read. A later real cancel removed it from the same lookup (D-4), so a saved dry run would have shown. |
 
 Also not probed, by design: `POST /class/substituteclassteacher` (no Test flag), and any call without `Test: true` on an endpoint that writes. `POST /appointment/addappointment` was not probed by this audit; the opt-in live tier covers it, including its `Test` behaviour (E-6).
+
+## Classes of defect to watch for
+
+Four classes of defect have been found here, and all four are worth
+watching for:
+
+1. **Phantom response fields.** A field that exists in neither the spec nor the
+   API always renders empty. Resolve it through one of the three cached
+   catalogues (`/site/locations`, `/staff/staff`, `/site/sessiontypes` — see
+   `src/tools/lookups.ts`), or drop it and say so in the tool's documentation. A
+   field that renders as `''` or `"Unknown"` without an explanation is a defect.
+2. **Undocumented request parameters.** Unknown query parameters are **ignored
+   silently** by the v6 API, so a wrong name degrades to a full-table read with
+   an HTTP 200 rather than an error. One is worse than that: `SessionTypeIds` on
+   `GET /site/resources` returns HTTP 500. `tests/spec-validating-client.ts`
+   fails any parameter the spec does not define, which is the cheapest guard.
+3. **Type lies.** A field can have the right name and the wrong type, which is
+   worse than a missing field because it produces a plausible-looking wrong
+   value. `Service.Priority` is the string `"High"|"Medium"|"Low"`, not a
+   number; `Service.TaxIncluded` and `Product.TaxIncluded` are money amounts,
+   not booleans. Check `type` in the spec, not just the property list.
+4. **Silent auth degradation.** The spec marks the `authorization` header
+   (`A staff user authorization token`) as optional on every endpoint, but some
+   client-data reads **silently return empty collections with HTTP 200 when no
+   staff usertoken is presented** — they do not answer 401/403. Verified on the
+   sandbox (2026-10-26/27): `GET /client/clients` with the API key alone returns
+   `{Clients: [], PaginationResponse: {TotalResults: 0}}`; the same call with a
+   Bearer usertoken returns 4,465 clients. `GET /client/clientcompleteinfo`
+   returns full data with the API key alone, so the degradation is
+   endpoint-specific and cannot be assumed either way. That degradation is a
+   property of the **raw API**, and this server refuses to trigger it: every
+   request takes its headers from `mindbodyAuth.getAuthHeaders()`
+   (`src/api/client.ts`), which awaits `getUserToken()` and throws
+   `MindbodyAuthError` when the source credentials are unset or
+   `POST /usertoken/issue` refuses. `MindbodyAuthError` is marked `isAuthError`
+   and is never retried, so no request reaches Mindbody with the API key alone.
+   A missing or refused token therefore surfaces as a **failed tool call** naming
+   the status and Mindbody's own message, never as an empty collection — there
+   is no silent fallback and no stderr line to look for.
+   `tests/auth-fail-closed.test.ts` holds that line. **Rule for any probe or investigation: acquire and present
+   a staff usertoken (or confirm one was attached) before reading an empty
+   collection as evidence of absence.** An empty 200 is proof of nothing until
+   the token state is known.

@@ -19,6 +19,7 @@ import { runLocalSignIn, runLocalSignOut } from '../src/api/localSignIn.js';
 import { SIGN_IN_STATE_TTL_MS } from '../src/api/oauthSignIn.js';
 import { LOCAL_OAUTH_ENV, REMOTE_OAUTH_ENV } from './support/auth-setup.js';
 import { buildStubEnv, MindbodyStub } from './support/mindbody-stub.js';
+import { removeOnceReleased } from './support/remove-once-released.js';
 import {
   CLIENT_ID,
   SITE,
@@ -357,7 +358,7 @@ describe('a local + oauth server', () => {
 
   afterEach(async () => {
     await stub.close();
-    rmSync(scratch, { recursive: true, force: true });
+    await removeOnceReleased(scratch);
   });
 
   async function exercise(client: Client): Promise<void> {

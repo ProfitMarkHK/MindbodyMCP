@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { sandboxEnv } from "../scripts/dev-sandbox.js";
 import { STUB_FIXTURES } from "./support/mindbody-stub.js";
 
@@ -7,6 +10,22 @@ const CREDENTIALS = {
   MINDBODY_SOURCE_NAME: STUB_FIXTURES.sourceName,
   MINDBODY_SOURCE_PASSWORD: STUB_FIXTURES.sourcePassword,
 };
+
+describe("the sandbox launcher", () => {
+  it("starts a server that answers an MCP client over stdio", async () => {
+    const client = new Client({ name: "dev-sandbox-test", version: "0.0.0" });
+    const launcher = join(import.meta.dir, "..", "scripts", "dev-sandbox.ts");
+    try {
+      await client.connect(
+        new StdioClientTransport({ command: process.execPath, args: ["run", launcher], env: CREDENTIALS, stderr: "pipe" }),
+        { timeout: 15_000 },
+      );
+      expect((await client.listTools()).tools.length).toBeGreaterThan(0);
+    } finally {
+      await client.close();
+    }
+  }, 20_000);
+});
 
 describe("sandboxEnv", () => {
   it("maps the credentials and pins the site to the sandbox", () => {

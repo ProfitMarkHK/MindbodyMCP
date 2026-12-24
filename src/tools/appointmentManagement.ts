@@ -68,6 +68,7 @@ export async function getStaffAppointmentsTool(
     duration: number;
     confirmed: boolean;
     firstAppointment: boolean;
+    clientServiceId?: number;
     resources?: Array<{ id: number; name: string }>;
   }>;
   totalAppointments: number;
@@ -110,6 +111,7 @@ export async function getStaffAppointmentsTool(
     duration: apt.Duration,
     confirmed: apt.Status === 'Confirmed',
     firstAppointment: apt.FirstAppointment,
+    clientServiceId: apt.ClientServiceId || undefined,
     resources: apt.Resources?.map((r: any) => ({ id: r.Id, name: r.Name })),
   }));
 

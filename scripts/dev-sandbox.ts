@@ -32,5 +32,6 @@ export function sandboxEnv(source: Record<string, string | undefined>): Record<s
 
 if (import.meta.main) {
   Object.assign(process.env, sandboxEnv(process.env));
-  await import('../src/index.ts');
+  const { startServer } = await import('../src/index.js');
+  await startServer();
 }

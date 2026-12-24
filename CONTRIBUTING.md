@@ -211,7 +211,7 @@ Update `src/index.ts`:
 ### 5. Document Your Tool
 
 - Update `README.md` with tool description
-- Update `Claude.md` with usage examples
+- Update `docs/TOOLS.md` with parameters, guards and return shape
 - No JSDoc or other comments: let names, types and tests carry intent
 
 ## 🧪 Testing
@@ -234,7 +234,7 @@ Test with Claude Desktop:
 
 ## 📤 Pull Request Process
 
-1. **Update Documentation** - Ensure README.md and Claude.md reflect your changes
+1. **Update Documentation** - Ensure README.md and docs/TOOLS.md reflect your changes
 2. **Add Tests** - Include tests that demonstrate your fix or feature works
 3. **Follow Style** - Ensure your code follows the project style
 4. **Write Clear Commit Messages** - Use the present tense ("Add feature" not "Added feature")

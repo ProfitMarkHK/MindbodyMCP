@@ -146,7 +146,12 @@ op run -- bun run test:tool
 
 ### Find Configuration File
 
-**Windows:**
+**Windows:** open the file with **Settings > Developer > Edit Config**, so you edit the one the app reads. The folder depends on the install. An app installed as a Windows package (under `C:\Program Files\WindowsApps`) can keep it here:
+```
+%LOCALAPPDATA%\Claude-Data\<package family name>\claude_desktop_config.json
+```
+
+Other installs use:
 ```
 %APPDATA%\Claude\claude_desktop_config.json
 ```
@@ -309,10 +314,11 @@ In Claude Desktop:
 
 ### MCP Server Not Showing in Claude
 
-1. **Check JSON syntax**
+A server that is in the config but fails to connect contributes no tools, so it is missing from the tools menu. Check that it starts, not only that its entry exists.
+
+1. **Check JSON syntax**, using the path from [Find Configuration File](#find-configuration-file)
    ```bash
-   # Validate your config file
-   python -m json.tool "%APPDATA%\Claude\claude_desktop_config.json"
+   python -m json.tool "<path to claude_desktop_config.json>"
    ```
 
 2. **Verify paths**
@@ -320,7 +326,7 @@ In Claude Desktop:
    - Check file exists at that location
 
 3. **Check logs**
-   - Windows: `%APPDATA%\Claude\logs\`
+   - Windows: `%LOCALAPPDATA%\Claude\logs\` for a Windows package install, otherwise `%APPDATA%\Claude\logs\`. Each server has its own `mcp-server-<name>.log`
    - macOS: `~/Library/Logs/Claude/`
 
 ### Authentication Errors
