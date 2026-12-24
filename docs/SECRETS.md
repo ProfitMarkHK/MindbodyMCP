@@ -135,8 +135,15 @@ path for either profile. A missing file stops the launch with an error that
 names the expected path and the override; nothing is read from the repo.
 
 `scripts/mcp-sidecar.sh` reads the same files, so a sidecar started from any
-worktree uses this one copy. A new worktree needs no copy of them: see
-`scripts/worktree-setup.sh` for the other local files it takes from the main checkout.
+worktree uses this one copy. Both sidecars start the launcher with server flags
+appended:
+`bun run scripts/mcp-launch.ts <profile> --transport http --port <port> --host 127.0.0.1`.
+They set `MINDBODY_OP_REF_FILE` to the profile's refs file and
+`MCP_ALLOW_UNAUTHENTICATED=true` for loopback use. The SAT is still read from the OS
+store and removed from the server's environment; the server flags are appended after
+the entry and never enter the environment. A new worktree needs no copy of the refs
+files: see `scripts/worktree-setup.sh` for the other local files it takes from the
+main checkout.
 
 ## MCP client configuration
 

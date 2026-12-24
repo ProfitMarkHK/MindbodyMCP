@@ -12,17 +12,19 @@ READINESS_TIMEOUT_SECONDS=90
 
 usage() {
   cat <<'EOF'
-Start a loopback Streamable HTTP MCP sidecar, resolving credentials from 1Password.
+Start a loopback Streamable HTTP MCP sidecar through the SAT-backed launcher.
 Manual use only: nothing runs at login. macOS and Linux.
 
-Runs: op run --env-file <refs> -- bun --watch run <entry> \
-        --transport http --port <port> --host 127.0.0.1
-  <entry>  scripts/dev-sandbox.ts for sandbox (site pinned to -99), src/index.ts for prod
+Runs: bun run scripts/mcp-launch.ts <profile> --transport http \
+        --port <port> --host 127.0.0.1
+  The launcher reads the profile's SAT from the OS credential store, resolves the
+  op:// refs with one short-lived `op inject`, and starts the server with the SAT
+  stripped from its environment. For sandbox the entry is scripts/dev-sandbox.ts
+  (site pinned to -99); for prod it is src/index.ts.
   <refs>   ~/.config/mindbody/<profile>.env, op:// pointers only (MINDBODY_OP_REF_FILE
            overrides it)
 
---background assumes the 1Password app integration, so the unlock prompt is a GUI
-dialog. If your CLI falls back to a console password prompt, run in the foreground.
+Foreground is the default so server errors are visible; --background needs no prompt.
 
 Options:
   -p, --profile sandbox|prod   Credential profile (default: sandbox)
@@ -64,9 +66,11 @@ default_port_for_profile() {
   case "$1" in prod) echo "3001" ;; *) echo "3000" ;; esac
 }
 
+LAUNCHER="$ROOT/scripts/mcp-launch.ts"
+LAUNCHER_REL="scripts/mcp-launch.ts"
 case "$PROFILE" in
-  sandbox) ENTRY="$ROOT/scripts/dev-sandbox.ts" ;;
-  prod)    ENTRY="$ROOT/src/index.ts" ;;
+  sandbox) ENTRY="$ROOT/scripts/dev-sandbox.ts"; ENTRY_REL="scripts/dev-sandbox.ts" ;;
+  prod)    ENTRY="$ROOT/src/index.ts";           ENTRY_REL="src/index.ts" ;;
   *) echo "Invalid --profile '$PROFILE' (expected sandbox or prod)" >&2; exit 2 ;;
 esac
 REFS="${MINDBODY_OP_REF_FILE:-$HOME/.config/mindbody/$PROFILE.env}"
@@ -103,11 +107,22 @@ kill_tree() {
   kill "$pid" 2>/dev/null || return 0
 }
 
+# A process is ours to stop only when its command line is this profile's launcher or
+# server entry with --transport http on this port. A pid file is not proof: pids are
+# reused, so a stale file can name an unrelated process.
 is_this_profiles_sidecar_by_command_line() {
   local args
   args="$(ps -o args= -p "$1" 2>/dev/null)" || args=""
   case "$args" in
-    *"$ENTRY"*"--transport http"*) return 0 ;;
+    *"--transport http"*"--port $PORT "*)
+      # The launcher is invoked by absolute path; the server child gets the repo-relative
+      # entry from buildLaunchPlan, so both spellings are ours.
+      case "$args" in
+        *"$LAUNCHER"*" $PROFILE "*|*"$LAUNCHER_REL"*" $PROFILE "*) return 0 ;;
+        *"$ENTRY"*|*"$ENTRY_REL"*) return 0 ;;
+        *) return 1 ;;
+      esac
+      ;;
     *) return 1 ;;
   esac
 }
@@ -196,29 +211,30 @@ if [ "$PROFILE" = "prod" ]; then
   printf '\033[33mPROFILE: prod - this connects to the LIVE Mindbody site.\033[0m\n'
 fi
 
+export MINDBODY_OP_REF_FILE="$REFS"
 export MCP_ALLOW_UNAUTHENTICATED=true
 
-OP_ARGS=(
-  run --env-file "$REFS" --
-  bun --watch run "$ENTRY" --transport http --port "$PORT" --host 127.0.0.1
+LAUNCH_ARGS=(
+  run "$LAUNCHER" "$PROFILE" --transport http --port "$PORT" --host 127.0.0.1
 )
 
 if [ "$BACKGROUND" != "true" ]; then
-  echo "Starting sidecar (foreground). Unlock 1Password when prompted."
+  echo "Starting sidecar (foreground). The launcher reads the $PROFILE SAT from the OS store."
   echo "  MCP:    $MCP_URL"
   echo "  health: $HEALTH_URL"
   echo "  stop:   Ctrl-C, or $STOP_CMD"
   echo
-  exec op "${OP_ARGS[@]}"
+  exec bun "${LAUNCH_ARGS[@]}"
 fi
 
-echo "Starting sidecar in the background. Unlock 1Password when prompted."
+echo "Starting sidecar in the background. The launcher reads the $PROFILE SAT from the OS store."
 
-nohup op "${OP_ARGS[@]}" >>"$LOG_OUT" 2>>"$LOG_ERR" &
+nohup bun "${LAUNCH_ARGS[@]}" >>"$LOG_OUT" 2>>"$LOG_ERR" &
 PID=$!
 echo "$PID" >"$PID_FILE"
 if ! disown "$PID" 2>/dev/null; then :; fi
 
+# 90s covers the SAT read, one `op inject`, and server startup.
 elapsed=0
 while [ "$elapsed" -lt "$READINESS_TIMEOUT_SECONDS" ]; do
   if healthy; then break; fi

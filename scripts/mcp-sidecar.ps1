@@ -1,20 +1,21 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  Start a loopback Streamable HTTP MCP sidecar, resolving credentials from 1Password
-  at launch.
+  Start a loopback Streamable HTTP MCP sidecar through the SAT-backed launcher.
 
 .DESCRIPTION
   Runs:
-    op run --env-file <refs> -- bun --watch run <entry> --transport http \
+    bun run scripts/mcp-launch.ts <profile> --transport http \
         --port <port> --host 127.0.0.1
 
-  <entry> is scripts/dev-sandbox.ts for sandbox, which pins the site to -99 and refuses a
-  conflicting MINDBODY_SITE_ID; and src/index.ts for prod.
+  The launcher reads the profile's SAT from the OS credential store, resolves the
+  `op://` refs with one short-lived `op inject`, and starts the server itself with
+  the SAT stripped from its environment. For sandbox the launcher's entry is
+  scripts/dev-sandbox.ts, which pins the site to -99 and refuses a conflicting
+  MINDBODY_SITE_ID; for prod it is src/index.ts.
 
-  Manual use only. Nothing here runs at logon, by design: the 1Password unlock
-  prompt needs a human, and the sidecar only needs to exist while you are working
-  against Mindbody.
+  Manual use only. Nothing here runs at logon, by design: the sidecar only needs to
+  exist while you are working against Mindbody.
 
   The refs file holds `op://` pointers only, never secret values. It is
   ~/.config/mindbody/<profile>.env, or MINDBODY_OP_REF_FILE when set.
@@ -24,9 +25,8 @@
   with nothing on screen to explain it. Starting it here moves the failure into a
   terminal you can see, and decouples the secret-holding process from the client.
 
-  Background mode assumes the 1Password desktop app integration is enabled, so the
-  unlock prompt is a GUI dialog. If your CLI falls back to a console password
-  prompt, that prompt would be invisible: use the default foreground mode instead.
+  Background mode needs no prompt: the launcher reads the SAT from the OS
+  credential store. Foreground remains the default so server errors are visible.
 
 .PARAMETER Profile
   sandbox (default) or prod. prod connects to the LIVE Mindbody site.
@@ -39,8 +39,8 @@
   Ctrl-C stops it.
 
 .PARAMETER Stop
-  Terminate a running sidecar. Kills the whole process tree, because `bun --watch`
-  will otherwise respawn a listener you just killed.
+  Terminate a running sidecar. Kills the whole process tree, because the launcher
+  has the real listener as a child.
 
 .EXAMPLE
   ./scripts/mcp-sidecar.ps1
@@ -65,7 +65,15 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $root) { $root = (Get-Location).Path }
 $profileName = if ($Profile -eq 'prod') { 'prod' } else { 'sandbox' }
-$entry = if ($Profile -eq 'prod') { Join-Path $root 'src\index.ts' } else { Join-Path $root 'scripts\dev-sandbox.ts' }
+$launcher = Join-Path $root 'scripts\mcp-launch.ts'
+$launcherRel = 'scripts/mcp-launch.ts'
+if ($Profile -eq 'prod') {
+  $entry = Join-Path $root 'src\index.ts'
+  $entryRel = 'src/index.ts'
+} else {
+  $entry = Join-Path $root 'scripts\dev-sandbox.ts'
+  $entryRel = 'scripts/dev-sandbox.ts'
+}
 $userHome = if ($env:HOME) { $env:HOME } else { $env:USERPROFILE }
 $refs = if ($env:MINDBODY_OP_REF_FILE) {
   $env:MINDBODY_OP_REF_FILE
@@ -107,16 +115,29 @@ function Get-PortOwners {
 }
 
 function Test-IsThisProfilesSidecarByCommandLine {
+  # A process is ours to stop only when its command line is this profile's launcher or
+  # server entry with --transport http on this port. A pid file is not proof: pids are
+  # reused, so a stale file can name an unrelated process.
   param([int]$ProcessId)
   $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
   if (-not $proc -or -not $proc.CommandLine) { return $false }
   $line = $proc.CommandLine
-  return ($line.IndexOf($entry, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
-          $line.IndexOf('--transport http', [StringComparison]::OrdinalIgnoreCase) -ge 0)
+  $transport = [regex]::IsMatch($line, '(?i)(^|\s)--transport\s+http(\s|$)')
+  $port = [regex]::IsMatch($line, "(?i)(^|\s)--port\s+$Port(\s|$)")
+  if (-not ($transport -and $port)) { return $false }
+  # The launcher is invoked by absolute path; the server child gets the repo-relative
+  # entry from buildLaunchPlan, so both spellings are ours.
+  $isLauncher = ($line.IndexOf($launcher, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+                 $line.IndexOf($launcherRel, [StringComparison]::OrdinalIgnoreCase) -ge 0) -and
+                [regex]::IsMatch($line, "(?i)(^|\s)$([regex]::Escape($Profile))(\s|$)")
+  $isServer = $line.IndexOf($entry, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+              $line.IndexOf($entryRel, [StringComparison]::OrdinalIgnoreCase) -ge 0
+  return ($isLauncher -or $isServer)
 }
 
 function Stop-Tree {
   param([int]$ProcessId)
+  # /T is required: the launcher has the real listener as a child.
   & taskkill.exe /T /F /PID $ProcessId 2>&1 | Out-Null
 }
 
@@ -190,39 +211,48 @@ if ($Profile -eq 'prod') {
   Write-Host "PROFILE: prod - this connects to the LIVE Mindbody site." -ForegroundColor Yellow
 }
 
+# A script shares its caller's environment, so both variables are put back after
+# launch. Left set, a later HTTP server in the same session would start
+# unauthenticated or read the wrong refs file.
 $allowUnauthenticatedBeforeLaunch = $env:MCP_ALLOW_UNAUTHENTICATED
+$refsFileBeforeLaunch = $env:MINDBODY_OP_REF_FILE
 
-$argLine = 'run --env-file "{0}" -- bun --watch run "{1}" --transport http --port {2} --host 127.0.0.1' -f `
-  $refs, $entry, $Port
+$argLine = 'run "{0}" {1} --transport http --port {2} --host 127.0.0.1' -f `
+  $launcher, $Profile, $Port
 
 if (-not $Background) {
-  Write-Host "Starting sidecar (foreground). Unlock 1Password when prompted."
+  Write-Host "Starting sidecar (foreground). The launcher reads the $Profile SAT from the OS store."
   Write-Host "  MCP:    $mcpUrl"
   Write-Host "  health: $healthUrl"
   Write-Host "  stop:   Ctrl-C, or $stopCmd"
   Write-Host ''
   try {
+    $env:MINDBODY_OP_REF_FILE = $refs
     $env:MCP_ALLOW_UNAUTHENTICATED = 'true'
-    & op run --env-file $refs -- bun --watch run $entry --transport http --port $Port --host 127.0.0.1
+    & bun run $launcher $Profile --transport http --port $Port --host 127.0.0.1
     $code = $LASTEXITCODE
   } finally {
+    $env:MINDBODY_OP_REF_FILE = $refsFileBeforeLaunch
     $env:MCP_ALLOW_UNAUTHENTICATED = $allowUnauthenticatedBeforeLaunch
   }
   exit $code
 }
 
-Write-Host "Starting sidecar in the background. Unlock 1Password when prompted."
+Write-Host "Starting sidecar in the background. The launcher reads the $Profile SAT from the OS store."
 
 try {
+  $env:MINDBODY_OP_REF_FILE = $refs
   $env:MCP_ALLOW_UNAUTHENTICATED = 'true'
-  $proc = Start-Process -FilePath 'op' -ArgumentList $argLine -WorkingDirectory $root -PassThru `
+  $proc = Start-Process -FilePath 'bun' -ArgumentList $argLine -WorkingDirectory $root -PassThru `
     -WindowStyle Hidden -RedirectStandardOutput $logOut -RedirectStandardError $logErr
 } finally {
+  $env:MINDBODY_OP_REF_FILE = $refsFileBeforeLaunch
   $env:MCP_ALLOW_UNAUTHENTICATED = $allowUnauthenticatedBeforeLaunch
 }
 
 $proc.Id | Set-Content -Path $pidFile -Encoding ascii
 
+# 90s covers the SAT read, one `op inject`, and server startup.
 $deadline = (Get-Date).AddSeconds($readinessTimeoutSeconds)
 $healthy = $false
 while ((Get-Date) -lt $deadline) {

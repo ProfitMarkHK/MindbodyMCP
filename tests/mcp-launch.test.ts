@@ -266,6 +266,66 @@ describe("op inject and the server plan", () => {
     expect(plan.cwd).toBe(REPO_ROOT);
     expect(buildLaunchPlan("prod", {}).args).toEqual(["run", "src/index.ts"]);
   });
+
+  it("appends server flags after the entry without putting them in the environment", () => {
+    const plan = buildLaunchPlan(
+      "prod",
+      { MINDBODY_API_KEY: "k" },
+      "/home/tester",
+      undefined,
+      undefined,
+      ["--transport", "http", "--port", "3001", "--host", "127.0.0.1"]
+    );
+    expect(plan.args).toEqual([
+      "run",
+      "src/index.ts",
+      "--transport",
+      "http",
+      "--port",
+      "3001",
+      "--host",
+      "127.0.0.1",
+    ]);
+    expect(plan.env).toEqual({ MINDBODY_API_KEY: "k", [SAT_ENV_VAR]: undefined });
+  });
+});
+
+describe("server flags", () => {
+  it("parses server flags after the profile, separately from the mode flags", () => {
+    expect(parseLaunchArgs(["prod", "--transport", "http", "--port", "3001", "--host", "127.0.0.1"])).toEqual({
+      profile: "prod",
+      serverArgs: ["--transport", "http", "--port", "3001", "--host", "127.0.0.1"],
+    });
+    expect(
+      parseLaunchArgs([
+        "prod",
+        "--allow-writes",
+        "--confirm-prod-writes",
+        "-t",
+        "http",
+        "-p",
+        "3001",
+        "--host",
+        "127.0.0.1",
+      ])
+    ).toEqual({
+      profile: "prod",
+      allowWrites: true,
+      serverArgs: ["-t", "http", "-p", "3001", "--host", "127.0.0.1"],
+    });
+    expect(parseLaunchArgs(["sandbox", "--port", "3000"]).serverArgs).toEqual(["--port", "3000"]);
+  });
+
+  it("refuses unknown, incomplete or malformed server flags, and mixing them with --run", () => {
+    expect(() => parseLaunchArgs(["sandbox", "--verbose"])).toThrow(/usage/);
+    expect(() => parseLaunchArgs(["sandbox", "--port"])).toThrow(/usage/);
+    expect(() => parseLaunchArgs(["sandbox", "--port", "abc"])).toThrow(/usage/);
+    expect(() => parseLaunchArgs(["sandbox", "--transport", "carrier-pigeon"])).toThrow(/usage/);
+    expect(() => parseLaunchArgs(["sandbox", "--transport", "http", "--run", "scripts/oauth-probe.ts"])).toThrow(
+      /usage/
+    );
+    expect(() => parseLaunchArgs(["sandbox", "--host"])).toThrow(/usage/);
+  });
 });
 
 describe("--run dev scripts", () => {
@@ -403,6 +463,37 @@ describe("launch", () => {
       expect(runner.calls.map((spec) => spec.command)).toEqual(["security", "op", process.execPath]);
       expect(runner.calls[2].args).toEqual(["run", "src/index.ts"]);
       expect(runner.calls[2].env?.MCP_READ_ONLY).toBe("true");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("passes server flags through to the server process, never into the environment", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-launch-args-"));
+    try {
+      writeRefFile(home, "prod", SANDBOX_REFS);
+      const runner = recordingRunner([
+        { exitCode: 0, stdout: `${SAT}\n`, stderr: "" },
+        { exitCode: 0, stdout: SANDBOX_VALUES, stderr: "" },
+      ]);
+      const parsed = parseLaunchArgs(["prod", "--transport", "http", "--port", "3001", "--host", "127.0.0.1"]);
+      expect(
+        await launch(parsed.profile, context(home, { runner }), parsed.run, parsed, parsed.serverArgs)
+      ).toBe(0);
+      const child = runner.calls[2];
+      expect(child.args).toEqual([
+        "run",
+        "src/index.ts",
+        "--transport",
+        "http",
+        "--port",
+        "3001",
+        "--host",
+        "127.0.0.1",
+      ]);
+      expect(child.env?.[SAT_ENV_VAR]).toBeUndefined();
+      expect(child.env?.MCP_READ_ONLY).toBe("true");
+      expect(Object.keys(child.env ?? {})).not.toContain("--transport");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

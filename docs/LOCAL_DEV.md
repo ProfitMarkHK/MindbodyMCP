@@ -24,11 +24,15 @@ working against Mindbody.
 ./scripts/mcp-sidecar.sh --profile prod --stop  # stop takes the same --profile and --port
 ```
 
-Both wrap `op run --env-file <refs> -- bun --watch run <entry> --transport http
---port <port> --host 127.0.0.1` with `MCP_ALLOW_UNAUTHENTICATED=true`, where `<entry>` is
-`scripts/dev-sandbox.ts` for `sandbox` and `src/index.ts` for `prod`. The port is 3000 for
-`sandbox` and 3001 for `prod`, so both can run at once; `-Port` or `--port` overrides it.
-Why a sidecar at
+Both start `scripts/mcp-launch.ts` as `bun run scripts/mcp-launch.ts <profile>
+--transport http --port <port> --host 127.0.0.1` with `MCP_ALLOW_UNAUTHENTICATED=true`
+and `MINDBODY_OP_REF_FILE` pointed at the profile's refs file. The launcher reads the
+profile's 1Password service account token from the OS credential store (see
+[`docs/SECRETS.md`](SECRETS.md)), resolves the refs with one short-lived `op inject`,
+and starts the server itself with the token stripped from its environment; `<entry>`
+is `scripts/dev-sandbox.ts` for `sandbox` and `src/index.ts` for `prod`. The port is
+3000 for `sandbox` and 3001 for `prod`, so both can run at once; `-Port` or `--port`
+overrides it. Why a sidecar at
 all: a client that spawns `op run` itself dies 60 s after a locked vault with
 `error initializing client: authorization timeout`, with nothing on screen to explain it.
 Starting it separately moves that failure into a terminal you can see and keeps the
@@ -68,22 +72,23 @@ is a bug.
 - Port held but unhealthy → it refuses and points at `-Stop` / `--stop`, rather than
   launching into `EADDRINUSE`.
 - Stop, and the idempotence check, treat a process as this profile's sidecar only when its
-  command line runs this profile's entry with `--transport http`. The pid file alone is not
-  trusted: pids are reused, so a stale file can name an unrelated process.
+  command line is this profile's launcher (`scripts/mcp-launch.ts <profile>`) or server
+  entry (`scripts/dev-sandbox.ts` for sandbox, `src/index.ts` for prod) with
+  `--transport http` and this port. The pid file alone is not trusted: pids are reused,
+  so a stale file can name an unrelated process.
 - The port must be digits only. It is spliced into the loopback health URL, where a value
   such as `1@host` would name another host.
-- The PowerShell sidecar sets `MCP_ALLOW_UNAUTHENTICATED=true` only around the launch and
-  restores the previous value afterwards. A script shares its caller's environment, so a
-  flag left set would let a later HTTP server in the same session start unauthenticated.
-- Stop kills the process tree, not just the listener. `bun --watch` forks the real
-  listener, so killing only the child makes the watcher respawn it and the port looks
-  immortal.
-- The readiness poll is 90 s, sized past the CLI's 60 s `authorization timeout`. On
+- The PowerShell sidecar sets `MCP_ALLOW_UNAUTHENTICATED=true` and `MINDBODY_OP_REF_FILE`
+  only around the launch and restores the previous values afterwards. A script shares its
+  caller's environment, so either left set would let a later HTTP server in the same session
+  start unauthenticated or read the wrong refs file.
+- Stop kills the process tree, not just the listener. The launcher spawns the server as a
+  child, so killing only the listener would leave the launcher behind.
+- The readiness poll is 90 s, sized for the SAT read, one `op inject` and server startup. On
   failure it prints the tail of stderr and kills what it started, so a failed launch
   cannot trip the port guard on the next attempt.
-- Foreground is the default because `-Background` / `--background` assumes the 1Password
-  desktop app integration, so the unlock prompt is a GUI dialog. If your CLI falls back to
-  a console password prompt, that prompt is invisible in a detached process.
+- Foreground is the default so server errors are visible. `-Background` / `--background`
+  needs no prompt: the launcher reads the SAT from the OS credential store.
 - Logs and pid files: `%LOCALAPPDATA%\mindbody-mcp\` on Windows,
   `${XDG_STATE_HOME:-~/.local/state}/mindbody-mcp/` elsewhere. Nothing runtime-ish lands
   in the repo.
