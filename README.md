@@ -444,6 +444,7 @@ The release workflow (`.github/workflows/release.yml`) publishes `@profitmarkhk/
 - **Bun Runtime**: 4x faster startup than Node.js
 - **Intelligent Caching**: 5-minute cache for dynamic data, 60-minute for static
 - **Automatic Retry**: Exponential backoff for failed GET requests; a write (POST) is replayed only once, and only after a 401, because a 401 means nothing was applied
+- **Strict Replies**: An HTTP 2xx reply whose body is not valid JSON (HTML, empty, truncated) is an error, never an empty list or a cached result
 - **Rate Limiting**: Respects Mindbody's 2000 requests/hour limit
 
 ### Pagination
