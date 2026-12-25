@@ -67,7 +67,7 @@
     "oauth:probe:prod": "bun run scripts/mcp-launch.ts prod --confirm-prod --run scripts/oauth-probe.ts",
     "start:platform": "bun run src/index.ts",
     "build": "tsc && chmod +x dist/index.js",
-    "test": "bun test",
+    "test": "bun test ./tests --parallel=8 --timeout 30000",
     "check": "bun scripts/check.ts",
     "test:tool": "bun run tests/test-tool.ts",
     "test:sse": "bun run tests/test-sse-client.ts",

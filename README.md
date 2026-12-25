@@ -239,7 +239,7 @@ git config core.hooksPath .githooks
 bun run dev
 
 # Run tests
-bun test
+bun run test
 
 # Type-check and compile to dist/ (not needed to run; used for the Node.js option and npm releases)
 bun run build
@@ -390,7 +390,7 @@ Deploying to Railway — including the cost model, the Access setup and the part
 
 ```bash
 # Run all tests
-bun test
+bun run test
 
 # Test SSE connection (token resolved from 1Password refs, never typed)
 # Add MCP_AUTH_TOKEN=op://<vault>/<item>/<field> to .env.op-refs first

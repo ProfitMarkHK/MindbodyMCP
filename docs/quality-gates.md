@@ -62,8 +62,10 @@ these gates and is out of scope for this checklist.
 
 The hook execs `scripts/check-gates.sh`, so the runner is the only place a gate
 is wired and nothing is duplicated between hook and runner. It runs the whole
-suite on every commit; a warm run measured **13.7s wall** on 2026-10-18 (Gate 8
-alone is ~1.5s), which is why it is deliberately not split into a faster hook:
+suite on every commit, and Gate 1 dominates the time. The runner calls
+`bun run test`, which runs 8 test files at a time (`--parallel=8`): measured on a
+16-thread Windows PC on 2026-12-25, the suite took 14-18s that way and 66-70s one
+file at a time. That is why the runner is deliberately not split into a faster hook:
 a second entry point would be a second source of truth, and the suite is cheap
 enough that the trade buys nothing. It is the same command as `bun run check`,
 so nothing a commit passes can fail a manual check and vice versa. The runner
@@ -414,6 +416,16 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     `src/api/client.ts` (35.71% funcs) and `src/cache/index.ts` (37.50% funcs). The real work is tests for
     `src/api/auth.ts` and `src/api/client.ts`, the two lowest-covered files.
 
+  **Test files run in parallel worker processes.** `bun run test` is
+  `bun test ./tests --parallel=8 --timeout 30000`, and the runner calls it. Each
+  file gets its own global scope, so a test must not rely on state another file
+  left behind. The worker count is fixed at 8 rather than one per CPU thread,
+  because several worktrees often run the gates at once. The 30s per-test limit
+  replaces Bun's 5s default, which tests that spawn `git` or `bash` exceeded under
+  that load. `bunfig.toml` cannot set either option, so a bare `bun test` still
+  runs one file at a time. Coverage is merged across workers before the threshold
+  is applied, and a worker that exits early is counted as a failure.
+
   **Discovery is scoped to `tests/` — do not remove `[test] root`.** `bunfig.toml`
   also sets `[test] root = "./tests"`. Without it, a bare `bun test` walks the
   entire working tree, and this repo's layout puts git worktrees *inside* the
@@ -428,7 +440,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   holds for every invocation, including a bare `bun test` typed by hand and
   `bun run test`. Explicit paths still resolve as before — `bun test ./tests` and
   the opt-in live tier `bun test ./tests/live/mindbody-live.e2e.ts` both work.
-  `scripts/check-gates.sh` additionally passes `./tests` as belt-and-braces.
+  The `test` script additionally passes `./tests` as belt-and-braces.
 
   **Coverage-collection caveat — `bun test` reports files it never ran.** This is
   separate from the threshold and matters precisely when the threshold is
