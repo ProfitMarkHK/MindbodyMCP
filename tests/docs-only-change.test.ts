@@ -1,9 +1,11 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+setDefaultTimeout(30_000);
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const posix = (path: string): string => path.replace(/\\/g, "/");

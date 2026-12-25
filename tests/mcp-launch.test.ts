@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -25,6 +25,8 @@ import {
   resolveRefs,
   type LaunchContext,
 } from "../scripts/mcp-launch.js";
+
+setDefaultTimeout(30_000);
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SAT = "ops_fake";

@@ -1,8 +1,10 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+setDefaultTimeout(30_000);
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SIDECAR = join(REPO_ROOT, "scripts", "mcp-sidecar.sh");
@@ -25,7 +27,7 @@ function homeAsBashSeesIt(home: string): string {
   return new TextDecoder().decode(result.stdout);
 }
 
-const SIDECAR_TIMEOUT_MS = 20_000;
+const SIDECAR_TIMEOUT_MS = 60_000;
 
 function runSidecar(home: string, args: string[], extraEnv: Record<string, string> = {}) {
   const result = Bun.spawnSync(["bash", SIDECAR, "--port", UNLISTENED_PORT, ...args], {

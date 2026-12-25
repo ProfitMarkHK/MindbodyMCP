@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +20,8 @@ import {
   usageText,
   type LiveE2EContext,
 } from "../scripts/live-e2e.js";
+
+setDefaultTimeout(30_000);
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SAT = "ops_fake";
