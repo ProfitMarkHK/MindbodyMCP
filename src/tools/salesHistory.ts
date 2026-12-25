@@ -1,4 +1,4 @@
-import { DEFAULT_PAGE_SIZE, fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
+import { DEFAULT_PAGE_SIZE, LONG_READ_PAGES_AHEAD, fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { Sale } from '../types/mindbody.js';
 import { getStaffNames, nameFor } from '../utils/referenceData.js';
@@ -191,7 +191,7 @@ export async function getSalesTool(
     { StartSaleDateTime: `${start}T00:00:00`, EndSaleDateTime: `${end}T23:59:59` },
     'Sales',
     DEFAULT_PAGE_SIZE,
-    { ignoreTotalResults: true }
+    { ignoreTotalResults: true, pagesAhead: LONG_READ_PAGES_AHEAD }
   );
 
   const saleTime = await saleStampConverter(rows.map((s) => s.SaleDateTime), client, cache);
@@ -211,7 +211,9 @@ export async function getSalesTool(
     client,
     '/appointment/staffappointments',
     { StartDate: start, EndDate: end },
-    'Appointments'
+    'Appointments',
+    DEFAULT_PAGE_SIZE,
+    { pagesAhead: LONG_READ_PAGES_AHEAD }
   );
   const staffDays = staffByClientDay(appointments);
   const productSales = sales.filter((s) => soldProductLines(s).length > 0);

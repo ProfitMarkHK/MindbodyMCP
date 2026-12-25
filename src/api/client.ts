@@ -3,6 +3,7 @@ import { mindbodyAuth, MindbodyAuthError } from './auth.js';
 import { usesCallerTokens } from './authMode.js';
 import { errorMessage } from '../utils/errors.js';
 import { assertMethodAllowed, isReadOnlyMode } from '../readOnly.js';
+import { PageReadAhead } from './pageReadAhead.js';
 import { classifyFailure, isReplayableMethod, nextStep, type RetryState } from './retryPolicy.js';
 import { PAGED_GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
 
@@ -194,7 +195,10 @@ export const MAX_PAGES = 100;
 export interface FetchAllPagesOptions {
   onPage?: (page: any) => void;
   ignoreTotalResults?: boolean;
+  pagesAhead?: number;
 }
+
+export const LONG_READ_PAGES_AHEAD = 4;
 
 function paginationCount(value: unknown): number | undefined {
   const n = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
@@ -333,6 +337,11 @@ function collectPage<T>(
   return nextPageOutcome(paging, pagination, pageItems.length, items.length);
 }
 
+function planAfterFullFirstPage(pages: PageReadAhead, offset: number, pageSize: number, firstPage: any): void {
+  if (offset !== pageSize) return;
+  pages.plan(offset, paginationCount(firstPage?.PaginationResponse?.TotalResults) ?? 0);
+}
+
 export async function fetchAllPages<T>(
   client: IMindbodyClient,
   url: PagedGetPath,
@@ -353,19 +362,18 @@ export async function fetchAllPages<T>(
     previousPage: new Set<string>(),
   };
 
+  const requestPage = (offset: number) =>
+    client.get<any>(url, { params: { ...params, Limit: pageSize, Offset: offset } });
+  const pages = new PageReadAhead(requestPage, pageSize, options.pagesAhead);
+
   for (let page = 0; ; page += 1) {
     assertPageBudget(page, url, pageSize, items.length, paging.totalResults);
 
-    const response = await client.get<any>(url, {
-      params: {
-        ...params,
-        Limit: pageSize,
-        Offset: paging.offset,
-      },
-    });
+    const response = await pages.read(paging.offset);
     options.onPage?.(response);
 
     if (collectPage<T>(response, url, keys, options.ignoreTotalResults, paging, items) === 'done') break;
+    if (page === 0) planAfterFullFirstPage(pages, paging.offset, pageSize, response);
   }
 
   return { items, totalResults: paging.totalResults ?? items.length };

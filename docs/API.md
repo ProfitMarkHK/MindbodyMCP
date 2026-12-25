@@ -1225,7 +1225,7 @@ The MCP server implements several strategies to work within these limits:
 1. **Response Caching**: 5-minute default cache for class data
 2. **Teacher ID Caching**: 60-minute cache for staff lookups
 3. **Automatic Retry (GET only)**: A GET is retried up to 3 times (1s, 2s, 4s) on a network error or a 5xx. Any request is replayed once after its first 401 with a fresh token, so a GET is sent at most 5 times and resets the token at most once (`nextStep` in `src/api/retryPolicy.ts`). A POST is replayed only after that 401, never after a 5xx or a lost response: see [Write requests are not retried](#write-requests-are-not-retried)
-4. **Pagination**: Every paginated GET is read to completion through `fetchAllPages`, which throws rather than returning a truncated list (`MAX_PAGES` = 100 pages). Gate 13 enforces this (see [quality-gates.md](quality-gates.md))
+4. **Pagination**: Every paginated GET is read to completion through `fetchAllPages`, which throws rather than returning a truncated list (`MAX_PAGES` = 100 pages). `getStaffAppointments` and `getSales` request up to 4 pages at a time after the first, with at most 8 such requests in flight across the server; `getSales` can send up to 4 requests past the last page, because Mindbody overstates its `TotalResults`. Gate 13 enforces this (see [quality-gates.md](quality-gates.md))
 
 ### Write requests are not retried
 
