@@ -145,8 +145,10 @@ export async function getStaffAppointmentCountsTool(
 }
 
 function appointmentFlagRefusal(test?: boolean, sendEmail?: boolean, applyPayment?: boolean): string | null {
-  const flagRefusal = nonBooleanFlagRefusal({ test, sendEmail, applyPayment });
-  if (flagRefusal) return flagRefusal;
+  return nonBooleanFlagRefusal({ test, sendEmail, applyPayment }) ?? dryRunOptionRefusal(test, sendEmail, applyPayment);
+}
+
+function dryRunOptionRefusal(test?: boolean, sendEmail?: boolean, applyPayment?: boolean): string | null {
   if (test === true && sendEmail === true) return 'test cannot be combined with sendEmail: a dry run must not email a client';
   if (test === true && applyPayment === true) return 'test cannot be combined with applyPayment: a dry run must not apply a payment';
   return null;
@@ -430,6 +432,8 @@ function updateOptionRefusal(
       'applyPayment cannot be combined with a reschedule; move the appointment first, then apply the payment in a second call'
     );
   }
+  const dryRunRefusal = dryRunOptionRefusal(test, sendEmail, applyPayment);
+  if (dryRunRefusal) return updateRefusal(-1, dryRunRefusal);
   const sessionRefusal = sessionTypeIdRefusal(sessionTypeId);
   if (sessionRefusal) return sessionRefusal;
   return null;
@@ -832,8 +836,7 @@ function bookableItem(item: any): {
   locationName: string;
   startDateTime: string;
   endDateTime: string;
-  isAvailable: boolean;
-  isSingleSessionBookable?: boolean;
+  bookableEndDateTime?: string;
 } {
   return {
     scheduledItemId: item.ScheduledItemId ?? item.Id ?? item.ScheduledId,
@@ -842,8 +845,7 @@ function bookableItem(item: any): {
     ...bookableLocation(item),
     startDateTime: item.StartDateTime ?? item.StartTime,
     endDateTime: item.EndDateTime ?? item.EndTime,
-    isAvailable: item.IsAvailable ?? true,
-    isSingleSessionBookable: item.IsSingleSessionBookable,
+    bookableEndDateTime: item.BookableEndDateTime,
   };
 }
 
@@ -867,8 +869,7 @@ export async function getBookableItemsTool(
     locationName: string;
     startDateTime: string;
     endDateTime: string;
-    isAvailable: boolean;
-    isSingleSessionBookable?: boolean;
+    bookableEndDateTime?: string;
   }>;
   totalItems: number;
 }> {
@@ -993,7 +994,7 @@ export async function getScheduleItemsTool(
   totalItems: number;
 }> {
   const dates = await withDefaultDates(startDate, endDate, 7, client, cache);
-  const { items: scheduleRows, totalResults } = await fetchAllPages<any>(
+  const { items: scheduleRows } = await fetchAllPages<any>(
     client,
     '/appointment/scheduleitems',
     {
@@ -1057,6 +1058,6 @@ export async function getScheduleItemsTool(
     appointments,
     availabilities,
     unavailabilities,
-    totalItems: totalResults || appointments.length,
+    totalItems: appointments.length + availabilities.length + unavailabilities.length,
   };
 }

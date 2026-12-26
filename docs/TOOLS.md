@@ -361,7 +361,7 @@ Get business/site information for the site this server operates on.
 **Parameters:**
 - `siteId` (optional): Explicit site ID to query. Overrides the configured default `MINDBODY_SITE_ID`, except in a sandbox launch (see below).
 
-**Returns:** `{ site }` with details, payment settings, branding and IANA timezone, or `{ error, availableSites }` and no `site`.
+**Returns:** `{ site }` with details, payment settings, branding and IANA timezone, or `{ error, availableSites }` and no `site`. `totalLocations` is left out when `siteId` names a site other than `MINDBODY_SITE_ID`, because locations are always read from the configured site.
 
 **Multi-site policy.** The lookup sends `SiteIds` for the chosen site, and the result must resolve to exactly one site. When the API key reaches more than one site and neither a default (`MINDBODY_SITE_ID`) nor an explicit `siteId` picks one, no site data is returned; `availableSites` lists the reachable IDs and names so the operator can choose. The server never falls back to the first site returned. The site timezone used for date handling follows the same selection.
 
@@ -416,8 +416,8 @@ Get a teacher's complete schedule.
 
 **Parameters:**
 - `teacherName` (required): Teacher's name
-- `startDate` (optional): Start date
-- `endDate` (optional): End date
+- `startDate` (optional): Start date, default today at the site
+- `endDate` (optional): End date, default 7 days after the start
 
 **Returns:** Detailed schedule with classes, locations, and availability
 
@@ -469,7 +469,7 @@ Update an existing appointment: reschedule, change staff, session type or notes,
 - `executePayment` (optional): Deprecated and ignored (not part of the Mindbody API)
 - `sendEmail` (optional): Send email
 - `applyPayment` (optional): Apply a current applicable client service from that client's account
-- `test` (optional, default false): Dry run, sent as `Test: true`. Every guard below still runs, so a dry run is refused wherever a real call would be, with no POST. A successful dry run returns `dryRun: true`, no `appointment`, and a message saying nothing was saved. A non-boolean is refused before any request. Verified on `-99` (2026-11-16): a dry run of a notes change left the notes unchanged on re-read.
+- `test` (optional, default false): Dry run, sent as `Test: true`. Every guard below still runs, so a dry run is refused wherever a real call would be, with no POST. Refused with `sendEmail` or `applyPayment`. A successful dry run returns `dryRun: true`, no `appointment`, and a message saying nothing was saved. A non-boolean is refused before any request. Verified on `-99` (2026-11-16): a dry run of a notes change left the notes unchanged on re-read.
 
 **Guards.** All are checked before any write, and none can be skipped by omitting an argument:
 - `clientId` must be a non-empty string and `appointmentId` a positive integer.
@@ -536,6 +536,8 @@ Find availability windows in which a session could be booked — **windows, not 
 
 **Reads:** only the `Availabilities` list of the response, the one list key `docs/openapi.json` documents for `GetBookableItemsResponse`. Other keys are ignored. All pages are fetched through `fetchAllPages`.
 
+**Returns:** `{ bookableItems: [{ scheduledItemId, staffId, staffName, sessionTypeId, sessionTypeName, locationId, locationName, startDateTime, endDateTime, bookableEndDateTime }], totalItems }`. `bookableEndDateTime` is the last permitted start in the window. There is no `isAvailable` or `isSingleSessionBookable`: Mindbody has neither field, and every returned row is an availability window.
+
 ### `getActiveSessionTimes`
 Get the active session start times: the business-hours increments at which a session can start. This is not bookable availability; use `getBookableItems` for that. A booking's start must also be one of these times.
 
@@ -543,7 +545,6 @@ Get the active session start times: the business-hours increments at which a ses
 - `scheduleType` (optional): Type filter (`All`, `Class`, `Enrollment`, `Appointment`; default `All`)
 - `sessionTypeIds` (optional): Session types
 - `startTime`, `endTime` (optional): Time-of-day window
-- `days` (optional): Days of week
 
 **Returns:** `{ activeTimes: string[], bySessionType: [{ sessionTypeId, activeTimes }], totalActiveTimes }`. Times are `HH:MM:SS` strings.
 
@@ -556,12 +557,14 @@ Get detailed schedule availability.
 - `startDate` (optional): Start date
 - `endDate` (optional): End date
 
+**Returns:** `{ appointments, availabilities, unavailabilities, totalItems }`. `totalItems` is the number of rows in the three lists together, not Mindbody's `TotalResults`, which counts staff members on this endpoint.
+
 ## 🎓 Enrollments (Courses/Workshops)
 
 Mindbody has no enrollment record of its own. An enrollment is a class schedule whose program has `ScheduleType: Enrollment`; each session is a class on that schedule; a client's seat in a session is a visit on the client's schedule. The visit record carries no enrollment marker (`VisitType`/`TypeGroup` are identical for enrollment and drop-in visits on the sandbox), so the tools resolve each visit's class and keep it only when the class's program is an enrollment program. Changing a client's dates has no API operation: cancel the sessions with `cancelEnrollmentVisits`, then `addClientToEnrollment` again with `enrollOpenDates` or `enrollDateForward`.
 
 ### `getEnrollments`
-List enrollments scheduled at the site (`GET /enrollment/enrollments`, paginated, list key `Enrollments`). Each row is a ClassSchedule; its `id` is the `classScheduleId` that `addClientToEnrollment` takes. Sessions are not included (`Classes` is null on this endpoint); use `getClasses` with `classScheduleIds` for them.
+List enrollments scheduled at the site (`GET /enrollment/enrollments`, paginated, list key `Enrollments`). Each row is a ClassSchedule; its `id` is the `classScheduleId` that `addClientToEnrollment` takes. Sessions are not included (`Classes` is null on this endpoint); `getClasses` has no enrollment filter, so call it with a date range, `locationIds` and `staffIds` and match the class name.
 
 **Parameters** (all optional; these are the only filters the spec defines):
 - `locationIds`, `staffIds`, `programIds`, `sessionTypeIds`, `classScheduleIds`
@@ -581,7 +584,7 @@ Book one client into one enrollment (`POST /enrollment/addclienttoenrollment`). 
 
 **Returns:** `{ success, classScheduleId, name, sessions: [{ classId, startDateTime, endDateTime, totalBooked }], message }`. With neither date option the client is booked into the whole enrollment.
 
-**Duplicate guard.** Mindbody books the same client into the same session twice without complaint (verified on the sandbox). Before writing, the tool reads the enrollment's window (`GET /enrollment/enrollments`) and the client's sessions in it; if the client already holds a seat in any session the request would book, nothing is booked and the message lists the held visit IDs. Late-cancelled visits and waitlist entries do not count as seats, and `waitlist: true` requests skip the check. The check compares site-local times, so a date in any other format (an offset or `Z`, fractional seconds, a date alone in `enrollOpenDates`) is refused before any request. An enrollment the read does not return holds no seats, so the booking is sent and Mindbody decides.
+**Duplicate guard.** Mindbody books the same client into the same session twice without complaint (verified on the sandbox). Before writing, the tool reads the enrollment's window (`GET /enrollment/enrollments`) and the client's sessions in it; if the client already holds a seat in any session the request would book, nothing is booked and the message lists the held visit IDs. A past or signed-in session counts too, so a client who attended one cannot be booked into the whole enrollment again: book the remaining sessions with `enrollDateForward` or `enrollOpenDates`. Late-cancelled visits and waitlist entries do not count as seats, and `waitlist: true` requests skip the check. The check compares site-local times, so a date in any other format (an offset or `Z`, fractional seconds, a date alone in `enrollOpenDates`) is refused before any request. An enrollment the read does not return holds no seats, so the booking is sent and Mindbody decides.
 
 ### `getClientEnrollments`
 A client's enrollments with every session they hold, grouped by enrollment. Reads `GET /client/clientschedule` (paginated, `IncludeWaitlistEntries: true`), then `GET /class/classes` by `ClassIds` (paginated, in chunks of 50) to resolve each visit's class. A visit is kept only when its class's `ClassDescription.Program.ScheduleType` is `Enrollment`; drop-in classes and appointments are excluded.

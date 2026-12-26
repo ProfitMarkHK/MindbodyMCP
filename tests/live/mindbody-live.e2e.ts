@@ -1019,7 +1019,6 @@ describe('live tier — appointments', () => {
     const siteNow = siteLocalDateTime(zone);
     const windows = result.bookableItems.filter(
       (item: any) =>
-        item.isAvailable !== false &&
         typeof item.startDateTime === 'string' &&
         typeof item.endDateTime === 'string' &&
         typeof item.staffId === 'number' &&

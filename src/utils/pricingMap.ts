@@ -149,12 +149,17 @@ function versionOf(text: string): string {
 
 let inProcessWriteQueue: Promise<unknown> = Promise.resolve();
 
+export interface SavedPricingMap {
+  mapVersion: string;
+  auditWarning?: string;
+}
+
 export function savePricingMap(
   siteId: string,
   next: PricingMap,
   expectedVersion: string,
   changes: AuditEntry[]
-): Promise<{ mapVersion: string }> {
+): Promise<SavedPricingMap> {
   const run = inProcessWriteQueue.then(() => writeIfVersionMatches(siteId, next, expectedVersion, changes));
   inProcessWriteQueue = run.catch(() => undefined);
   return run;
@@ -165,7 +170,7 @@ async function writeIfVersionMatches(
   next: PricingMap,
   expectedVersion: string,
   changes: AuditEntry[]
-): Promise<{ mapVersion: string }> {
+): Promise<SavedPricingMap> {
   const dir = mapDir();
   if (dir === undefined) throw new PricingMapError(`${PRICING_MAP_DIR_ENV} is not set; nothing can be saved`);
 
@@ -185,11 +190,24 @@ async function writeIfVersionMatches(
   await writeFile(tmp, text, 'utf8');
   await renameRetryingWindowsLocks(tmp, file);
 
+  return { mapVersion: versionOf(text), ...(await appendAudit(dir, siteId, changes)) };
+}
+
+async function appendAudit(
+  dir: string,
+  siteId: string,
+  changes: AuditEntry[]
+): Promise<Pick<SavedPricingMap, 'auditWarning'>> {
+  if (changes.length === 0) return {};
   const ts = new Date().toISOString();
   const lines = changes.map((c) => JSON.stringify({ ts, siteId, actor: 'mcp', ...c })).join('\n');
-  if (lines) await appendFile(join(dir, `pricing.${siteId}.audit.jsonl`), `${lines}\n`, 'utf8');
-
-  return { mapVersion: versionOf(text) };
+  try {
+    await appendFile(join(dir, `pricing.${siteId}.audit.jsonl`), `${lines}\n`, 'utf8');
+    return {};
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'unknown error';
+    return { auditWarning: `the pricing map change is saved and in use, but the audit log could not be written (${code})` };
+  }
 }
 
 async function renameRetryingWindowsLocks(from: string, to: string): Promise<void> {

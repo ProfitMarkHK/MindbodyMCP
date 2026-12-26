@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile, readdir } from "fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile, readdir } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { IMindbodyClient } from "../src/api/client.js";
@@ -184,6 +184,20 @@ describe("getPricingMap and setStylistTier", () => {
     await setStylistTierTool(111, "director", stubClient());
     const files = await readdir(dir);
     expect(files).toContain(`${pricingMapFileName(SITE)}.bak`);
+  });
+
+  it("B149: reports the change as saved, with a warning, when the audit log cannot be written", async () => {
+    await mkdir(join(dir, `pricing.${SITE}.audit.jsonl`));
+    const tier = await setStylistTierTool(111, "senior", stubClient());
+    expect(tier).toMatchObject({ status: "updated", new: "senior", auditWarning: expect.stringContaining("is saved") });
+    const service = await setSessionTypeServiceTool(277, "senior", 14528, undefined, stubClient());
+    expect(service).toMatchObject({ status: "updated", new: 14528, auditWarning: expect.stringContaining("is saved") });
+    const state = await loadPricingMap();
+    expect(state.status === "ok" && state.map.staff).toEqual({ "111": "senior" });
+  });
+
+  it("adds no audit warning when the audit log was written", async () => {
+    expect(await setStylistTierTool(111, "senior", stubClient())).not.toHaveProperty("auditWarning");
   });
 
   it("refuses a staff ID that is not on the live staff list", async () => {

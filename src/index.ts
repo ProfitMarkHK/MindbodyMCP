@@ -996,13 +996,13 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
               type: 'boolean',
               description:
                 "Apply a current applicable client service from the client's account. Refused alongside a " +
-                'reschedule, and on an appointment that has already taken place.',
+                'reschedule, and on a Completed or NoShow appointment.',
             },
             test: {
               type: 'boolean',
               description:
                 'Dry run (default false): sent as Test. Every guard still runs, so a dry run is refused wherever ' +
-                'a real call would be. Mindbody validates the update and saves nothing; the result carries ' +
+                'a real call would be. Refused with sendEmail or applyPayment. Mindbody validates the update and saves nothing; the result carries ' +
                 'dryRun: true and no appointment. Repeat without test to apply it.',
             },
           },
@@ -1120,7 +1120,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       
       {
         name: 'getEnrollments',
-        description: 'List enrollments (courses, workshops, series) scheduled at the site: GET /enrollment/enrollments. Each row is a ClassSchedule whose Program has ScheduleType Enrollment; its `id` is the classScheduleId that addClientToEnrollment takes. Without dates: today through 365 days ahead in the site timezone. Sessions (individual classes) are not included; use getClasses with classScheduleIds for them.',
+        description: 'List enrollments (courses, workshops, series) scheduled at the site: GET /enrollment/enrollments. Each row is a ClassSchedule whose Program has ScheduleType Enrollment; its `id` is the classScheduleId that addClientToEnrollment takes. Without dates: today through 365 days ahead in the site timezone. Sessions (individual classes) are not included; getClasses has no enrollment filter, so call it with a date range, locationIds and staffIds and match the class name.',
         inputSchema: {
           type: 'object',
           properties: {

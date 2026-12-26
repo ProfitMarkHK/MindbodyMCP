@@ -151,7 +151,7 @@ Ownership, status and timing are verified before anything is written, and none o
 | `execute` | string | No | One of `confirm`, `unconfirm`, `arrive`, `unarrive`, `complete`. `cancel` and `latecancel` are refused client-side with no API call. `complete` additionally requires the appointment to have started. | - |
 | `executePayment` | boolean | No | Deprecated and ignored: not part of the Mindbody API | - |
 | `sendEmail` | boolean | No | Send email | - |
-| `applyPayment` | boolean | No | Apply a current applicable client service from that client's account. Refused alongside a reschedule, and on an appointment that has already taken place. | - |
+| `applyPayment` | boolean | No | Apply a current applicable client service from that client's account. Refused alongside a reschedule, and on a `Completed` or `NoShow` appointment. | - |
 | `test` | boolean | No | Dry run, sent as `Test`. Every guard still runs. Mindbody validates the update and saves nothing; the result has `dryRun: true` and no `appointment`. See "Dry run". A non-boolean is refused before any request. | `false` (`Test` omitted) |
 
 #### Guards
@@ -200,11 +200,11 @@ interface UpdateAppointmentResponse {
 
 #### Dry run
 
-`test: true` sends the same request with `Test: true`. `UpdateAppointmentRequest` documents it as "validated, but no new appointment data is added". The guards are unchanged, so a dry run is refused exactly where a real call would be, and a refused dry run sends no POST. A successful dry run returns `success: true`, `dryRun: true`, no `appointment`, and a message that says nothing was saved. A Mindbody refusal is `success: false` with no `dryRun`.
+`test: true` sends the same request with `Test: true`. `UpdateAppointmentRequest` documents it as "validated, but no new appointment data is added". The guards are unchanged, so a dry run is refused wherever a real call would be. It is also refused with `sendEmail` or `applyPayment`. A refused dry run sends no POST. A successful dry run returns `success: true`, `dryRun: true`, no `appointment`, and a message that says nothing was saved. A Mindbody refusal is `success: false` with no `dryRun`.
 
 The spec is not proof: `POST /client/addclient` on `-99` refuses `Test: true` outright. The live tier probes this endpoint (`updateAppointment test=true validates a notes change and leaves the appointment unchanged`): it sends a dry run that would change the notes, then re-reads the appointment and requires the original notes, times, staff and status. **Observed on `-99` on 2026-11-16:** Mindbody accepted the dry run and the re-read showed the original notes unchanged.
 
-`addAppointment`, `cancelAppointments` and `addClientToClass` take the same `test` argument with the same result contract: every guard still runs, `Test: true` is sent only when `test === true`, and a successful dry run returns `success: true`, `dryRun: true`, no created id and a message saying nothing was saved. `addAppointment` refuses `test: true` with `sendEmail` or `applyPayment`; `cancelAppointments` refuses it with `sendEmail` or `lateCancel`, because those would email a client or forfeit a service if the flag were ignored. A dry-run booking leaves the class cache untouched.
+`addAppointment`, `cancelAppointments` and `addClientToClass` take the same `test` argument with the same result contract: every guard still runs, `Test: true` is sent only when `test === true`, and a successful dry run returns `success: true`, `dryRun: true`, no created id and a message saying nothing was saved. `addAppointment` and `updateAppointment` refuse `test: true` with `sendEmail` or `applyPayment`; `cancelAppointments` refuses it with `sendEmail` or `lateCancel`, because those would email a client or forfeit a service if the flag were ignored. A dry-run booking leaves the class cache untouched.
 
 **Write flags must be booleans.** The MCP SDK does not check arguments against a tool's schema, so a `"true"` or `1` can arrive. Every write tool refuses a present but non-boolean `test`, `sendEmail`, `sendAccountEmails`, `lateCancel`, `applyPayment`, `requirePayment`, `waitlist`, `inStore`, `staffRequested` or `useAccountCredit` that it accepts, `null` included, before any request, naming the flag (`test "true" is not a boolean`). It never reads such a value as true or false. This covers `checkoutShoppingCart`, `purchaseContract`, `addClientToClass`, `removeClientFromClass`, `addClient`, `updateClient`, `addAppointment`, `updateAppointment`, `cancelAppointments`, `cancelClientBooking`, `addClientToEnrollment` and `cancelEnrollmentVisits`.
 
@@ -312,7 +312,7 @@ MINDBODY_LATE_CANCEL_WINDOW_RULES='[{"serviceId":10,"hours":2},{"programId":3,"h
   | Drop-in class (`removeClientFromClass`) | the client's booked visit for that class, read from `GET /client/clientschedule` for that day (always read, for the seat check) | class `ClassDescription.Program.Id` | class `ClassDescription.SessionType.Id` |
   | Appointment (`cancelAppointments`) | never known: the spec's `Appointment` has only `ClientServiceId` (the client's pass) | `ProgramId` | `SessionTypeId` |
 
-- **Fail closed.** If a rule names an id that the booking's lookup did not reveal (for example a `serviceId` rule ahead of an appointment), the tool cannot tell whether the rule applies, so it refuses rather than trying the next rule: `late cancel refused: cannot tell whether MINDBODY_LATE_CANCEL_WINDOW_RULES[i] (...) applies, because the booking's serviceId is not known; ...`. Put `programId`/`sessionTypeId` rules for appointments before any `serviceId` rule. A rule whose known id differs is skipped even if its other ids are unknown.
+- **Fail closed.** If a rule names an id that the booking's lookup did not reveal (for example a `serviceId` rule ahead of an appointment), the tool cannot tell whether the rule applies, so it refuses rather than trying the next rule: `late cancel refused: cannot tell whether MINDBODY_LATE_CANCEL_WINDOW_RULES[i] (...) applies, because the booking's serviceId is not known; pass lateCancel: false to cancel normally`. Put `programId`/`sessionTypeId` rules for appointments before any `serviceId` rule. A rule whose known id differs is skipped even if its other ids are unknown.
 - No rule matches and `MINDBODY_LATE_CANCEL_WINDOW_HOURS` is unset: refused, naming both variables. With rules set but no default, that is decided per booking, after the lookup and before any write.
 - Invalid JSON, a non-array, a non-object entry, a missing or non-positive `hours`, a non-integer id, an unknown key, or a rule with no id: every `lateCancel: true` is refused before any lookup or write, with `late cancel refused: MINDBODY_LATE_CANCEL_WINDOW_RULES is invalid: rule <i> <entry> ...` naming the entry.
 - A rule's refusal names it: `late cancel refused: it starts more than 2 hour(s) from now, outside the late-cancel window of MINDBODY_LATE_CANCEL_WINDOW_RULES[0] (serviceId 10); ...`. The default window keeps its original text.
@@ -363,7 +363,7 @@ interface CancelAppointmentsResponse {
 | `late cancel refused: it starts more than N hour(s) from now, ...` | `lateCancel: true` on an appointment outside `MINDBODY_LATE_CANCEL_WINDOW_HOURS`. Nothing is cancelled. | Cancel without `lateCancel` |
 | `late cancel refused: the site's late-cancel window is unknown. ...` (id `-1`) | `lateCancel: true` with `MINDBODY_LATE_CANCEL_WINDOW_HOURS` unset and no rules. Nothing is looked up or cancelled. | Set the variable, or cancel without `lateCancel` |
 | `late cancel refused: MINDBODY_LATE_CANCEL_WINDOW_RULES is invalid: ...` (id `-1`) | `lateCancel: true` with malformed rules; the message names the entry. Nothing is looked up or cancelled. | Fix the rule |
-| `late cancel refused: cannot tell whether MINDBODY_LATE_CANCEL_WINDOW_RULES[i] ... applies` | A rule ahead of the match names an id the appointment does not carry (always `serviceId`). Nothing is cancelled. | Order appointment rules first, or cancel without `lateCancel` |
+| `late cancel refused: cannot tell whether MINDBODY_LATE_CANCEL_WINDOW_RULES[i] ... applies` | A rule ahead of the match names an id the appointment does not carry (always `serviceId`). Nothing is cancelled. | Order appointment rules first, or pass `lateCancel: false` |
 | `late cancel refused: the booking ... matches no rule ...` | Rules set, no rule matches, no default. Nothing is cancelled. | Add a rule or `MINDBODY_LATE_CANCEL_WINDOW_HOURS` |
 | `at most 3 appointments may be cancelled per request` | More than 3 IDs. Nothing is cancelled. | Split into several calls |
 | `appointment lookup failed` | Verification lookup failed. Nothing is cancelled. | Retry |
@@ -607,7 +607,6 @@ Returns the active session start times: the business-hours increments at which a
 | `sessionTypeIds` | number[] | No | Session types to report | - |
 | `startTime` | string | No | Time-of-day window start | - |
 | `endTime` | string | No | Time-of-day window end | - |
-| `days` | string[] | No | Days of the week | - |
 
 #### Response
 
@@ -1324,7 +1323,7 @@ Mindbody prices the same session differently by stylist title (for example "High
 
 - **File.** `<MINDBODY_PRICING_MAP_DIR>/pricing.<siteId>.json`, keyed by the configured `MINDBODY_SITE_ID`. Holds `staff` (staff ID to title) and `sessionTypeServices` (session type ID, then title, to single-visit service ID). It is read on every call, so an edit takes effect immediately. A sibling `.bak` keeps the previous version and `pricing.<siteId>.audit.jsonl` logs each change. Keep the directory outside the repository: the file holds staff IDs and pay-relevant titles.
 - **Titles.** `emerging`, `stylist`, `senior`, `creative`, `director`. "Davy" is a stylist's personal price list in the catalogue, not a title.
-- **Writes.** `setStylistTier` and `setSessionTypeService` are ungated until RBAC exists. Staff IDs must be on the live staff list; services must be offered for the session type and be single-visit. Writes in one process are queued; a write whose file changed since it was read (another process, or a hand edit) fails as a conflict and is not saved, so re-read and retry.
+- **Writes.** `setStylistTier` and `setSessionTypeService` are ungated until RBAC exists. Staff IDs must be on the live staff list; services must be offered for the session type and be single-visit. Writes in one process are queued; a write whose file changed since it was read (another process, or a hand edit) fails as a conflict and is not saved, so re-read and retry. If the map is saved but the audit log cannot be written, the call succeeds and the result carries `auditWarning`; that change has no audit entry, and repeating the call does not restore it.
 - **Checkout.** `resolveCheckoutService(staffId, sessionTypeId)` returns `resolved` with the `serviceId` to pass as the cart item's `metadata.id`, and the live price. Any other status is a reason to stop and ask, never to fall back to a default title.
 
 | `status` | Meaning |

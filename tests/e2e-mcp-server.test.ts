@@ -358,6 +358,23 @@ describe('tools/list', () => {
     });
   });
 
+  itE2E('B107: updateAppointment names the statuses that refuse applyPayment, not the clock', async () => {
+    const { tools } = await client.listTools();
+    const tool = tools.find((entry) => entry.name === 'updateAppointment');
+    const properties = tool!.inputSchema.properties as Record<string, { description: string }>;
+    expect(properties.applyPayment.description).toContain('Completed or NoShow');
+    expect(properties.applyPayment.description).not.toContain('already taken place');
+  });
+
+  itE2E('B110: getEnrollments does not send callers to a getClasses filter that does not exist', async () => {
+    const { tools } = await client.listTools();
+    const getClasses = tools.find((entry) => entry.name === 'getClasses');
+    expect(Object.keys(getClasses!.inputSchema.properties ?? {})).not.toContain('classScheduleIds');
+    const getEnrollments = tools.find((entry) => entry.name === 'getEnrollments');
+    expect(getEnrollments!.description).not.toContain('getClasses with classScheduleIds');
+    expect(getEnrollments!.description).toContain('getClasses has no enrollment filter');
+  });
+
   itE2E('tells callers that sale times are site-local, not UTC (#132)', async () => {
     const { tools } = await client.listTools();
     for (const name of ['getSales', 'getSale', 'getClientPurchases']) {
@@ -1471,7 +1488,7 @@ describe('domain — appointments (read and write)', () => {
     expect(request.query.EndDate).toBe(addDays(start, 7));
   });
 
-  itE2E('getBookableItems returns the bookable slot for the session type', async () => {
+  itE2E('B126: getBookableItems returns the availability window with its last permitted start', async () => {
     stub.resetLog();
 
     const result = await client.callTool({
@@ -1497,8 +1514,7 @@ describe('domain — appointments (read and write)', () => {
       locationName: 'E2E Main Studio',
       startDateTime: '2026-03-08T09:00:00',
       endDateTime: '2026-03-08T10:00:00',
-      isAvailable: true,
-      isSingleSessionBookable: true,
+      bookableEndDateTime: '2026-03-08T09:55:00',
     });
 
     const [request] = stub.requestsTo('/public/v6/appointment/bookableitems', 'GET');

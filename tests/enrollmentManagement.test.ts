@@ -284,6 +284,23 @@ describe("addClientToEnrollmentTool", () => {
     expect(client.callCount).toBe(0);
   });
 
+  it("B140: clears the class cache after a booking, but not after a dry run or a failed POST", async () => {
+    const cachedAfter = async (test: boolean, onPost: () => unknown) => {
+      const client = new RecordingClient(onPost);
+      client.cache.set("classes-read-earlier", 1);
+      await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, undefined, undefined, false, false, test, undefined, client, client.cache);
+      expect(client.posts).toHaveLength(1);
+      return client.cache.get("classes-read-earlier");
+    };
+    const booked = () => ({ Id: SCHEDULE_ID, Classes: [] });
+    const lost = () => {
+      throw new Error("timeout of 30000ms exceeded");
+    };
+    expect(await cachedAfter(true, booked)).toBe(1);
+    expect(await cachedAfter(false, booked)).toBeNull();
+    expect(await cachedAfter(false, lost)).toBe(1);
+  });
+
   it("reports an upstream error as success: false", async () => {
     const client = new RecordingClient(() => {
       throw new Error("Mindbody API Error: Enrollment is full (Code: EnrollmentFull)");
@@ -310,6 +327,17 @@ describe("addClientToEnrollmentTool", () => {
       expect(client.posts).toHaveLength(0);
       expect(client.getsTo("/enrollment/enrollments")[0].params).toMatchObject({ ClassScheduleIds: [SCHEDULE_ID] });
       expect(client.getsTo("/client/clientschedule")[0].params).toMatchObject({ ClientId: CLIENT, StartDate: "2026-01-01", EndDate: "2027-12-31" });
+    });
+
+    it("B179: still refuses a whole-enrollment booking over a past session, with advice that can be followed", async () => {
+      const { client } = enrolledClient();
+      client.visits = client.visits.slice(0, 1);
+      const result = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, undefined, undefined, false, false, false, undefined, client, client.cache);
+      expect(client.posts).toEqual([]);
+      expect(result.success).toBe(false);
+      expect(result.message).toContain("100001");
+      expect(result.message).toContain("A session that has started or is signed in cannot be cancelled");
+      expect(result.message).toContain("enrollDateForward or enrollOpenDates");
     });
 
     it("counts only the sessions the request would book: date-forward and open dates", async () => {
@@ -656,6 +684,16 @@ describe("cancelEnrollmentVisitsTool — per-service late-cancel rules (issue #2
     const result = await cancelEnrollmentVisitsTool(CLIENT, [100002], true, false, client, client.cache);
     expect(result.success).toBe(false);
     expect(result.rejected[0].reason).toContain(`${LATE_CANCEL_RULES_ENV}[0] (serviceId 66)`);
+    expect(client.posts).toEqual([]);
+  });
+
+  it("B130: gives one instruction when a rule cannot be decided", async () => {
+    const client = new RecordingClient();
+    clientWithEnrollment(client);
+    process.env[LATE_CANCEL_WINDOW_ENV] = "24";
+    process.env[LATE_CANCEL_RULES_ENV] = JSON.stringify([{ serviceId: 10, hours: 2 }]);
+    const result = await cancelEnrollmentVisitsTool(CLIENT, [100002], true, false, client, client.cache);
+    expect(result.rejected[0].reason).toBe(`late cancel refused: cannot tell whether ${LATE_CANCEL_RULES_ENV}[0] (serviceId 10) applies, because the booking's serviceId is not known; pass lateCancel: false to cancel normally`);
     expect(client.posts).toEqual([]);
   });
 

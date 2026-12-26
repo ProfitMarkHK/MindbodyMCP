@@ -356,6 +356,14 @@ describe("getClassVisitsTool — C-13 ids only, no client object", () => {
     expect(result.visits[0].locationName).not.toBe("");
   });
 
+  it("B137: shows the instructor's full name when DisplayName holds only the first name", async () => {
+    const instructorFor = async (Staff: unknown) =>
+      (await getClassVisitsTool(42, undefined, makeClient({ ...classVisitsFixture, Class: { ...classVisitsFixture.Class, Staff } }), emptyCache())).classInfo.instructor;
+    expect(await instructorFor({ Name: "Ada Lovelace", FirstName: "Ada", LastName: "Lovelace", DisplayName: "Ada" })).toBe("Ada Lovelace");
+    expect(await instructorFor({ FirstName: "Ada", LastName: "Lovelace", DisplayName: "Ada" })).toBe("Ada Lovelace");
+    expect(await instructorFor({ DisplayName: "Ada" })).toBe("Ada");
+  });
+
   it("still counts signed-in visits in the summary", async () => {
     const result = await getClassVisitsTool(42, undefined, makeClient(classVisitsFixture), emptyCache());
     expect(result.summary.totalSignedIn).toBe(1);
@@ -561,7 +569,7 @@ describe("removeClientFromClassTool — per-service late-cancel rules (issue #21
     client.visits = [bookedVisit()];
     const result = await removeClientFromClassTool("c1", 501, true, client, client.cache);
     expect(result.success).toBe(false);
-    expect(result.message).toContain("serviceId is not known");
+    expect(result.message).toBe(`late cancel refused: cannot tell whether ${LATE_CANCEL_RULES_ENV}[0] (serviceId 10) applies, because the booking's serviceId is not known; pass lateCancel: false to cancel normally`);
     expect(client.posts).toEqual([]);
   });
 

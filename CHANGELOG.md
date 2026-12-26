@@ -78,6 +78,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- Removed the `days` parameter of `getActiveSessionTimes` from the docs. The tool never accepted it.
+- `getEnrollments` told callers to list an enrollment's sessions with a `classScheduleIds` filter that `getClasses` does not have, so they got every class. The description now says how to narrow `getClasses`.
+- `setStylistTier` and `setSessionTypeService` reported a failure when the audit log could not be written, although the new pricing map was already saved and in use. They now report success with an `auditWarning`.
+- `getTeacherSchedule` ignored `endDate` when `startDate` was omitted and returned only 7 days. It now runs from today to `endDate`.
+- `getTeacherSchedule` failed for most teachers if one staff row had no `Name`. Such a row is now matched by first and last name.
+- `getSites` with an explicit `siteId` returned the configured site's location count as that site's `totalLocations`. The field is now left out for any site other than `MINDBODY_SITE_ID`.
+- `addClientToEnrollment` refused a whole-enrollment booking over a past session and told the caller to cancel it, which is not possible. The refusal is unchanged; the message now says to book the other sessions with `enrollDateForward` or `enrollOpenDates`.
+- `addClientToEnrollment` now clears the class cache after a booking, so `getClasses` no longer shows the old spot count for up to 5 minutes. A dry run leaves the cache alone.
+- `getClassVisits` could show only the instructor's first name, because Mindbody's `DisplayName` holds just that on this endpoint. It now shows the full name, as `getClasses` does.
+- `cancelClientBooking` now clears the class cache when its request failed but the re-read shows the booking gone, or the re-read failed too. `getClasses` showed the old spot count for up to 5 minutes.
+- When a late-cancel rule cannot be decided, the refusal told the caller both to omit `lateCancel` and to pass it explicitly, though omitting it or passing `true` is refused. It now says to pass `lateCancel: false` for a normal cancel.
+- The `updateAppointment` schema said `applyPayment` is refused on an appointment that has already taken place. It is refused on a Completed or NoShow one, whatever its time. Behaviour is unchanged.
+- `updateAppointment` refuses `test: true` with `sendEmail` or `applyPayment` before any request, as `addAppointment` does. It used to send both, so a dry run relied on Mindbody ignoring them.
+- `getBookableItems` rows no longer carry `isAvailable`, which was always `true`, or `isSingleSessionBookable`, which was always empty: Mindbody sends neither. They now carry `bookableEndDateTime`, the last permitted start.
+- `getScheduleItems` returned the number of staff members as `totalItems`. It now counts the appointments, availabilities and unavailabilities returned.
 - Write tools also refuse a non-boolean `requirePayment`, `waitlist`, `inStore`, `staffRequested` or `useAccountCredit` before any request. `addClientToEnrollment` read `waitlist: "false"` as true, which skipped its duplicate-booking guard.
 - An invalid `MINDBODY_LATE_CANCEL_WINDOW_HOURS` (`24h`, `0`) was treated as unset, so `cancelClientBooking` with `lateCancel` omitted sent a normal cancel inside the intended window. It is now refused before any request, as invalid rules are; `lateCancel: false` still works.
 - The duplicate-booking guard of `addClientToEnrollment` missed a session the client already held when `enrollOpenDates` was not in the exact `YYYY-MM-DDTHH:mm:ss` text form. Seconds may now be left out, and a date with an offset, `Z` or fractional seconds is refused before any request.

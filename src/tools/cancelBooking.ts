@@ -304,7 +304,7 @@ function decideWithoutWindow(base: DecisionBase, rulesConfigured: boolean): Deci
 function decideUndecidable(base: DecisionBase, refusal: string): Decided {
   return {
     kind: 'refused',
-    refusal: `${refusal} (lateCancel was omitted, and neither late nor normal can be chosen safely: pass lateCancel explicitly)`,
+    refusal,
     decision: { ...base, mode: 'normal', reason: 'the late-cancel window could not be decided' },
   };
 }
@@ -571,6 +571,7 @@ async function reportCancellation(
   }
 
   const outcome = await reconcileBooking(req, context, booking, client, cache);
+  if (outcome.failed || !stillBooked(outcome.reconcile.booking)) cache.clear();
   if (outcome.failed) {
     return {
       success: false,

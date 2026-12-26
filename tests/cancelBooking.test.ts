@@ -382,6 +382,21 @@ describe("cancelClientBookingTool: failed POST", () => {
     expect(result).toMatchObject({ success: true, outcome: "cancelled", reconcile: { booking: null } });
   });
 
+  it("B161: clears the class cache after a failed POST unless the re-read still shows the booking", async () => {
+    const cachedAfter = async (outcome: string, arrange: (client: StubClient) => void) => {
+      const client = new StubClient();
+      dropIn(client, 3);
+      client.cache.set("classes-read-earlier", 1);
+      client.postFailure = timeout();
+      arrange(client);
+      expect((await run(client, { classId: 201 })).outcome).toBe(outcome);
+      return client.cache.get("classes-read-earlier");
+    };
+    expect(await cachedAfter("cancelled", (client) => { client.onPost = () => { client.visits = []; }; })).toBeNull();
+    expect(await cachedAfter("unknown", (client) => { client.scheduleFailsAfter = 2; })).toBeNull();
+    expect(await cachedAfter("still-booked", () => {})).toBe(1);
+  });
+
   it("reports cancelled when the re-read shows the appointment as LateCancelled", async () => {
     const client = new StubClient();
     appointment(client, 2);
@@ -622,8 +637,10 @@ describe("cancelClientBookingTool: per-service late-cancel rules (issue #21)", (
     const result = await run(client, { classId: 201 });
     expect(client.posts).toEqual([]);
     expect(result).toMatchObject({ success: false, outcome: "refused" });
-    expect(result.message).toContain("serviceId is not known");
-    expect(result.message).toContain("pass lateCancel explicitly");
+    const onlyInstruction = `late cancel refused: cannot tell whether ${LATE_CANCEL_RULES_ENV}[0] (serviceId 10) applies, because the booking's serviceId is not known; pass lateCancel: false to cancel normally. Nothing was cancelled.`;
+    expect(result.message, "B130: the whole message, so no second instruction or doubt can follow it").toBe(onlyInstruction);
+    expect(await run(client, { classId: 201, lateCancel: true })).toMatchObject({ success: false, outcome: "refused", message: onlyInstruction });
+    expect(await run(client, { classId: 201, lateCancel: false })).toMatchObject({ success: true, mode: "normal" });
   });
 
   it("cancels normally when no rule matches, no default is set and lateCancel is omitted", async () => {
