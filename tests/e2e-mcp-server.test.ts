@@ -338,14 +338,20 @@ describe('tools/list', () => {
     expect(tools.map((tool) => tool.name).sort()).toEqual([...EXPECTED_TOOL_NAMES].sort());
   });
 
-  itE2E('exposes a boolean test argument on every dry-run-capable write tool', async () => {
+  itE2E('exposes a boolean test argument on every dry-run-capable write tool, and on no other tool', async () => {
     const { tools } = await client.listTools();
-    for (const name of ['addClientToClass', 'addAppointment', 'cancelAppointments']) {
-      const tool = tools.find((entry) => entry.name === name);
-      expect(tool, `${name} must be registered`).toBeDefined();
-      const properties = (tool!.inputSchema as { properties?: Record<string, { type?: unknown }> }).properties ?? {};
-      expect(properties.test?.type, `${name} must expose test as a boolean`).toBe('boolean');
-    }
+    const testArgumentTypes = tools.flatMap((tool) => {
+      const properties = (tool.inputSchema as { properties?: Record<string, { type?: unknown }> }).properties ?? {};
+      return properties.test ? [[tool.name, properties.test.type]] : [];
+    });
+    expect(Object.fromEntries(testArgumentTypes)).toEqual({
+      addAppointment: 'boolean',
+      addClientToClass: 'boolean',
+      addClientToEnrollment: 'boolean',
+      cancelAppointments: 'boolean',
+      checkoutShoppingCart: 'boolean',
+      updateAppointment: 'boolean',
+    });
   });
 
   itE2E('tells callers that sale times are site-local, not UTC (#132)', async () => {
