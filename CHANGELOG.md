@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `bun run test:sse` now fails its concurrent-connections check when a client receives an empty tool list.
 - `bun run test:sse` now prints the site it read, and fails its `getSites` check when the tool answers with an error instead of a site.
 - `bun run test:sse` and the client example in `docs/SSE_DEPLOYMENT.md` now call tools with the arguments the MCP SDK expects. The script's `getSites` check used to fail against a healthy server.
 - `scripts/mcp-sidecar.sh` now asks `ps` for the full command line (`-ww`), so a narrow terminal on macOS does not stop it recognising its own sidecar.

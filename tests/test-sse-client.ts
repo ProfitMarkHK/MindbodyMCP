@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { requireToolsForEveryClient } from './support/smoke-checks.js';
 
 const SSE_URL = process.env.SSE_URL || 'http://localhost:3000/sse';
 const SERVER_BEARER_TOKEN = process.env.MCP_AUTH_TOKEN;
@@ -244,7 +245,8 @@ async function testConcurrentConnections(): Promise<TestResult> {
       return response;
     });
     
-    await Promise.all(testPromises);
+    const responses = await Promise.all(testPromises);
+    requireToolsForEveryClient(responses.map((response) => response.tools?.length ?? 0));
     
     await Promise.all(clients.map(client => client.close()));
     

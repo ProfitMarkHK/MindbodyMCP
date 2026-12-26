@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { requireToolsForEveryClient } from './support/smoke-checks.js';
 import { buildStubEnv, MindbodyStub, STUB_FIXTURES } from './support/mindbody-stub.js';
 
 setDefaultTimeout(60_000);
@@ -61,6 +62,13 @@ async function withSseServer<T>(run: (sseUrl: string) => Promise<T>): Promise<T>
     await proc.exited;
   }
 }
+
+describe('test:sse concurrent connections check', () => {
+  it('fails when any client received no tools, and names that client', () => {
+    expect(() => requireToolsForEveryClient([40, 40, 40])).not.toThrow();
+    expect(() => requireToolsForEveryClient([40, 0, 0])).toThrow('No tools found for client 1, 2');
+  });
+});
 
 describe('test:sse against a healthy server', () => {
   it('passes every check, including the getSites tool call', async () => {
