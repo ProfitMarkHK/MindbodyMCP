@@ -164,7 +164,7 @@ Deployment and credential:
   bun run signout or the signOutOfMindbody tool.
   remote + oauth requires the http transport behind Cloudflare Access and
   serves no caller without a stored Mindbody token; sign-in is served at
-  /oauth/start and /oauth/callback. MINDBODY_AUTH_MODE was removed.
+  /oauth/start and /oauth/callback.
 
 See README.md for full setup and tool documentation.`;
 
