@@ -263,6 +263,13 @@ When the sign-in returns a refresh token (a Web client granted `offline_access`)
 `--refresh-stored` sends it and keeps whatever replaces it, and `--forget-token`
 deletes both. A refresh entry is deleted when it is unreadable or past an expiry
 the token response stated, and kept when it belongs to another client ID.
+On Linux, `--forget-token` reports "Unable to delete" when a token is not stored.
+`secret-tool clear` exits 1 with no message both then and when the matching item is
+in a locked keyring, so the probe does not treat that exit code as deleted. It still
+tries both slots. Unlock the keyring and run it again; if it still fails, check with
+`secret-tool search service mindbody-oauth-token account site-<site ID>` and the same
+for `mindbody-oauth-refresh-token`. That command prints the secret it finds, so do
+not run it in a shared or recorded terminal.
 The store command's stdout and stderr are never printed, since either could carry
 the token.
 
