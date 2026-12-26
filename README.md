@@ -377,14 +377,15 @@ For detailed deployment instructions, see [SSE Deployment Guide](docs/SSE_DEPLOY
 
 For managed hosting, `--transport http` serves the SDK's stateless Streamable HTTP transport at `/mcp` plus `/health`. Being stateless it has no session to route and sends nothing while idle, which is what lets a host scale the service to zero.
 
-**Authentication is a Cloudflare Access JWT, not a bearer token.** Every client acts as the studio's one Mindbody login, so the server refuses to start without `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`; Cloudflare performs the Google Workspace sign-in and the MCP OAuth flow, and the server verifies the forwarded `Cf-Access-Jwt-Assertion` header (RS256, issuer, audience and expiry). `MCP_ALLOW_UNAUTHENTICATED=true` serves unauthenticated on a loopback host only.
+**Authentication is a Cloudflare Access JWT, not a bearer token.** The server refuses to start without `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`; Cloudflare performs the Google Workspace sign-in and the MCP OAuth flow, and the server verifies the forwarded `Cf-Access-Jwt-Assertion` header (RS256, issuer, audience and expiry). On a hosted server (remote + oauth, which the Docker image sets) each caller then signs in to Mindbody at `/oauth/start` with their own staff login, and their tool calls run with that login's permissions. `MCP_ALLOW_UNAUTHENTICATED=true` serves unauthenticated on a loopback host only.
 
 ```bash
 # Local, unauthenticated, loopback only
 MCP_ALLOW_UNAUTHENTICATED=true bun run src/index.ts --transport http
 
-# Local, authenticated through Cloudflare Access
-bun run dev:http
+# Local, checks a Cloudflare Access JWT; Mindbody credentials (production) come from 1Password.
+# For local HTTP with Cloudflare Access, bind to loopback and set both Access variables.
+MCP_HOST=127.0.0.1 CF_ACCESS_TEAM_DOMAIN='<team>.cloudflareaccess.com' CF_ACCESS_AUD='<tag>' bun run dev:http
 ```
 
 Deploying to Railway — including the cost model, the Access setup and the parts that were not verified — is documented in [docs/RAILWAY.md](docs/RAILWAY.md).

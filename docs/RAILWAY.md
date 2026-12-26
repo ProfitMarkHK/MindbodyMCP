@@ -1,10 +1,12 @@
-# Hosting on Railway (shared studio key, scale to zero)
+# Hosting on Railway (per-person sign-in, scale to zero)
 
-One Railway service runs the server over Streamable HTTP (`/mcp`). Everyone who
-connects acts as the studio's one Mindbody login. Access is gated only by
-Cloudflare Access (Google Workspace sign-in); the server verifies the JWT Access
-forwards and refuses to start without `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`.
-There are no bearer tokens or other credentials.
+One Railway service runs the server over Streamable HTTP (`/mcp`). Cloudflare
+Access (Google Workspace sign-in) decides who can connect; the server verifies the
+JWT Access forwards and refuses to start without `CF_ACCESS_TEAM_DOMAIN` and
+`CF_ACCESS_AUD`. Each person then signs in with their own Mindbody staff login
+at `/oauth/start`, and their tool calls run with that login's Mindbody permissions.
+Until they sign in, Mindbody tool calls are refused. Callers share the API key;
+the server has no Mindbody login of its own.
 
 The SSE transport is not removed: it remains available for self-hosted
 deployments (see the README and `docs/SSE_DEPLOYMENT.md`). This document covers
@@ -27,10 +29,12 @@ only the HTTP transport and Railway.
   heartbeat. Do not add telemetry or a keep-alive, or the service never sleeps.
   (The 5-minute cache sweep timer sends no packets and does not matter.)
 - Static outbound IPs keep a service awake; leave that feature off.
-- Sleep or restart loses only in-memory caches and the shared Mindbody user token, which are
-  re-fetched on demand. A signed-in caller's token is kept on the volume (see
-  [Per-user token store and App Sleeping](#per-user-token-store-and-app-sleeping)), so a sleep,
-  restart or deploy does not force a new sign-in.
+- Sleep or restart loses only in-memory caches, which are re-fetched on demand, and any
+  sign-in still in progress, which the caller starts again. A signed-in caller's token is
+  kept on the volume (see
+  [Per-user token store and App Sleeping](#per-user-token-store-and-app-sleeping)), so a restart
+  or deploy with the same volume does not force a new sign-in. That it survives App Sleeping
+  on Railway is not yet verified.
 - **Deploys and restarts drain.** On SIGTERM the server stops accepting new
   connections and lets in-flight requests (a checkout, a booking) finish for up to
   25 s (`SHUTDOWN_GRACE_MS`) before cutting them, because a write dropped
@@ -169,7 +173,7 @@ Revoking the token itself is a follow-up.
 
 ## Cloudflare Access with Google Workspace
 
-Cloudflare does sign-in and the MCP OAuth flow; the server only verifies the
+Cloudflare does the Google Workspace sign-in and the MCP OAuth flow; the server only verifies the
 `Cf-Access-Jwt-Assertion` JWT (RS256, issuer, AUD and expiry checked) in
 `src/httpServer.ts`.
 
@@ -178,10 +182,9 @@ Cloudflare does sign-in and the MCP OAuth flow; the server only verifies the
 2. Zero Trust: add Google as a login method (Google Workspace OAuth client).
 3. Create a self-hosted Access application for that hostname. Policy: allow emails
    ending in `@yourdomain`. Enable **Managed OAuth** under Advanced settings, so
-   MCP clients get a standard OAuth flow instead of a browser redirect. For
-   headless tools that cannot do OAuth, add an Access **service token** and a
-   "Service Auth" policy; the server accepts those JWTs too (logged by their
-   `common_name`).
+   MCP clients get a standard OAuth flow instead of a browser redirect. A
+   remote server needs an Access JWT that carries an email: it answers `403` to an
+   otherwise valid JWT with no email, which includes service-token JWTs.
 4. Copy the application's AUD tag. Set on Railway:
    `CF_ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com`, `CF_ACCESS_AUD=<tag>`,
    `MCP_ALLOWED_HOSTS=<your hostname>`.
@@ -197,6 +200,7 @@ Cloudflare Access
 refusing requests without credentials (403 at the edge, `/health` included), and a
 service token reaching `initialize`, `tools/list` and `getSites`. Service-token JWTs
 carry `common_name` (the token's client ID), which the server logs.
+This records the setup of that date; a remote server now refuses service tokens (step 3).
 
 Not verified: that claude.ai connectors complete Access's Managed OAuth flow
 (Cloudflare documents it for AI agents and CLIs generally), and Google Workspace
