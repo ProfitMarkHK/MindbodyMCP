@@ -401,7 +401,7 @@ describe("cancelAppointmentsTool — per-program late-cancel rules (issue #21)",
     const client = new RecordingClient([row(1, { StartDateTime: siteLocal(10 * HOUR_MS), ProgramId: 3, ClientServiceId: 10 })]);
     const result = await cancelAppointmentsTool(CLIENT, [1], true, false, undefined, client, client.cache);
     expect(result.success).toBe(false);
-    expect(result.rejected[0].reason).toContain("serviceId is not known");
+    expect(result.rejected[0].reason).toBe(`late cancel refused: cannot tell whether ${LATE_CANCEL_RULES_ENV}[0] (serviceId 10) applies, because the booking's serviceId is not known; pass lateCancel: false to cancel normally`);
     expect(client.posts).toEqual([]);
   });
 
