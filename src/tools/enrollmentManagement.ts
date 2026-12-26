@@ -1,6 +1,7 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
+import { cancellationIdRejections } from '../utils/cancellationIds.js';
 import { errorMessage } from '../utils/errors.js';
 import { classLateCancelContext, lateCancelConfig, lateCancelConfigRefusal, lateCancelRefusalFor, type LateCancelConfig } from '../utils/lateCancel.js';
 import { isSiteLocalDate, isSiteLocalDateTime, padToSeconds } from '../utils/siteLocalDateTime.js';
@@ -577,37 +578,11 @@ function validateCancellationRequest(
 ): Array<{ visitId: number; reason: string }> {
   const flagRefusal = nonBooleanFlagRefusal(flags);
   if (flagRefusal) return [{ visitId: -1, reason: flagRefusal }];
-  if (typeof clientId !== 'string' || clientId.trim() === '') {
-    return [{ visitId: -1, reason: 'clientId must be a non-empty string' }];
-  }
-  if (!Array.isArray(visitIds) || visitIds.length === 0) {
-    return [{ visitId: -1, reason: 'visitIds must be a non-empty array' }];
-  }
-  if (visitIds.length > MAX_ENROLLMENT_CANCELLATIONS_PER_REQUEST) {
-    return [{
-      visitId: -1,
-      reason: `at most ${MAX_ENROLLMENT_CANCELLATIONS_PER_REQUEST} visits may be cancelled per request (got ${visitIds.length}); nothing was cancelled`,
-    }];
-  }
-  const rejected: Array<{ visitId: number; reason: string }> = [];
-  const seen = new Set<number>();
-  for (const id of visitIds) {
-    const rejection = visitIdRejection(id, seen);
-    if (rejection) rejected.push(rejection);
-  }
-  return rejected;
-}
-
-function visitIdRejection(id: unknown, seen: Set<number>): { visitId: number; reason: string } | null {
-  if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
-    return {
-      visitId: typeof id === 'number' && Number.isFinite(id) ? id : -1,
-      reason: `visit id ${JSON.stringify(id)} is not a positive integer`,
-    };
-  }
-  if (seen.has(id)) return { visitId: id, reason: 'duplicate visit id in request' };
-  seen.add(id);
-  return null;
+  return cancellationIdRejections(clientId, visitIds, {
+    parameter: 'visitIds',
+    noun: 'visit',
+    maximum: MAX_ENROLLMENT_CANCELLATIONS_PER_REQUEST,
+  }).map(({ id, reason }) => ({ visitId: id, reason }));
 }
 
 function belongsToAnotherClient(row: any, clientId: string): boolean {

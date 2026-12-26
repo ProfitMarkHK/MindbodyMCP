@@ -1,6 +1,7 @@
 import { DEFAULT_PAGE_SIZE, LONG_READ_PAGES_AHEAD, fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
+import { cancellationIdRejections } from '../utils/cancellationIds.js';
 import { errorMessage } from '../utils/errors.js';
 import { locationNames, sessionTypeNames } from './lookups.js';
 import { appointmentRefusal, type AppointmentAction } from './appointmentStatus.js';
@@ -555,44 +556,6 @@ export interface CancelAppointmentsResult {
   message: string;
 }
 
-function validateCancellationRequest(
-  clientId: unknown,
-  appointmentIds: unknown
-): Array<{ id: number; reason: string }> {
-  if (typeof clientId !== 'string' || clientId.trim() === '') {
-    return [{ id: -1, reason: 'clientId must be a non-empty string' }];
-  }
-  if (!Array.isArray(appointmentIds) || appointmentIds.length === 0) {
-    return [{ id: -1, reason: 'appointmentIds must be a non-empty array' }];
-  }
-  if (appointmentIds.length > MAX_CANCELLATIONS_PER_REQUEST) {
-    return [{
-      id: -1,
-      reason: `at most ${MAX_CANCELLATIONS_PER_REQUEST} appointments may be cancelled per request (got ${appointmentIds.length}); nothing was cancelled`,
-    }];
-  }
-
-  const rejected: Array<{ id: number; reason: string }> = [];
-  const seen = new Set<number>();
-  for (const id of appointmentIds) {
-    const rejection = appointmentIdRejection(id, seen);
-    if (rejection) rejected.push(rejection);
-  }
-  return rejected;
-}
-
-function appointmentIdRejection(id: unknown, seen: Set<number>): { id: number; reason: string } | null {
-  if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
-    return {
-      id: typeof id === 'number' && Number.isFinite(id) ? id : -1,
-      reason: `appointment id ${JSON.stringify(id)} is not a positive integer`,
-    };
-  }
-  if (seen.has(id)) return { id, reason: 'duplicate appointment id in request' };
-  seen.add(id);
-  return null;
-}
-
 function appointmentLateCancelContext(row: any): { programId?: number; sessionTypeId?: number } {
   return { programId: positiveIdOrUndefined(row.ProgramId), sessionTypeId: positiveIdOrUndefined(row.SessionTypeId) };
 }
@@ -717,7 +680,11 @@ export async function cancelAppointmentsTool(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
 ): Promise<CancelAppointmentsResult> {
-  const shapeErrors = validateCancellationRequest(clientId, appointmentIds);
+  const shapeErrors = cancellationIdRejections(clientId, appointmentIds, {
+    parameter: 'appointmentIds',
+    noun: 'appointment',
+    maximum: MAX_CANCELLATIONS_PER_REQUEST,
+  });
   if (shapeErrors.length > 0) {
     return {
       success: false,
