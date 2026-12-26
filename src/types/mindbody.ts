@@ -1,15 +1,6 @@
 type Minutes = number;
 type SiteDateWithUtcTimeOfDay = string;
 
-export interface PaginationResponse {
-  PaginationResponse: {
-    RequestedLimit: number;
-    RequestedOffset: number;
-    PageSize: number;
-    TotalResults: number;
-  };
-}
-
 export interface Staff {
   Id: number;
   FirstName: string;
@@ -68,14 +59,6 @@ export interface GetClassesRequest {
   LocationIds?: number[];
   Limit?: number;
   Offset?: number;
-}
-
-export interface GetClassesResponse extends PaginationResponse {
-  Classes: Class[];
-}
-
-export interface GetStaffResponse extends PaginationResponse {
-  StaffMembers: Staff[];
 }
 
 export interface TeacherSchedule {
