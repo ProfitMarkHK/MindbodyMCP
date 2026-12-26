@@ -37,8 +37,9 @@ bun run scripts/op-sat.ts install sandbox   # or: prod
   message will be stored as the token.
 - On Linux, `secret-tool store --label ... service mindbody-op-sat account <profile>`
   is used, so `secret-tool` (libsecret) and a D-Bus session are required.
-- The installer reads the token back and fails if it is empty or differs from
-  what was entered. It does not check that 1Password accepts the token: run
+- The installer refuses empty input before it touches the store, so the token
+  already stored survives. After storing, it reads the token back and fails if it
+  differs from what was entered. It does not check that 1Password accepts the token: run
   `doctor` for that.
 - On Windows, the token is written from stdin to
   `%LOCALAPPDATA%\mindbody-op-sat\<profile>.bin`, protected with DPAPI

@@ -332,6 +332,11 @@ export async function installSat(
   ctx: SatContext = defaultSatContext(),
 ): Promise<void> {
   const input = (await ctx.readStdin()).trim();
+  if (!input) {
+    throw new Error(
+      `No 1Password service account token (SAT) was entered for ${profile}; nothing was stored`,
+    );
+  }
   const result = await ctx.runner.run(
     storeCommandFor("install", profile, ctx, { input }),
   );
