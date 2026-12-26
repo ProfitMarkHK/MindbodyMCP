@@ -329,6 +329,17 @@ describe("addClientToEnrollmentTool", () => {
       expect(client.getsTo("/client/clientschedule")[0].params).toMatchObject({ ClientId: CLIENT, StartDate: "2026-01-01", EndDate: "2027-12-31" });
     });
 
+    it("B179: still refuses a whole-enrollment booking over a past session, with advice that can be followed", async () => {
+      const { client } = enrolledClient();
+      client.visits = client.visits.slice(0, 1);
+      const result = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, undefined, undefined, false, false, false, undefined, client, client.cache);
+      expect(client.posts).toEqual([]);
+      expect(result.success).toBe(false);
+      expect(result.message).toContain("100001");
+      expect(result.message).toContain("A session that has started or is signed in cannot be cancelled");
+      expect(result.message).toContain("enrollDateForward or enrollOpenDates");
+    });
+
     it("counts only the sessions the request would book: date-forward and open dates", async () => {
       const { client, b, c } = enrolledClient();
       const forward = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, b, undefined, false, false, false, undefined, client, client.cache);
