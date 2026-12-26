@@ -1,0 +1,4 @@
+[test]
+root = "./tests"
+preload = ["./tests/support/git-bash-first.ts"]
+coverage = false
