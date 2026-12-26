@@ -78,15 +78,25 @@ with `STOP_HOOK_ACTIVE=true`; with both set, the runner prints `SKIP` and exits
 0 instead of looping. The guard is off unless explicitly enabled, so the
 pre-commit hook is never affected, and it never reads stdin, so it cannot hang.
 
-**Documentation-only commits skip the hook.** When every staged file is a
+**Documentation-only commits run only the gates that read documentation.** When every staged file is a
 `*.md` file, `LICENSE`, or an image asset (`.png`, `.jpg`, `.jpeg`, `.gif`,
-`.svg`, `.webp`, `.ico`, `.avif`), the hook prints a notice and exits 0 without
-running the gates. No automated gate reads those files (the secret scan already
-excludes `*.md`, and no gate opens an image), so the gates would only re-test
-unchanged code. The rule is by extension, not by directory: Gates 13 and 16
+`.svg`, `.webp`, `.ico`, `.avif`), the hook prints a notice and runs
+[`scripts/docs-gates.sh`](../scripts/docs-gates.sh) instead of the full suite. It
+takes a few seconds and runs every automated gate that such a change can break:
+
+- all the review-blocker gates (`bun scripts/review-gates.ts`): links (G2), names
+  and flags (G1, G3), and G17, the only secret check on Markdown;
+- the test files that read Markdown: `tests/deviation-records.test.ts`
+  (`docs/API.md`) and `tests/oauth-sign-in.test.ts` (sentences pinned in
+  `README.md` and `docs/AUTH.md`). They run with coverage off
+  (`scripts/docs-gates.bunfig.toml`), because the per-file threshold is only
+  meaningful for the whole suite. A new test that reads Markdown must be added to
+  the script; `tests/docs-only-change.test.ts` fails otherwise.
+
+The other gates would only re-test unchanged code. The rule is by extension, not by directory: Gates 13 and 16
 read `docs/openapi.json`, so a commit that touches it runs the full suite,
 while `docs/logo.jpg` does not. A commit that mixes docs with any other file
-runs the full suite. The skip lives only in the hook and CI; `bun run check`
+runs the full suite. The shortcut lives only in the hook and CI; `bun run check`
 always runs everything, and Gate 5 (documentation review) still applies to a
 docs-only change.
 
@@ -95,7 +105,9 @@ starts. Its first job, `changes`, runs
 [`scripts/ci-code-changed.sh`](../scripts/ci-code-changed.sh), which diffs the
 PR against its base (or a push against its previous tip) and prints
 `code=false` only when every changed file is `*.md`, `LICENSE` or one of the
-image extensions above; `docs/openapi.json` stays code. Every other job has
+image extensions above; `docs/openapi.json` stays code. In that case it also prints
+`docs=true`, which starts the `Documentation gates` job
+(`scripts/docs-gates.sh`). Every other job has
 `needs: changes` and `if: needs.changes.outputs.code == 'true'`, so on a
 docs-only change they are skipped. The skip is deliberately a job-level `if`
 and not a trigger-level `paths-ignore`: a skipped job reports a result and

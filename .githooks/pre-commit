@@ -2,7 +2,8 @@
 
 set -uo pipefail
 
-# A documentation-only commit skips the quality gates. Every staged path must be
+# A documentation-only commit runs only the gates that read documentation
+# (scripts/docs-gates.sh), not the full suite. Every staged path must be
 # *.md, LICENSE or an image asset (.png .jpg .jpeg .gif .svg .webp .ico .avif).
 # The rule is by extension, not by directory: docs/openapi.json is read by
 # Gates 13 and 16, so it still runs the full suite. CI uses the same matcher in
@@ -13,11 +14,13 @@ source "$repo_root/scripts/docs-only-change.sh"
 
 staged=$(git diff --cached --no-renames --name-only)
 if [ -n "$staged" ] && printf '%s\n' "$staged" | is_docs_only_change; then
-  echo "pre-commit: documentation-only commit, quality gates skipped (see docs/quality-gates.md)."
-  exit 0
+  echo "pre-commit: documentation-only commit, running only the gates that read documentation (see docs/quality-gates.md)."
+  gates="$repo_root/scripts/docs-gates.sh"
+else
+  gates="$repo_root/scripts/check-gates.sh"
 fi
 
-if bash "$repo_root/scripts/check-gates.sh"; then
+if bash "$gates"; then
   exit 0
 fi
 

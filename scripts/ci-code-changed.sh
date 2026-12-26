@@ -26,6 +26,7 @@ fi
 
 if [ -n "$files" ] && printf '%s\n' "$files" | is_docs_only_change; then
   echo code=false
+  echo docs=true
 else
   echo code=true
 fi

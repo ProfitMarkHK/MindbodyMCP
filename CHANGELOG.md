@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- A documentation-only commit or pull request now runs the gates that read Markdown (links, documented names, the Markdown secret check, deviation records and the pinned OAuth sentences) through `scripts/docs-gates.sh`, in the pre-commit hook and in a new `Documentation gates` CI job. It used to skip every gate.
 - Renaming a code file to a `.md` or image path no longer counts as a documentation-only change, so the pre-commit gates and the CI jobs run for it.
 - A Mindbody 2xx reply whose body is not valid JSON (an HTML page, an empty body or truncated JSON) is now an error instead of an empty list or zero result, and is never cached (#212). The error names only the method and path, never the query string, search text, client IDs or any part of the body. A POST is sent once and is not retried, and its message says the write may already have been applied and to reconcile before retrying; a GET with an unreadable 2xx is not retried either.
 - `scripts/mcp-sidecar.ps1 -Background` now returns to a caller that pipes or captures its output. The server used to inherit that pipe, so the call stayed open until the server stopped or the caller's time limit ran out.
