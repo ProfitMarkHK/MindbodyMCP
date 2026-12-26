@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { HELP, parseArgs, runProbe } from '../scripts/mb-auth-check.ts';
-import { buildStubEnv, MindbodyStub, type StubResponse } from './support/mindbody-stub.ts';
+import { buildStubEnv, MindbodyStub, STUB_FIXTURES, type StubResponse } from './support/mindbody-stub.ts';
 
 type Reply = { status: number; data?: unknown } | { timeout: true } | { cutOffAfter: number };
 
@@ -303,18 +303,24 @@ describe('mb-auth-check probe', () => {
 });
 
 describe('mb-auth-check client search, through the real server client against a stub', () => {
-  const cases: Array<[string, StubResponse, string]> = [
+  const refusedServerClientToken: StubResponse = { status: 401, body: { Error: { Code: 'Unauthorized', Message: 'Invalid username or password' } } };
+  const cases: Array<[string, StubResponse, string, StubResponse?]> = [
     ['a bare 500', { status: 500, rawBody: '' }, 'Verdict: inconclusive. Mindbody gave no usable answer'],
     ['a 500 with a Mindbody error body', { status: 500, body: { Error: { Code: 'ServerError', Message: 'try later' } } }, 'Verdict: inconclusive. The client search failed with the Mindbody error above'],
     ['a bare 403', { status: 403, rawBody: '' }, 'Verdict: auth is broken'],
+    ["a 401 to the server client's own token request", { status: 200, body: { Clients: [] } }, 'Verdict: auth is broken', refusedServerClientToken],
   ];
-  for (const [name, reply, verdict] of cases) {
+  for (const [name, reply, verdict, secondTokenReply] of cases) {
     it.concurrent(`gives the right verdict for ${name}`, async () => {
       const scratchDir = mkdtempSync(join(tmpdir(), 'mb-auth-check-'));
       const stub = await MindbodyStub.start();
       try {
         stub.setFault('GET', '/public/v6/client/clientcompleteinfo', { status: 200, body: { Client: { Id: 42, FirstName: 'Ada' } } });
         stub.setFault('GET', '/public/v6/client/clients', reply);
+        if (secondTokenReply) {
+          const issued: StubResponse = { status: 200, body: { AccessToken: STUB_FIXTURES.accessToken, Expires: STUB_FIXTURES.accessTokenExpiry } };
+          stub.setTokenResponder((attempt) => (attempt === 1 ? issued : secondTokenReply));
+        }
         const proc = Bun.spawn([process.execPath, resolve(__dirname, '../scripts/mb-auth-check.ts'), '--client-id', '42'], {
           cwd: scratchDir,
           env: buildStubEnv({ apiUrl: stub.apiUrl, scratchDir }),
@@ -324,7 +330,9 @@ describe('mb-auth-check client search, through the real server client against a 
         });
         const output = await new Response(proc.stdout).text();
         expect(output).toContain('ok    GET /site/activationcode -> 200');
+        expect(output).toContain('ok    POST /usertoken/issue -> 200');
         expect(output).toContain('FAIL  GET /client/clients');
+        if (secondTokenReply) expect(output).toContain('Mindbody user token request failed (401)');
         expect(output).toContain(verdict);
         expect(await proc.exited).toBe(1);
       } finally {
