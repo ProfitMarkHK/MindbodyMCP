@@ -139,3 +139,26 @@ The beta becomes hosted only when a hosted channel can name the actor in
 Mindbody records (per-user Mindbody credentials mapped from an authenticated
 identity), read and write permissions are separated, the sign-in flow is
 verified with the intended clients, and an operator approves it.
+
+## Approved separately: one read-only container beside an OpenWork worker
+
+The operator approved one hosted deployment on 2026-12-26, against the live site and
+read-only: a container on Lissome's own server that serves the agents in one OpenWork group
+worker. It is not part of the sandbox beta. It is allowed only while all of these hold:
+
+- `MCP_READ_ONLY` is unset or `true`. No launcher or flag that turns writes on is used.
+- `MINDBODY_RESTRICT_TO_CONFIGURED_SITE=true`, with `MINDBODY_SITE_ID` set to the one
+  approved site.
+- It runs `MINDBODY_DEPLOYMENT=local` with `MINDBODY_CREDENTIAL=shared` over HTTP on
+  `127.0.0.1`, inside the worker's network namespace, with the Host check on. No port is
+  published and no public hostname points at it.
+- The values come from Azure Key Vault and reach the container as plain variables. They are
+  in no env file, compose file or client config, and the worker's agents cannot read them.
+  They change by updating the vault and recreating the container.
+- The worker's sign-in policy names each person who may open it.
+- A verification run that only reads passes before staff use it.
+
+This is how it meets the list in [`docs/RAILWAY.md`](RAILWAY.md#read-only-mode). Two limits
+remain and the operator accepts them. The source login may be able to write if it is used
+outside this server, because the guard does not reduce the login's own permissions. Every
+caller acts as that one login, so Mindbody records do not show the person.
