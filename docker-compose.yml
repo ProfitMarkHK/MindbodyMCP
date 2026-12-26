@@ -27,9 +27,6 @@ services:
       # Mindbody API Configuration (non-secret endpoint only)
       MINDBODY_API_URL: ${MINDBODY_API_URL:-https://api.mindbodyonline.com/public/v6}
       
-      # Cache Configuration
-      CACHE_TTL_MINUTES: ${CACHE_TTL_MINUTES:-5}
-      
       # SSL Configuration (for production)
       MCP_SSL_CERT: ${MCP_SSL_CERT:-}
       MCP_SSL_KEY: ${MCP_SSL_KEY:-}
@@ -83,8 +80,6 @@ services:
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:?set CF_ACCESS_AUD}
 
       MINDBODY_API_URL: ${MINDBODY_API_URL:-https://api.mindbodyonline.com/public/v6}
-
-      CACHE_TTL_MINUTES: ${CACHE_TTL_MINUTES:-5}
 
     restart: unless-stopped
     healthcheck:
