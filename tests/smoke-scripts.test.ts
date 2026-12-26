@@ -8,7 +8,9 @@ import { buildStubEnv, MindbodyStub, STUB_FIXTURES } from './support/mindbody-st
 
 setDefaultTimeout(60_000);
 
+const SCRIPT_LIMIT_MS = 20_000;
 const SERVER_ENTRY = resolve(__dirname, '../src/index.ts');
+const TOOL_SMOKE_SCRIPT = resolve(__dirname, 'test-tool.ts');
 const SSE_SMOKE_SCRIPT = resolve(__dirname, 'test-sse-client.ts');
 
 let stub: MindbodyStub;
@@ -27,7 +29,7 @@ afterEach(async () => {
 });
 
 async function runScript(script: string, extraEnv: Record<string, string> = {}): Promise<{ code: number; output: string }> {
-  const proc = Bun.spawn([process.execPath, script], { cwd: scratchDir, env: { ...env, ...extraEnv }, stdout: 'pipe', stderr: 'pipe' });
+  const proc = Bun.spawn([process.execPath, script], { cwd: scratchDir, env: { ...env, ...extraEnv }, stdout: 'pipe', stderr: 'pipe', timeout: SCRIPT_LIMIT_MS });
   const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { code, output: Bun.stripANSI(stdout + stderr) };
 }
@@ -62,6 +64,14 @@ async function withSseServer<T>(run: (sseUrl: string) => Promise<T>): Promise<T>
     await proc.exited;
   }
 }
+
+describe('test:tool', () => {
+  it('exits 1 when the tool call fails', async () => {
+    const { code, output } = await runScript(TOOL_SMOKE_SCRIPT);
+    expect(output).toContain('Test failed: Teacher "Alexia Bauer" not found');
+    expect(code).toBe(1);
+  });
+});
 
 describe('test:sse concurrent connections check', () => {
   it('fails when any client received no tools, and names that client', () => {
