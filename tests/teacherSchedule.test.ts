@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { SpecValidatingClient } from "./spec-validating-client.js";
-import { findTeacherByName } from "../src/tools/teacherSchedule.js";
+import { findTeacherByName, getTeacherScheduleTool } from "../src/tools/teacherSchedule.js";
 import { SimpleCache } from "../src/cache/index.js";
 
 const spec = JSON.parse(
@@ -54,6 +54,18 @@ describe("findTeacherByName (issue #4)", () => {
   it("does not resolve a first name to a staff member whose full name is longer", async () => {
     const result = await matchWithFreshCache("Maria", [staff(1, "Maria", "Garcia")]);
     expect(result).toBeNull();
+  });
+
+  it("B147: a staff row without a Name neither breaks other lookups nor hides its own teacher", async () => {
+    const nameless = { Id: 7, FirstName: "Lena", LastName: "Ko" } as ReturnType<typeof staff>;
+    const rows = [nameless, { Id: 8 } as ReturnType<typeof staff>, staff(1, "Maria", "Garcia")];
+    expect((await matchWithFreshCache("Maria Garcia", rows))?.Id).toBe(1);
+    expect((await matchWithFreshCache("lena ko", rows))?.Id).toBe(7);
+    expect(await matchWithFreshCache("Nobody Here", rows)).toBeNull();
+
+    const client = new SpecValidatingClient(spec, { StaffMembers: rows, Classes: [] });
+    const schedule = await getTeacherScheduleTool("Lena Ko", "2026-12-01", "2026-12-08", client, new SimpleCache(5), new SimpleCache(5));
+    expect(schedule.teacher.name).toBe("Lena Ko");
   });
 
   it("returns null when no staff member matches", async () => {
