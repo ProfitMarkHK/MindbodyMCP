@@ -43,7 +43,7 @@ Write tools are hidden and rejected, and only `GET`, `HEAD` and `OPTIONS` reach 
 The v6 API does not expose a site's late-cancel windows, so the operator states them. `MINDBODY_LATE_CANCEL_WINDOW_HOURS` is the default. `MINDBODY_LATE_CANCEL_WINDOW_RULES` is an optional JSON array checked first, in order; first match wins.
 - A rule is `{ serviceId?, programId?, sessionTypeId?, hours }`: at least one id, every named id must match, ids positive integers, `hours` positive. Unknown keys are errors.
 - `serviceId` is the pricing option (`Visit.ProductId`), not the client's purchase (`Visit.ServiceId`). Appointments carry no pricing-option id, so their rules key on `programId`/`sessionTypeId`.
-- Fail closed: a rule that names an id the booking does not reveal refuses rather than being skipped; no match and no default refuses; malformed rules refuse every `lateCancel: true` before any lookup, naming the entry. `lateCancel: false` is never affected.
+- Fail closed: a rule that names an id the booking does not reveal refuses rather than being skipped; no match and no default refuses; malformed rules refuse every `lateCancel: true` before any lookup, naming the entry. A `MINDBODY_LATE_CANCEL_WINDOW_HOURS` that is not a positive number (`24h`, `0`) refuses the same way and is not treated as unset. In `cancelClientBooking` both also refuse an omitted `lateCancel`. `lateCancel: false` is never affected.
 - With no rules set, behaviour and messages are exactly the single-window ones. Refusals and `cancelClientBooking`'s `decision.windowSource` name the rule that applied. Details: `docs/API.md`, "Per-service windows". Code: `src/utils/lateCancel.ts`.
 
 ## Dates and timezones
