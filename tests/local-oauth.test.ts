@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import fs from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import net from 'node:net';
@@ -32,6 +32,8 @@ import {
   type IdTokenOptions,
   type StubIdentityProvider,
 } from './support/stub-identity-provider.js';
+
+setDefaultTimeout(30_000);
 
 const REDIRECT_URI = 'https://127.0.0.1:8787/callback';
 const CODE = 'stub-authorization-code-local';

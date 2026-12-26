@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, mock } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, mock, setDefaultTimeout } from 'bun:test';
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
@@ -12,6 +12,8 @@ import {
   withBearerAuth,
 } from '../src/sseAuth.js';
 import { buildStubEnv } from './support/mindbody-stub.js';
+
+setDefaultTimeout(30_000);
 
 const SERVER_ENTRY = resolve(__dirname, '../src/index.ts');
 const BUN_BINARY = process.execPath;

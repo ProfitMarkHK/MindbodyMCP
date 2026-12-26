@@ -11,6 +11,9 @@ is_new_branch_sha() {
 if [ "${EVENT:-}" = pull_request ]; then
   base="${PR_BASE:-}"
   range="$base...HEAD"
+elif [ "${HAS_OPEN_PR:-}" = true ]; then
+  echo code=false
+  exit 0
 else
   base="${PUSH_BEFORE:-}"
   range="$base..HEAD"

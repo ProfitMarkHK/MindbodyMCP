@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { randomBytes, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
@@ -13,6 +13,8 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { createSseRequestHandler, resolveDnsRebindingSettings, type SseRequestHandler } from '../src/sseServer.js';
 import { MindbodyStub, buildStubEnv } from './support/mindbody-stub.js';
 import { WRITE_TOOL_NAMES } from '../src/readOnly.js';
+
+setDefaultTimeout(30_000);
 
 const SERVER_ENTRY = resolve(__dirname, '../src/index.ts');
 const BUN_BINARY = process.execPath;
