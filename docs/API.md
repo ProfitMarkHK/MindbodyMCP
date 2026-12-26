@@ -132,7 +132,7 @@ interface StaffAppointmentsResponse {
 
 ### addAppointment
 
-Wraps `POST /appointment/addappointment` and returns `appointment` from the response's `Appointment`. If a 200 has no `Appointment` (missing or `null`), the booking may still be saved, so the tool returns `success: true` with no `appointment` and a message telling the caller to look the appointment up with `getStaffAppointments` before booking again. That reply has not been observed. A refused call returns `success: false` and the error text.
+Wraps `POST /appointment/addappointment` and returns `appointment` from the response's `Appointment`. If a 200 has no appointment details (`Appointment` is missing, `null`, or has no positive `Id`, as in `{}`), the booking may still be saved, so the tool returns `success: true` with no `appointment` and a message telling the caller to look the appointment up with `getStaffAppointments` before booking again. That reply has not been observed. A refused call returns `success: false` and the error text.
 
 ### updateAppointment
 
@@ -202,7 +202,7 @@ interface UpdateAppointmentResponse {
 }
 ```
 
-If a 200 has no `Appointment` (missing or `null`), the update may still be applied, so the tool returns `success: true` with no `appointment` and a message telling the caller to look the appointment up with `getStaffAppointments` before repeating the update. That reply has not been observed. A refused call returns `success: false` and the error text.
+If a 200 has no appointment details (`Appointment` is missing, `null`, or has no positive `Id`, as in `{}`), the update may still be applied, so the tool returns `success: true` with no `appointment` and a message telling the caller to look the appointment up with `getStaffAppointments` before repeating the update. That reply has not been observed. A refused call returns `success: false` and the error text.
 
 #### Dry run
 

@@ -919,6 +919,18 @@ describe("updateAppointmentTool — the write", () => {
     }
   });
 
+  it("B152: treats an appointment without an Id as no appointment details", async () => {
+    for (const appointment of [{}, { Id: null }, { Id: 0 }, { Status: "Booked" }]) {
+      const client = new RecordingClient([row(5)], () => ({ Appointment: appointment }));
+      const result = await updateAppointmentTool(CLIENT, 5, undefined, undefined, undefined, undefined, "n", undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+      expect(result.success).toBe(true);
+      expect(result.rejected).toEqual([]);
+      expect("appointment" in result).toBe(false);
+      expect(result.message).toContain("sent no appointment details");
+      expect(client.posts).toHaveLength(1);
+    }
+  });
+
   it("reports an upstream failure", async () => {
     const client = new RecordingClient([row(5)], () => { throw new Error("Mindbody API Error: nope (Code: 400)"); });
     const result = await updateAppointmentTool(CLIENT, 5, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
@@ -1133,6 +1145,17 @@ describe("addAppointmentTool", () => {
       expect(result.message).toContain("sent no appointment details");
       expect(result.message).toContain("Do not repeat the booking yet");
       expect(result.message).toContain("getStaffAppointments");
+      expect(client.posts).toHaveLength(1);
+    }
+  });
+
+  it("B152: treats an appointment without an Id as no appointment details", async () => {
+    for (const appointment of [{}, { Id: null }, { Id: 0 }, { Status: "Booked" }]) {
+      const client = new RecordingClient([], () => ({ Appointment: appointment }));
+      const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, undefined, false, undefined, undefined, client);
+      expect(result.success).toBe(true);
+      expect("appointment" in result).toBe(false);
+      expect(result.message).toContain("sent no appointment details");
       expect(client.posts).toHaveLength(1);
     }
   });

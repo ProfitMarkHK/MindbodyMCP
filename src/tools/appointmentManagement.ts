@@ -154,6 +154,10 @@ function dryRunOptionRefusal(test?: boolean, sendEmail?: boolean, applyPayment?:
   return null;
 }
 
+function hasAppointmentDetails(appointment: any): boolean {
+  return Number(appointment?.Id) > 0;
+}
+
 const BOOKED_WITHOUT_DETAILS_MESSAGE =
   'Mindbody accepted the booking request but sent no appointment details. ' +
   'Do not repeat the booking yet: that could book the client twice. ' +
@@ -187,7 +191,7 @@ function bookingResult(response: any): {
   message: string;
 } {
   const appointment = response?.Appointment;
-  if (appointment === undefined || appointment === null) {
+  if (!hasAppointmentDetails(appointment)) {
     return { success: true, message: BOOKED_WITHOUT_DETAILS_MESSAGE };
   }
   return {
@@ -497,7 +501,7 @@ const UPDATED_WITHOUT_DETAILS_MESSAGE =
 
 function updateResult(response: any): UpdateAppointmentResult {
   const appointment = response?.Appointment;
-  if (appointment === undefined || appointment === null) {
+  if (!hasAppointmentDetails(appointment)) {
     return { success: true, rejected: [], message: UPDATED_WITHOUT_DETAILS_MESSAGE };
   }
   return {

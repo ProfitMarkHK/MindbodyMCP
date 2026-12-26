@@ -457,7 +457,7 @@ Book a new appointment.
 - `notes` (optional): Appointment notes
 - `test` (optional, default false): Dry run, sent as `Test: true`. Mindbody validates the booking and saves no appointment; the result has `dryRun: true` and no `appointment`. Refused with `sendEmail` or `applyPayment`. Observed on `-99` (2026-11-27, E-6)
 
-When Mindbody accepts the booking but sends no appointment details, the result is `success: true` with no `appointment` and no `dryRun`, and the message says so. Look the appointment up with `getStaffAppointments` (`clientId`, and the booking date as `startDate` and `endDate`) before booking again: a repeat could book the client twice.
+When Mindbody accepts the booking but sends no appointment details (no appointment, or one without an ID), the result is `success: true` with no `appointment` and no `dryRun`, and the message says so. Look the appointment up with `getStaffAppointments` (`clientId`, and the booking date as `startDate` and `endDate`) before booking again: a repeat could book the client twice.
 
 ### `updateAppointment`
 Update an existing appointment: reschedule, change staff, session type or notes, or apply a status action. Rescheduling is an update with a new `startDateTime`. This tool does not cancel; use `cancelAppointments`.
@@ -486,7 +486,7 @@ Update an existing appointment: reschedule, change staff, session type or notes,
 
 **Returns:** `{ success, appointment?, rejected: [{ id, reason }], message }`
 
-When Mindbody accepts the update but sends no appointment details, the result is `success: true` with no `appointment` and no `dryRun`, and the message says so. Look the appointment up with `getStaffAppointments` (`clientId`, the ID in `appointmentIds`, and a `startDate` and `endDate` that cover its date before and after the update) before repeating the update: it may already be applied.
+When Mindbody accepts the update but sends no appointment details (no appointment, or one without an ID), the result is `success: true` with no `appointment` and no `dryRun`, and the message says so. Look the appointment up with `getStaffAppointments` (`clientId`, the ID in `appointmentIds`, and a `startDate` and `endDate` that cover its date before and after the update) before repeating the update: it may already be applied.
 
 ### `cancelAppointments`
 Cancel future appointments for one client. This is the only cancel path in the server.
