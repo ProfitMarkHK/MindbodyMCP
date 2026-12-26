@@ -168,6 +168,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 - Dead code with no caller: unused request and response types, date helpers, the unused general cache, two unread error marker fields, an unused constant, the `rimraf` dev dependency, the root `.npmignore`, `docs/swagger-ui.html` and `tests/test-bun-compat.ts`. No tool changes behaviour.
 - `addAppointment` and `updateAppointment` no longer list `executePayment`, which was deprecated and never sent to Mindbody. A caller that still sends it gets no error: it is ignored, as before.
+- The OAuth probe's formula note test (`--note-client` without `--contact-log`, and `--note-appointment`). Formula notes cannot prove who wrote them, and contact logs did (`docs/oauth-investigation.md`). `--note-client` now needs `--contact-log`. The server does not use the probe.
 
 ### Security
 - The SSE transport authenticates inbound clients with `MCP_AUTH_TOKEN` (constant-time compare). Every request except `GET /health` and `OPTIONS` without the token gets `401`, before a session is created and before the DNS-rebinding check. Previously anyone who could reach the port could open sessions with the server's Mindbody credentials (#40).
