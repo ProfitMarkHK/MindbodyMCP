@@ -96,7 +96,9 @@ describe("docs-only-change matcher", () => {
   });
 
   it("rejects an empty or blank path list", () => {
-    expect(matches([])).toBe(false);
+    const noLines = bashRun('source "$1"; is_docs_only_change </dev/null', [MATCHER], REPO_ROOT);
+    expect(noLines).toEqual({ code: 1, stdout: "", stderr: "" });
+    expect(matches([""])).toBe(false);
     expect(matches(["README.md", ""])).toBe(false);
   });
 
