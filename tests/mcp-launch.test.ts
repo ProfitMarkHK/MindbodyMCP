@@ -119,6 +119,25 @@ describe("dev-run secret pointers", () => {
     }
   });
 
+  it("runs the credential probe and the web sign-in on the sandbox only, pinned to site -99", async () => {
+    for (const script of ["scripts/mb-auth-check.ts", "scripts/mb-web-login.ts"]) {
+      expect(parseLaunchArgs(["sandbox", "--run", script]).run?.script).toBe(script);
+      expect(() => parseLaunchArgs(["prod", "--confirm-prod", "--run", script])).toThrow(/not allowed on prod/);
+    }
+    const home = mkdtempSync(join(tmpdir(), "mcp-launch-probe-"));
+    try {
+      writeRefFile(home, "sandbox", SANDBOX_REFS);
+      const runner = recordingRunner([
+        { exitCode: 0, stdout: SAT, stderr: "" },
+        { exitCode: 0, stdout: SANDBOX_VALUES, stderr: "" },
+      ]);
+      await launch("sandbox", context(home, { runner }), { script: "scripts/mb-auth-check.ts", args: ["--client-id", "1"] });
+      expect(runner.calls[2].env?.MINDBODY_SITE_ID).toBe("-99");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("resolves the secret pointer for a --run dev script and never for the server", async () => {
     const home = mkdtempSync(join(tmpdir(), "mcp-launch-secret-"));
     try {

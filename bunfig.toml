@@ -18,6 +18,9 @@ hot = true
 # only thing that scopes it. Explicit paths still work (e.g. the opt-in live tier,
 # `bun test ./tests/live/mindbody-live.e2e.ts`).
 root = "./tests"
+# On Windows, put Git Bash ahead of the WSL bash in System32, which has no bun: the script
+# tests spawn `bash` and would otherwise fail on a healthy checkout.
+preload = ["./tests/support/git-bash-first.ts"]
 coverage = true
 # Fraction (0.0-1.0), enforced per file against BOTH % Funcs and % Lines.
 # 0.10 is the measured floor, not a percentage: 80 meant 8000% and could never

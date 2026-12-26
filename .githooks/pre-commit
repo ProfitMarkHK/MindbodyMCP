@@ -17,4 +17,14 @@ if [ -n "$staged" ] && printf '%s\n' "$staged" | is_docs_only_change; then
   exit 0
 fi
 
-exec bash "$repo_root/scripts/check-gates.sh"
+if bash "$repo_root/scripts/check-gates.sh"; then
+  exit 0
+fi
+
+cat >&2 <<'MESSAGE'
+
+pre-commit: a gate failed, so nothing was committed. Do not bypass this hook (--no-verify, core.hooksPath).
+If the staged change caused the failure, fix it. If it fails without your change too, leave the work
+uncommitted and tell the user which test fails and why: whether to commit anyway is their decision.
+MESSAGE
+exit 1
