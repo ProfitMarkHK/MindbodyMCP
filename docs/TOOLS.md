@@ -113,7 +113,7 @@ Update existing client information.
 
 **Parameters:**
 - `clientId` (required): Client ID
-- `updates` (required): Object with fields to update
+- `updates` (required): Object with fields to update. Omitted fields are left alone; an empty string is sent to Mindbody as given
 
 ### `getClientVisits`
 Get client's attendance history.

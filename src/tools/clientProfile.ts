@@ -180,7 +180,8 @@ const CLIENT_UPDATE_FIELDS: ReadonlyArray<readonly [keyof ClientUpdates, string]
 function clientUpdatePayload(updates: ClientUpdates): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   for (const [from, to] of CLIENT_UPDATE_FIELDS) {
-    if (updates[from]) payload[to] = updates[from];
+    const value = updates[from];
+    if (value !== undefined && value !== null) payload[to] = value;
   }
   if (updates.sendAccountEmails !== undefined) payload.SendAccountEmails = updates.sendAccountEmails;
   return payload;

@@ -708,7 +708,7 @@ Updates an existing client. The server nests the changed fields under `Client`, 
 | Parameter | Type | Required | Description | Default |
 |-----------|------|----------|-------------|---------|
 | `clientId` | string | Yes | Client to update | - |
-| `updates` | object | Yes | Any of `firstName`, `lastName`, `email`, `mobilePhone`, `birthDate`, `addressLine1`, `city`, `state`, `postalCode`, `emergencyContactName`, `emergencyContactPhone`, `sendAccountEmails`. Only the fields given are sent. | - |
+| `updates` | object | Yes | Any of `firstName`, `lastName`, `email`, `mobilePhone`, `birthDate`, `addressLine1`, `city`, `state`, `postalCode`, `emergencyContactName`, `emergencyContactPhone`, `sendAccountEmails`. Only the fields given are sent. An empty string is a given field: it is sent as `""`, not dropped. Whether Mindbody then clears the field, ignores it or refuses it is unverified, so read the client back after blanking one. | - |
 
 #### Request body
 

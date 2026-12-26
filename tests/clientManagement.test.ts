@@ -646,6 +646,14 @@ describe("updateClientTool", () => {
     expect(post.body.Client, "UpdateClientRequest nests the fields under Client").toEqual({ Id: "c-9", FirstName: "Grace B" });
     expect(Object.keys(post.body).sort()).toEqual(["Client", "CrossRegionalUpdate"]);
   });
+
+  it("B108: sends an empty string as given and leaves omitted fields out", async () => {
+    const recorder = new PostBodyRecordingClient(createdClientResponse);
+
+    await updateClientTool("c-9", { firstName: "Grace B", email: "", mobilePhone: "", emergencyContactName: undefined }, recorder);
+
+    expect(recorder.posts[0].body.Client).toEqual({ Id: "c-9", FirstName: "Grace B", Email: "", MobilePhone: "" });
+  });
 });
 
 describe("addClientArrivalTool (C-24)", () => {
