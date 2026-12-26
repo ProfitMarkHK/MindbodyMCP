@@ -245,8 +245,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           type: 'object',
           properties: {
             teacherName: { type: 'string', description: 'The name of the teacher' },
-            startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
-            endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 7 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
           },
           required: ['teacherName'],
         },
@@ -278,8 +278,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
         inputSchema: {
           type: 'object',
           properties: {
-            startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
-            endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: now through 7 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
             locationIds: { type: 'array', items: { type: 'number' }, description: 'Location IDs to filter by' },
             classDescriptionIds: { type: 'array', items: { type: 'number' }, description: 'Class description IDs' },
             staffIds: { type: 'array', items: { type: 'number' }, description: 'Staff IDs to filter by' },
@@ -450,8 +450,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
-            startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
-            endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: the last 30 days through today at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
           },
           required: ['clientId'],
         },
@@ -463,8 +463,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
-            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD); default today at the site' },
-            endDate: { type: 'string', description: 'End date (YYYY-MM-DD); default 30 days after today at the site' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 30 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
           },
           required: ['clientId'],
         },
@@ -497,7 +497,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'getClientAccountBalances',
-        description: 'Get client\'s account balances',
+        description: 'Get client\'s account balances. An id that returns no client is a not-found error, not a zero balance',
         inputSchema: {
           type: 'object',
           properties: {
@@ -536,14 +536,14 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
         description:
           'Get a client\'s purchase history with prices (read-only): description, price, amount paid, discount, tax, ' +
           'account-payment flag and the nested sale with its items and payments. Default window: the last 365 days through ' +
-          'today in the site timezone. Use a one-day window to check for an existing sale before a checkout, or saleId to read one sale back. ' +
+          'today in the site timezone; with only endDate, the 365 days before it; with only startDate, through today or its own day if later. Use a one-day window to check for an existing sale before a checkout, or saleId to read one sale back. ' +
           'sale.saleDateTime is site-local (no UTC offset); do not convert it',
         inputSchema: {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
-            startDate: { type: 'string', description: 'Purchases on or after this site-local date (YYYY-MM-DD). Default: 365 days ago' },
-            endDate: { type: 'string', description: 'Purchases up to the end of this site-local date (YYYY-MM-DD). Default: today' },
+            startDate: { type: ['string', 'null'], description: 'Purchases on or after this site-local date (YYYY-MM-DD, sent as T00:00:00). A timestamp with a T keeps its own time; the time is not validated and an offset is not interpreted. The date part must be a valid calendar date; given alone, it must be in the years 1900 to 2100, and T24 on today or a later day is refused. Its day must not be after the day of endDate; on one day, two offset-free YYYY-MM-DDTHH:MM:SS timestamps (fraction optional) must also be in time order. Leave out or pass null for the default; an empty string is refused. Default: 365 days before endDate, or before today when endDate is not given either' },
+            endDate: { type: ['string', 'null'], description: 'Purchases up to this site-local date (YYYY-MM-DD, sent as T23:59:59). A timestamp with a T keeps its own time, so 2026-10-31T12:00:00 stops at noon: pass only the date for the whole day. The date part must be a valid calendar date; given alone, it and the start 365 days before it must be in the years 1900 to 2100. The time is not validated and an offset is not interpreted. Leave out or pass null for the default; an empty string is refused. Default: today at the site, or the day of startDate if later (the next midnight when startDate is a timestamp on that last day)' },
             saleId: { type: 'number', description: 'Only the record for this sale ID' },
           },
           required: ['clientId'],
@@ -705,8 +705,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
         inputSchema: {
           type: 'object',
           properties: {
-            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Default: 1st of the current month' },
-            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local). Default: today' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: the 1st of the current month through today at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
             productsOnly: { type: 'boolean', description: 'Keep only retail product items (IsService false) and drop sales left empty' },
             salesRepIds: { type: 'array', items: { type: 'number' }, description: 'Only sales credited to these sales rep (staff) IDs' },
             clientIds: { type: 'array', items: { type: 'string' }, description: 'Only sales to these client IDs' },
@@ -824,7 +824,9 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'purchaseContract',
-        description: 'Purchase a contract/membership',
+        description:
+          'Purchase a contract/membership. If Mindbody reports payment processing failures the result is success: false, ' +
+          'but the contract may already exist: check getClientContracts before retrying, or the client may be sold it twice',
         inputSchema: {
           type: 'object',
           properties: {
@@ -918,8 +920,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           properties: {
             staffIds: { type: 'array', items: { type: 'number' }, description: 'Staff IDs' },
             locationIds: { type: 'array', items: { type: 'number' }, description: 'Location IDs' },
-            startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
-            endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 7 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
             appointmentIds: { type: 'array', items: { type: 'number' }, description: 'Appointment IDs' },
             clientId: { type: 'string', description: 'Client ID (a single client)' },
             summaryOnly: { type: 'boolean', description: 'Return counts per staff member and status instead of the appointments (default false)' },
@@ -1087,8 +1089,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
             sessionTypeIds: { type: 'array', items: { type: 'number' }, description: 'Session type IDs' },
             locationIds: { type: 'array', items: { type: 'number' }, description: 'Location IDs' },
             staffIds: { type: 'array', items: { type: 'number' }, description: 'Staff IDs' },
-            startDate: { type: 'string', description: 'Start date' },
-            endDate: { type: 'string', description: 'End date' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 7 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
             appointmentId: { type: 'number', description: 'Appointment ID for rescheduling' },
           },
           required: ['sessionTypeIds'],
@@ -1116,8 +1118,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           properties: {
             locationIds: { type: 'array', items: { type: 'number' }, description: 'Location IDs' },
             staffIds: { type: 'array', items: { type: 'number' }, description: 'Staff IDs' },
-            startDate: { type: 'string', description: 'Start date' },
-            endDate: { type: 'string', description: 'End date' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 7 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
             ignorePrepFinishTimes: { type: 'boolean', description: 'Ignore appointment prep/finish times' },
           },
         },
@@ -1134,8 +1136,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
             staffIds: { type: 'array', items: { type: 'number' }, description: 'Staff IDs' },
             programIds: { type: 'array', items: { type: 'number' }, description: 'Program IDs (enrollment programs: getPrograms with scheduleType Enrollment)' },
             sessionTypeIds: { type: 'array', items: { type: 'number' }, description: 'Session type IDs' },
-            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD); default today at the site' },
-            endDate: { type: 'string', description: 'End date (YYYY-MM-DD); default 365 days after startDate' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 365 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
           },
         },
       },
@@ -1165,7 +1167,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
             startDate: { type: 'string', description: 'Start date (YYYY-MM-DD); default today at the site' },
-            endDate: { type: 'string', description: 'End date (YYYY-MM-DD); default 365 days after startDate' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD); default 365 days after today at the site' },
           },
           required: ['clientId'],
         },
@@ -1364,8 +1366,8 @@ const clientToolHandlers: Record<string, ToolHandler> = {
   },
   getClientPurchases: async (args) => {
     const purchasesResult = await getClientPurchasesTool(args.clientId as string, {
-      startDate: typeof args.startDate === 'string' ? args.startDate : undefined,
-      endDate: typeof args.endDate === 'string' ? args.endDate : undefined,
+      startDate: args.startDate as string | undefined,
+      endDate: args.endDate as string | undefined,
       saleId: typeof args.saleId === 'number' ? args.saleId : undefined,
     });
     return jsonResult(purchasesResult);

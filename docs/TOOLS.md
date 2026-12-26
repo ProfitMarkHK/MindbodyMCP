@@ -15,6 +15,8 @@ Get all classes with comprehensive filtering options.
 - `classDescriptionIds` (optional): Array of class type IDs
 - `staffIds` (optional): Array of instructor IDs
 
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers now through 7 days ahead in the site's zone.
+
 **Returns:** List of classes with availability, instructor, location, and booking status
 
 ### `getClassDescriptions`
@@ -123,7 +125,7 @@ Get client's attendance history.
 - `startDate` (optional): Start date
 - `endDate` (optional): End date
 
-Default window: the last 30 days through today in the site's zone.
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers the last 30 days through today in the site's zone.
 
 **Returns:** Visit history with attendance stats, no-shows, late cancels. `totalNoShows` counts visits that have started (site-local time) with neither a sign-in nor a late cancel; a visit still to come is listed and counted in `totalVisits`, but is not a no-show. A visit carries ids only (C-15), so `location` and `instructor` come from the cached location and staff catalogues and are `undefined` when the catalogue does not hold the id; `locationId` and `staffId` are always on the row. The `byLocation` and `byInstructor` roll-ups count signed-in visits under the resolved name, else the raw id, and skip a visit with neither.
 
@@ -132,7 +134,7 @@ A client's bookings in a window, one flat row per booking, for working out which
 
 **Parameters:**
 - `clientId` (required): Client ID
-- `startDate`, `endDate` (optional): YYYY-MM-DD, sent unchanged. Default: today through 30 days ahead in the site's zone (`DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS`)
+- `startDate`, `endDate` (optional): YYYY-MM-DD, sent unchanged. Given only one of `startDate` and `endDate`, it covers that one day. With neither: today through 30 days ahead in the site's zone (`DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS`)
 
 `productId` (the visit's pricing option) and `sessionTypeId` (from the class) are also returned; late-cancel rules match on them.
 
@@ -170,6 +172,8 @@ Get client's account and credit balances.
 **Parameters:**
 - `clientId` (required): Client ID
 
+**Returns:** `{ accountBalance, creditCard?: { cardType, lastFour } }`. When Mindbody returns no client for the id, the call fails with a client not found error; it never reports that as a zero balance.
+
 ### `getClientContracts`
 View client's contracts and auto-renewing memberships.
 
@@ -190,7 +194,7 @@ A client's purchase history with prices (`GET /client/clientpurchases`, every pa
 
 **Parameters:**
 - `clientId` (required): Client ID
-- `startDate`, `endDate` (optional): YYYY-MM-DD, site-local, sent as `StartDate` `T00:00:00` and `EndDate` `T23:59:59`. Both are always sent, because the endpoint's own defaults (`now` through end of today) return almost nothing. Default: 365 days back through today in the site's zone.
+- `startDate`, `endDate` (optional): YYYY-MM-DD, site-local, sent as `StartDate` `T00:00:00` and `EndDate` `T23:59:59`. Both are always sent, because the endpoint's own defaults (`now` through end of today) return almost nothing. With neither: 365 days back through today in the site's zone. With only `endDate`: from 365 days before that date, which must be a valid calendar date; the date part of a timestamp is used. With only `startDate`: through today in the site's zone, or through the `startDate`'s own day when that is later; the same calendar-date rule applies. With both: each must be a valid calendar date and the day of `startDate` must not be after the day of `endDate`, or the call is refused before any request. On one day, the times are compared, at the precision given, only when both are offset-free `YYYY-MM-DDTHH:MM:SS` timestamps (fraction optional); any other pair on one day is sent unchanged. Only a date-only value gets the default times: a timestamp with a `T` keeps its own time, so an `endDate` of `2026-10-31T12:00:00` stops at noon. A lone `startDate` timestamp on the last day of its range ends at the following midnight, so the range is never inverted or empty; a `T24` time on that day is refused. A lone date, and the start counted back from a lone `endDate`, must be in the years 1900 to 2100. Only the date part is validated, not the time, and an offset is forwarded but not interpreted. An empty string or a value that is not a string is refused; leave the field out, or pass `null`, for its default.
 - `saleId` (optional): Only the record for this sale
 
 **Returns:** `{ purchases: [{ description, price, amountPaid, discount, tax, returned, quantity, accountPayment, sale: { id, saleDateTime, locationId, purchasedItems: [{ id, isService, description, unitPrice, quantity, totalAmount, returned, contractId, expDate, activeDate }], payments: [{ id, amount, method, type, transactionId }] } }], totalPurchases }`. An `AccountPayment: true` record (a payment onto the account) is kept and reported as `accountPayment: true`. `saleDateTime` is site-local: Mindbody sends the site's date with a UTC time of day, so the time is converted and the date kept; the call fails if the site zone cannot be resolved (D-11). Do not convert it again. No per-session value is computed.
@@ -325,7 +329,7 @@ List the site's custom payment methods (`GET /sale/custompaymentmethods`). Takes
 Read-only sales history (`GET /sale/sales`, every page fetched, list key `Sales`). Answers "which staff sold retail products": `SalesRepId` is the rep Mindbody credits at checkout.
 
 **Parameters** (all optional):
-- `startDate`, `endDate`: YYYY-MM-DD, site-local. Default: the 1st of the current month through today in the site's zone. Sent as `StartSaleDateTime` `T00:00:00` and `EndSaleDateTime` `T23:59:59`.
+- `startDate`, `endDate`: YYYY-MM-DD, site-local. Given only one of `startDate` and `endDate`, it covers that one day. With neither: the 1st of the current month through today in the site's zone. Sent as `StartSaleDateTime` `T00:00:00` and `EndSaleDateTime` `T23:59:59`.
 - `productsOnly`: keep only retail items (`IsService: false`) and drop sales left with no items
 - `salesRepIds`, `clientIds`: filters applied client-side (the endpoint has none)
 - `summaryOnly` (default false): leave out `sales` and return `byClient: [{ clientId, saleCount, serviceTotal, productTotal, accountTopUpTotal }]`, highest `serviceTotal` first, returned lines excluded. Use it for a month of a busy site, whose full list is too large for one tool result
@@ -357,7 +361,11 @@ Purchase a membership/contract.
 - `locationId` (optional): Location ID
 - `useAccountCredit` (optional): Bill the client's account balance. **The only way to make this tool succeed.** The API refuses the request unless one of CreditCardInfo, StoredCardInfo, UseDirectDebit or UseAccountCredit is present, and this server deliberately exposes only the last — it takes no card or bank details. The flag is accepted against a zero balance, so the contract commits and the charge is left on the client account.
 
-Returns `clientContractId` (the id of the ClientContract that was created), `contractId`, `locationId` and `totals`. It commits for real: v6's `Test` dry-run flag is not exposed. See [`tests/live/README.md`](../tests/live/README.md) for what that leaves behind.
+Returns `success`, `message`, `clientContractId` (the id of the ClientContract that was created), `contractId`, `locationId`, `totals` and `paymentProcessingFailures`.
+
+**A payment failure is `success: false`, but the contract may already exist.** Whenever `paymentProcessingFailures` is not empty, `success` is `false`, with `clientContractId` when Mindbody returned one and `null` when it did not. Check `getClientContracts` before retrying, or the client may be sold the contract twice.
+
+This tool commits for real: v6's `Test` dry-run flag is not exposed. See [`tests/live/README.md`](../tests/live/README.md) for what that leaves behind.
 
 ## 🏢 Site & Location Management
 
@@ -422,8 +430,10 @@ Get a teacher's complete schedule.
 
 **Parameters:**
 - `teacherName` (required): Teacher's name
-- `startDate` (optional): Start date, default today at the site
-- `endDate` (optional): End date, default 7 days after the start
+- `startDate` (optional): Start date (YYYY-MM-DD)
+- `endDate` (optional): End date (YYYY-MM-DD)
+
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers today through 7 days ahead in the site's zone.
 
 **Returns:** Detailed schedule with classes, locations, and availability
 
@@ -433,13 +443,13 @@ Get the site activation code. Takes no parameters.
 ## 📆 Appointments
 
 ### `getStaffAppointments`
-View appointments. Every filter is optional. With no dates, it covers today through seven days out.
+View appointments. Every filter is optional. Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers today through seven days out in the site's zone.
 
 **Parameters:**
 - `staffIds` (optional): Staff member IDs
 - `locationIds` (optional): Filter by location
-- `startDate` (optional): Start date (YYYY-MM-DD), default today
-- `endDate` (optional): End date (YYYY-MM-DD), default seven days from today
+- `startDate` (optional): Start date (YYYY-MM-DD)
+- `endDate` (optional): End date (YYYY-MM-DD)
 - `appointmentIds` (optional): Specific appointment IDs
 - `clientId` (optional): A single client ID (not a list)
 - `summaryOnly` (optional, default false): Return `{ totalAppointments, byStaff: [{ staffId, staffName, total, byStatus }] }` instead of the rows. Use it for counts over a week or more of a busy site, whose full list is too large for one tool result
@@ -544,6 +554,8 @@ Find availability windows in which a session could be booked — **windows, not 
 - `endDate` (optional): Search until
 - `appointmentId` (optional): Appointment ID for rescheduling
 
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers today through 7 days ahead in the site's zone.
+
 **Reads:** only the `Availabilities` list of the response, the one list key `docs/openapi.json` documents for `GetBookableItemsResponse`. Other keys are ignored. All pages are fetched through `fetchAllPages`.
 
 **Returns:** `{ bookableItems: [{ scheduledItemId, staffId, staffName, sessionTypeId, sessionTypeName, locationId, locationName, startDateTime, endDateTime, bookableEndDateTime }], totalItems }`. `bookableEndDateTime` is the last permitted start in the window. There is no `isAvailable` or `isSingleSessionBookable`: Mindbody has neither field, and every returned row is an availability window.
@@ -567,6 +579,8 @@ Get detailed schedule availability.
 - `startDate` (optional): Start date
 - `endDate` (optional): End date
 
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers today through 7 days ahead in the site's zone.
+
 **Returns:** `{ appointments, availabilities, unavailabilities, totalItems }`. `totalItems` is the number of rows in the three lists together, not Mindbody's `TotalResults`, which counts staff members on this endpoint.
 
 ## 🎓 Enrollments (Courses/Workshops)
@@ -578,7 +592,7 @@ List enrollments scheduled at the site (`GET /enrollment/enrollments`, paginated
 
 **Parameters** (all optional; these are the only filters the spec defines):
 - `locationIds`, `staffIds`, `programIds`, `sessionTypeIds`, `classScheduleIds`
-- `startDate`, `endDate`: default today through 365 days ahead in the site's zone
+- `startDate`, `endDate`: given only one of `startDate` and `endDate`, it covers that one day. With neither: today through 365 days ahead in the site's zone
 
 **Returns:** `{ enrollments: [{ id, name, description, courseId, courseName, programId, programName, sessionTypeId, sessionTypeName, staffId, staffName, locationId, locationName, semesterId, startDate, endDate, startTime, endTime, days, allowOpenEnrollment, allowDateForwardEnrollment, isAvailable }], totalEnrollments }`
 

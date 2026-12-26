@@ -314,15 +314,12 @@ describe("read defaults", () => {
     expect(client.calls).toHaveLength(0);
   });
 
-  it("withDefaultDates fills only the missing side", async () => {
+  it("B150: withDefaultDates uses a lone date for both sides and makes no request", async () => {
     const client = new SiteClient({ TimeZone: LA });
     const cache = new SimpleCache(5);
-    const today = siteDateString(new Date(), LA);
-    expect(await withDefaultDates("2030-01-01", undefined, 7, client, cache)).toEqual({
-      start: "2030-01-01",
-      end: siteDateStringPlusDays(new Date(), LA, 7),
-    });
-    expect((await withDefaultDates(undefined, "2030-01-02", 7, client, cache)).start).toBe(today);
+    expect(await withDefaultDates("2030-01-01", undefined, 7, client, cache)).toEqual({ start: "2030-01-01", end: "2030-01-01" });
+    expect(await withDefaultDates(undefined, "2030-01-02", 7, client, cache)).toEqual({ start: "2030-01-02", end: "2030-01-02" });
+    expect(client.calls).toHaveLength(0);
   });
 
   it("falls back to UTC with exactly one warning when the zone cannot be resolved", async () => {
