@@ -49,7 +49,7 @@ The v6 API does not expose a site's late-cancel windows, so the operator states 
 ## Dates and timezones
 Mindbody takes and returns dates and times as the site's local time with no UTC offset (`2026-10-18T08:00:00`). Pass dates and times the same way; the server does the zone arithmetic. One exception is known: a sale's `SaleDateTime` carries a UTC time of day, which `getSales`, `getSale` and `getClientPurchases` convert (D-11).
 - The site's IANA timezone comes from `GET /site/sites` (cached 60 minutes). `MINDBODY_SITE_TIMEZONE` is used only when that record has no usable zone.
-- Default date ranges are the site's calendar date, not the host's.
+- Default date ranges are the site's calendar date, not the host's. They apply only when neither date is given; see [Dates and Timezones](API.md#dates-and-timezones).
 - `cancelAppointments` compares start times in the site zone and refuses to write if the zone cannot be resolved. Read tools fall back to UTC for default ranges, with one warning on stderr.
 - DST: an ambiguous wall time (fall back) resolves to the earlier instant; a nonexistent one (spring forward) moves forward by the gap.
 

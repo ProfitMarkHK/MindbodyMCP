@@ -11,8 +11,8 @@ Retrieves a teacher's class schedule for a specified date range.
 | Parameter | Type | Required | Description | Default |
 |-----------|------|----------|-------------|---------|
 | `teacherName` | string | Yes | Full name of the teacher | - |
-| `startDate` | string | No | Start date (YYYY-MM-DD) | Today |
-| `endDate` | string | No | End date (YYYY-MM-DD) | 7 days from start |
+| `startDate` | string | No | Start date (YYYY-MM-DD) | `endDate` when given, else today at the site |
+| `endDate` | string | No | End date (YYYY-MM-DD) | `startDate` when given, else 7 days after today at the site |
 
 #### Response
 
@@ -74,7 +74,7 @@ await getTeacherSchedule("Sarah Johnson", nextMonday, nextSunday);
 
 ### getStaffAppointments
 
-View appointments. Every parameter is optional. Dates default to today through seven days out, using the site's calendar date (see [Dates and Timezones](#dates-and-timezones)).
+View appointments. Every parameter is optional. With neither date, it covers today through seven days out, using the site's calendar date (see [Dates and Timezones](#dates-and-timezones)).
 
 #### Parameters
 
@@ -82,8 +82,8 @@ View appointments. Every parameter is optional. Dates default to today through s
 |-----------|------|----------|-------------|---------|
 | `staffIds` | number[] | No | Staff IDs to filter by | - |
 | `locationIds` | number[] | No | Location IDs to filter by | - |
-| `startDate` | string | No | Start date (YYYY-MM-DD) | Today |
-| `endDate` | string | No | End date (YYYY-MM-DD) | 7 days from today |
+| `startDate` | string | No | Start date (YYYY-MM-DD) | `endDate` when given, else today |
+| `endDate` | string | No | End date (YYYY-MM-DD) | `startDate` when given, else 7 days from today |
 | `appointmentIds` | number[] | No | Specific appointment IDs | - |
 | `clientId` | string | No | A single client ID (not a list) | - |
 
@@ -679,8 +679,8 @@ Treat `bookableitems` as narrowing the search space, never as a pre-flight that 
 | `sessionTypeIds` | number[] | **Yes in practice** | Session types to find availability for. The spec marks it optional; `-99` answers `SessionTypeIds is a required parameter.` (`MissingRequiredFields`) without it. On `-99`, 66 of 95 session types are `Type: "Appointment"`; the live tier filters to those, since the other types (e.g. `Type: "Enrollment"`) are not what an appointment booking needs. | - |
 | `locationIds` | number[] | No | Locations. Leave it out when discovering: filtering can narrow to nothing (`locationIds=98` → `0` rows for session type 23, while the same unfiltered query reports `TotalResults: 125`). | all |
 | `staffIds` | number[] | No | Restrict to specific staff | all |
-| `startDate` | string | No | Window start (`YYYY-MM-DD`) | today |
-| `endDate` | string | No | Window end (`YYYY-MM-DD`) | - |
+| `startDate` | string | No | Window start (`YYYY-MM-DD`) | `endDate` when given, else today |
+| `endDate` | string | No | Window end (`YYYY-MM-DD`) | `startDate` when given, else 7 days from today |
 | `limit`, `offset` | number | No | Pagination — see `PaginationResponse` (`TotalResults` counts beyond the returned page) | 100 |
 
 #### Use case summary
@@ -732,8 +732,8 @@ Reads `GET /client/clientschedule` with `ClientId`, `StartDate`, `EndDate` and `
 | Parameter | Type | Required | Description | Default |
 |-----------|------|----------|-------------|---------|
 | `clientId` | string | Yes | Client to look up | - |
-| `startDate` | string | No | Start date (YYYY-MM-DD), sent unchanged | Today at the site |
-| `endDate` | string | No | End date (YYYY-MM-DD), sent unchanged | 30 days after today at the site |
+| `startDate` | string | No | Start date (YYYY-MM-DD), sent unchanged | `endDate` when given, else today at the site |
+| `endDate` | string | No | End date (YYYY-MM-DD), sent unchanged | `startDate` when given, else 30 days after today at the site |
 
 #### `kind`
 
@@ -795,10 +795,10 @@ Earlier versions read `/client/clientenrollments`, which is not in `docs/openapi
 | Parameter | Type | Required | Description | Default |
 |-----------|------|----------|-------------|---------|
 | `clientId` | string | Yes | Client to look up | - |
-| `startDate` | string | No | Start date (YYYY-MM-DD) | Today at the site |
-| `endDate` | string | No | End date (YYYY-MM-DD) | 365 days after today at the site |
+| `startDate` | string | No | Start date (YYYY-MM-DD) | `endDate` when given, else today at the site |
+| `endDate` | string | No | End date (YYYY-MM-DD) | `startDate` when given, else 365 days after today at the site |
 
-Past sessions appear only when `startDate` is given.
+Past sessions appear only in an explicit date range.
 
 #### Response
 
@@ -1214,6 +1214,7 @@ Mindbody takes and returns every date and time as the site's local time with no 
   - The record has a usable `TimeZone` and the override names a different zone: the write is refused (`... disagrees with the site record's TimeZone ...`). Read tools ignore the override and use the record's zone.
 - **No site configured.** If `MINDBODY_SITE_ID` is unset or blank, no `SiteId` header is sent (never the string `undefined`) and Mindbody applies the key's default; a multi-site key is then refused as above.
 - **Default date ranges** are the site's calendar date, not the host machine's. For example, `getStaffAppointments` defaults to the site's today through seven days out.
+- **One date only.** A read tool given only one of `startDate` and `endDate` covers that one day; its default window applies only when neither is given. The exception is `getClientPurchases`, whose missing side keeps its own default.
 - **Cancellation guard.** `cancelAppointments` compares each start time with now in the site zone. If the zone cannot be resolved, it refuses to write. The same comparison bounds `lateCancel` by `MINDBODY_LATE_CANCEL_WINDOW_HOURS`.
 - **Read tools.** If the zone cannot be resolved, read tools with a default date range fall back to UTC and print one warning to stderr per process.
 - **DST.** An ambiguous wall time (fall back; e.g. 01:30 in Los Angeles on the night the clocks go back) resolves to the earlier instant. A nonexistent wall time (spring forward; e.g. 02:30) moves forward by the gap, to 03:30.

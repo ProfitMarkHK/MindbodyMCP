@@ -302,10 +302,12 @@ describe("getSalesTool", () => {
       expect(await at("Asia/Hong_Kong", "2026-10-31T17:00:00Z")).toEqual(["2026-11-01", "2026-11-01"]);
     });
 
-    it("a supplied startDate keeps the default endDate", async () => {
+    it("B143: a lone startDate or endDate covers that one day", async () => {
       const client = salesClient({ "/site/sites": sites("Asia/Hong_Kong") });
       const result = await getSalesTool({ startDate: "2026-09-15" }, client, client.cache, new Date("2026-11-11T03:00:00Z"));
-      expect([result.startDate, result.endDate]).toEqual(["2026-09-15", "2026-11-11"]);
+      expect([result.startDate, result.endDate]).toEqual(["2026-09-15", "2026-09-15"]);
+      const endOnly = await getSalesTool({ endDate: "2026-09-30" }, client, client.cache, new Date("2026-11-11T03:00:00Z"));
+      expect([endOnly.startDate, endOnly.endDate]).toEqual(["2026-09-30", "2026-09-30"]);
     });
   });
 });

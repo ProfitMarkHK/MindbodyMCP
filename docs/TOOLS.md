@@ -15,6 +15,8 @@ Get all classes with comprehensive filtering options.
 - `classDescriptionIds` (optional): Array of class type IDs
 - `staffIds` (optional): Array of instructor IDs
 
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers now through 7 days ahead in the site's zone.
+
 **Returns:** List of classes with availability, instructor, location, and booking status
 
 ### `getClassDescriptions`
@@ -123,7 +125,7 @@ Get client's attendance history.
 - `startDate` (optional): Start date
 - `endDate` (optional): End date
 
-Default window: the last 30 days through today in the site's zone.
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers the last 30 days through today in the site's zone.
 
 **Returns:** Visit history with attendance stats, no-shows, late cancels. `totalNoShows` counts visits that have started (site-local time) with neither a sign-in nor a late cancel; a visit still to come is listed and counted in `totalVisits`, but is not a no-show. A visit carries ids only (C-15), so `location` and `instructor` come from the cached location and staff catalogues and are `undefined` when the catalogue does not hold the id; `locationId` and `staffId` are always on the row. The `byLocation` and `byInstructor` roll-ups count signed-in visits under the resolved name, else the raw id, and skip a visit with neither.
 
@@ -132,7 +134,7 @@ A client's bookings in a window, one flat row per booking, for working out which
 
 **Parameters:**
 - `clientId` (required): Client ID
-- `startDate`, `endDate` (optional): YYYY-MM-DD, sent unchanged. Default: today through 30 days ahead in the site's zone (`DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS`)
+- `startDate`, `endDate` (optional): YYYY-MM-DD, sent unchanged. Given only one of `startDate` and `endDate`, it covers that one day. With neither: today through 30 days ahead in the site's zone (`DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS`)
 
 `productId` (the visit's pricing option) and `sessionTypeId` (from the class) are also returned; late-cancel rules match on them.
 
@@ -321,7 +323,7 @@ List the site's custom payment methods (`GET /sale/custompaymentmethods`). Takes
 Read-only sales history (`GET /sale/sales`, every page fetched, list key `Sales`). Answers "which staff sold retail products": `SalesRepId` is the rep Mindbody credits at checkout.
 
 **Parameters** (all optional):
-- `startDate`, `endDate`: YYYY-MM-DD, site-local. Default: the 1st of the current month through today in the site's zone. Sent as `StartSaleDateTime` `T00:00:00` and `EndSaleDateTime` `T23:59:59`.
+- `startDate`, `endDate`: YYYY-MM-DD, site-local. Given only one of `startDate` and `endDate`, it covers that one day. With neither: the 1st of the current month through today in the site's zone. Sent as `StartSaleDateTime` `T00:00:00` and `EndSaleDateTime` `T23:59:59`.
 - `productsOnly`: keep only retail items (`IsService: false`) and drop sales left with no items
 - `salesRepIds`, `clientIds`: filters applied client-side (the endpoint has none)
 - `summaryOnly` (default false): leave out `sales` and return `byClient: [{ clientId, saleCount, serviceTotal, productTotal, accountTopUpTotal }]`, highest `serviceTotal` first, returned lines excluded. Use it for a month of a busy site, whose full list is too large for one tool result
@@ -422,8 +424,10 @@ Get a teacher's complete schedule.
 
 **Parameters:**
 - `teacherName` (required): Teacher's name
-- `startDate` (optional): Start date, default today at the site
-- `endDate` (optional): End date, default 7 days after the start
+- `startDate` (optional): Start date (YYYY-MM-DD)
+- `endDate` (optional): End date (YYYY-MM-DD)
+
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers today through 7 days ahead in the site's zone.
 
 **Returns:** Detailed schedule with classes, locations, and availability
 
@@ -433,13 +437,13 @@ Get the site activation code. Takes no parameters.
 ## 📆 Appointments
 
 ### `getStaffAppointments`
-View appointments. Every filter is optional. With no dates, it covers today through seven days out.
+View appointments. Every filter is optional. Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers today through seven days out in the site's zone.
 
 **Parameters:**
 - `staffIds` (optional): Staff member IDs
 - `locationIds` (optional): Filter by location
-- `startDate` (optional): Start date (YYYY-MM-DD), default today
-- `endDate` (optional): End date (YYYY-MM-DD), default seven days from today
+- `startDate` (optional): Start date (YYYY-MM-DD)
+- `endDate` (optional): End date (YYYY-MM-DD)
 - `appointmentIds` (optional): Specific appointment IDs
 - `clientId` (optional): A single client ID (not a list)
 - `summaryOnly` (optional, default false): Return `{ totalAppointments, byStaff: [{ staffId, staffName, total, byStatus }] }` instead of the rows. Use it for counts over a week or more of a busy site, whose full list is too large for one tool result
@@ -540,6 +544,8 @@ Find availability windows in which a session could be booked — **windows, not 
 - `endDate` (optional): Search until
 - `appointmentId` (optional): Appointment ID for rescheduling
 
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers today through 7 days ahead in the site's zone.
+
 **Reads:** only the `Availabilities` list of the response, the one list key `docs/openapi.json` documents for `GetBookableItemsResponse`. Other keys are ignored. All pages are fetched through `fetchAllPages`.
 
 **Returns:** `{ bookableItems: [{ scheduledItemId, staffId, staffName, sessionTypeId, sessionTypeName, locationId, locationName, startDateTime, endDateTime, bookableEndDateTime }], totalItems }`. `bookableEndDateTime` is the last permitted start in the window. There is no `isAvailable` or `isSingleSessionBookable`: Mindbody has neither field, and every returned row is an availability window.
@@ -563,6 +569,8 @@ Get detailed schedule availability.
 - `startDate` (optional): Start date
 - `endDate` (optional): End date
 
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers today through 7 days ahead in the site's zone.
+
 **Returns:** `{ appointments, availabilities, unavailabilities, totalItems }`. `totalItems` is the number of rows in the three lists together, not Mindbody's `TotalResults`, which counts staff members on this endpoint.
 
 ## 🎓 Enrollments (Courses/Workshops)
@@ -574,7 +582,7 @@ List enrollments scheduled at the site (`GET /enrollment/enrollments`, paginated
 
 **Parameters** (all optional; these are the only filters the spec defines):
 - `locationIds`, `staffIds`, `programIds`, `sessionTypeIds`, `classScheduleIds`
-- `startDate`, `endDate`: default today through 365 days ahead in the site's zone
+- `startDate`, `endDate`: given only one of `startDate` and `endDate`, it covers that one day. With neither: today through 365 days ahead in the site's zone
 
 **Returns:** `{ enrollments: [{ id, name, description, courseId, courseName, programId, programName, sessionTypeId, sessionTypeName, staffId, staffName, locationId, locationName, semesterId, startDate, endDate, startTime, endTime, days, allowOpenEnrollment, allowDateForwardEnrollment, isAvailable }], totalEnrollments }`
 
@@ -597,7 +605,7 @@ A client's enrollments with every session they hold, grouped by enrollment. Read
 
 **Parameters:**
 - `clientId` (required)
-- `startDate`, `endDate` (optional): default today through 365 days ahead in the site's zone, so past sessions appear only when `startDate` is given
+- `startDate`, `endDate` (optional): given only one of `startDate` and `endDate`, it covers that one day. With neither: today through 365 days ahead in the site's zone, so past sessions appear only in an explicit date range
 
 **Returns:** `{ enrollments: [{ classScheduleId, name, programId, programName, staffId, staffName, locationId, locationName, semesterId, sessions: [{ visitId, classId, startDateTime, endDateTime, signedIn, lateCancelled, missed, makeUp, isWaitlisted, waitlistEntryId }], totals: { sessions, attended, missed, lateCancelled, waitlisted } }], totalEnrollments, totalSessions }`. `visitId` is what `cancelEnrollmentVisits` takes.
 

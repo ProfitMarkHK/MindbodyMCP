@@ -78,12 +78,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- A read tool given only one of `startDate` and `endDate` now covers that one day. The missing side used to come from today, so the range could end before it started, and `getTeacherSchedule` ignored a lone `endDate`. Applies to `getClasses`, `getTeacherSchedule`, `getStaffAppointments`, `getBookableItems`, `getScheduleItems`, `getClientVisits`, `getClientSchedule`, `getEnrollments`, `getClientEnrollments` and `getSales`. To read a period, give both dates; with neither, the default windows are unchanged.
 - `getClientAccountBalances` reported a balance of 0 when Mindbody returned no client for the id. It now fails with a client not found error.
 - `purchaseContract` reported success when Mindbody returned payment processing failures. It now returns `success: false` with the contract id, if there is one, and says to check `getClientContracts` before retrying because the contract may already exist.
 - Removed the `days` parameter of `getActiveSessionTimes` from the docs. The tool never accepted it.
 - `getEnrollments` told callers to list an enrollment's sessions with a `classScheduleIds` filter that `getClasses` does not have, so they got every class. The description now says how to narrow `getClasses`.
 - `setStylistTier` and `setSessionTypeService` reported a failure when the audit log could not be written, although the new pricing map was already saved and in use. They now report success with an `auditWarning`.
-- `getTeacherSchedule` ignored `endDate` when `startDate` was omitted and returned only 7 days. It now runs from today to `endDate`.
 - `getTeacherSchedule` failed for most teachers if one staff row had no `Name`. Such a row is now matched by first and last name.
 - `getSites` with an explicit `siteId` returned the configured site's location count as that site's `totalLocations`. The field is now left out for any site other than `MINDBODY_SITE_ID`.
 - `addClientToEnrollment` refused a whole-enrollment booking over a past session and told the caller to cancel it, which is not possible. The refusal is unchanged; the message now says to book the other sessions with `enrollDateForward` or `enrollOpenDates`.
