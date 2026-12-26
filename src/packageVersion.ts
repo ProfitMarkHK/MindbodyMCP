@@ -12,4 +12,9 @@ function versionIn(manifest: string): string | undefined {
   }
 }
 
-export const PACKAGE_VERSION = versionIn(NPM_PACKAGE_MANIFEST) ?? versionIn(DESKTOP_EXTENSION_MANIFEST) ?? 'unknown';
+function unknownVersion(): string {
+  console.error('WARNING: no package.json or manifest.json with a version was found beside the server; it reports version "unknown".');
+  return 'unknown';
+}
+
+export const PACKAGE_VERSION = versionIn(NPM_PACKAGE_MANIFEST) ?? versionIn(DESKTOP_EXTENSION_MANIFEST) ?? unknownVersion();

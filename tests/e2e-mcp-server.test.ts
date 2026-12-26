@@ -313,7 +313,9 @@ describe('handshake', () => {
   itE2E('announces tool capability and writes diagnostics to stderr, not stdout', () => {
     expect(client.getServerCapabilities()).toHaveProperty('tools');
     expect(client.getServerCapabilities()?.tools).toBeDefined();
-    expect(serverStderr.join('')).toContain('Mindbody MCP Server v2.0 started (STDIO)');
+    const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { version: string };
+    expect(serverStderr.join('')).toContain(`Starting Mindbody MCP Server v${version}\n`);
+    expect(serverStderr.join('')).toContain(`Mindbody MCP Server v${version} started (STDIO)`);
   });
 });
 

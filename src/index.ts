@@ -124,7 +124,7 @@ import {
   MAX_ENROLLMENT_CANCELLATIONS_PER_REQUEST,
 } from './tools/enrollmentManagement.js';
 
-const USAGE = `Mindbody MCP Server v2.0
+const USAGE = `Mindbody MCP Server v${PACKAGE_VERSION}
 
 Usage: mindbody-mcp [options]
 
@@ -1861,7 +1861,7 @@ function createSseHttpServer(tls: SseTlsMaterial | undefined, host: string, port
 }
 
 function logSseEndpoints(host: string, port: number, scheme: 'http' | 'https'): void {
-  console.error(`Mindbody MCP Server v2.0 (SSE) listening on ${host}:${port}`);
+  console.error(`Mindbody MCP Server v${PACKAGE_VERSION} (SSE) listening on ${host}:${port}`);
   console.error(`Health check: ${scheme}://${host}:${port}/health`);
   console.error(`SSE endpoint: ${scheme}://${host}:${port}/sse`);
 }
@@ -1978,7 +1978,7 @@ async function startStdioServer(tokens?: TokenStore, renewal?: CallerTokenRenewa
   const theOnlyServerForTheSingleStdioClient = createMcpServerForOneConnection(localCallerScope(tokens, renewal));
   const transport = new StdioServerTransport();
   await theOnlyServerForTheSingleStdioClient.connect(transport);
-  console.error('Mindbody MCP Server v2.0 started (STDIO) - Complete yoga studio management');
+  console.error(`Mindbody MCP Server v${PACKAGE_VERSION} started (STDIO) - Complete yoga studio management`);
 }
 
 function resolveCallerTokenStore(): EncryptedFileTokenStore | undefined {
@@ -2027,7 +2027,7 @@ export async function startServer(): Promise<void> {
     process.exit(1);
   }
 
-  console.error('Starting Mindbody MCP Server v2.0');
+  console.error(`Starting Mindbody MCP Server v${PACKAGE_VERSION}`);
   console.error(`Transport: ${config.transport.toUpperCase()}`);
   
   if (config.transport === 'http') {
