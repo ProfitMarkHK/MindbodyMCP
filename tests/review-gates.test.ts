@@ -268,6 +268,13 @@ describe("G14 ignored-result lint", () => {
     expect(run(fixed, "G14")).toEqual([]);
   });
 
+  test("fails a PowerShell native with a quoted argument piped to Out-Null", () => {
+    for (const quoted of ['"$($env:USERNAME):(F)"', "'me:(F)'", "`me:(F)`"]) {
+      const dir = sandbox({ "scripts/op.ts": `export const script =\n  icacls target /grant:r ${quoted} | Out-Null\n` });
+      expect(run(dir, "G14")).toEqual([expect.objectContaining({ line: 2, key: "ps-discarded|scripts/op.ts" })]);
+    }
+  });
+
   test("fails a bare promise call in src and passes every consumed form", () => {
     const dir = sandbox({
       "src/a.ts": [
@@ -393,6 +400,30 @@ describe("baseline", () => {
     expect(r.fresh.map((x) => x.key)).toEqual(["k2"]);
     expect(r.baselined).toHaveLength(1);
     expect(r.stale.map((e) => e.key)).toEqual(["gone"]);
+  });
+
+  test("suppresses a removed name, a documented name and a documented flag that only the baseline file still spells", () => {
+    const dir = sandbox({
+      "src/x.ts": "export const v = process.env.MCP_GONE_TEST_NAME;\n",
+      "package.json": "{}\n",
+      "README.md": "Set `MCP_GONE_TEST_NAME`.\n\n```bash\nbun scripts/x.ts --gone-flag\n```\n",
+    });
+    commitAll(dir, "add");
+    writeFileSync(join(dir, "src/x.ts"), "export const v = 1;\n");
+    commitAll(dir, "remove the read");
+    const entries = [
+      { gate: "G1", key: "removed-name|MCP_GONE_TEST_NAME" },
+      { gate: "G3", key: "doc-name|MCP_GONE_TEST_NAME" },
+      { gate: "G3", key: "doc-flag|--gone-flag" },
+    ].map((entry) => ({ ...entry, finding: "1", reason: "known" }));
+    mkdirSync(join(dir, "scripts"), { recursive: true });
+    writeFileSync(join(dir, BASELINE_PATH), JSON.stringify({ entries }));
+    for (const gate of ["G1", "G3"]) {
+      const r = applyBaseline(gate, run(dir, gate), entries);
+      expect(r.fresh).toEqual([]);
+      expect(r.stale).toEqual([]);
+      expect(r.baselined.map((b) => b.entry.key)).toEqual(entries.filter((e) => e.gate === gate).map((e) => e.key));
+    }
   });
 
   test("rejects a baseline entry with no reason, or for an unknown gate", () => {
