@@ -1710,6 +1710,33 @@ describe('domain — appointments (read and write)', () => {
     });
   });
 
+  itE2E('B152: updateAppointment reports success and asks for a lookup when Mindbody sends no appointment details', async () => {
+    stub.resetLog();
+    stub.setFault('POST', UPDATE_APPOINTMENT_PATH, { status: 200, body: {} });
+    try {
+      const result = await client.callTool({
+        name: 'updateAppointment',
+        arguments: {
+          clientId: CANCELLATION_FIXTURES.clientId,
+          appointmentId: CANCELLATION_FIXTURES.futureBookedA,
+          notes: 'Moved to afternoon',
+        },
+      });
+      expect(resultJson(result)).toEqual({
+        success: true,
+        rejected: [],
+        message:
+          'Mindbody accepted the update request but sent no appointment details. ' +
+          'Do not repeat the update yet: it may already be applied. ' +
+          'First look the appointment up with getStaffAppointments, using the clientId, the appointmentId in appointmentIds, ' +
+          'and a startDate and endDate that cover its date before and after the update.',
+      });
+      expect(stub.requestsTo(UPDATE_APPOINTMENT_PATH, 'POST')).toHaveLength(1);
+    } finally {
+      stub.clearFaults();
+    }
+  });
+
   itE2E("updateAppointment refuses another client's appointment and makes no write", async () => {
     stub.resetLog();
     const appointmentId = CANCELLATION_FIXTURES.otherClientFutureBooked;

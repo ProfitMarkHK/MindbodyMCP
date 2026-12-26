@@ -489,6 +489,25 @@ function updatedAppointmentSummary(appointment: any): NonNullable<UpdateAppointm
   };
 }
 
+const UPDATED_WITHOUT_DETAILS_MESSAGE =
+  'Mindbody accepted the update request but sent no appointment details. ' +
+  'Do not repeat the update yet: it may already be applied. ' +
+  'First look the appointment up with getStaffAppointments, using the clientId, the appointmentId in appointmentIds, ' +
+  'and a startDate and endDate that cover its date before and after the update.';
+
+function updateResult(response: any): UpdateAppointmentResult {
+  const appointment = response?.Appointment;
+  if (appointment === undefined || appointment === null) {
+    return { success: true, rejected: [], message: UPDATED_WITHOUT_DETAILS_MESSAGE };
+  }
+  return {
+    success: true,
+    appointment: updatedAppointmentSummary(appointment),
+    rejected: [],
+    message: 'Appointment updated successfully',
+  };
+}
+
 export async function updateAppointmentTool(
   clientId: string,
   appointmentId: number,
@@ -549,12 +568,7 @@ export async function updateAppointmentTool(
       };
     }
 
-    return {
-      success: true,
-      appointment: updatedAppointmentSummary(response.Appointment),
-      rejected: [],
-      message: 'Appointment updated successfully',
-    };
+    return updateResult(response);
   } catch (error: unknown) {
     return {
       success: false,

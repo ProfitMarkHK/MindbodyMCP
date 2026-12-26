@@ -484,6 +484,8 @@ Update an existing appointment: reschedule, change staff, session type or notes,
 
 **Returns:** `{ success, appointment?, rejected: [{ id, reason }], message }`
 
+When Mindbody accepts the update but sends no appointment details, the result is `success: true` with no `appointment` and no `dryRun`, and the message says so. Look the appointment up with `getStaffAppointments` (`clientId`, the ID in `appointmentIds`, and a `startDate` and `endDate` that cover its date before and after the update) before repeating the update: it may already be applied.
+
 ### `cancelAppointments`
 Cancel future appointments for one client. This is the only cancel path in the server.
 

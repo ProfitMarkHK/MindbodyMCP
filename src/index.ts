@@ -966,7 +966,9 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           `are still fine); booked, confirmed, requested and arrived ones accept every update; ` +
           `execute complete needs the appointment to have started, in the site's timezone. applyPayment may not be ` +
           `combined with a reschedule. test: true is a dry run: the same guards run, Mindbody validates the ` +
-          `update and nothing is saved (result has dryRun: true). Does not cancel: use cancelAppointments.`,
+          `update and nothing is saved (result has dryRun: true). success: true with no appointment and no dryRun ` +
+          `means Mindbody sent no appointment details: look it up with getStaffAppointments before repeating the ` +
+          `update, which may already be applied. Does not cancel: use cancelAppointments.`,
         inputSchema: {
           type: 'object',
           properties: {

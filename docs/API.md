@@ -202,6 +202,8 @@ interface UpdateAppointmentResponse {
 }
 ```
 
+If a 200 has no `Appointment` (missing or `null`), the update may still be applied, so the tool returns `success: true` with no `appointment` and a message telling the caller to look the appointment up with `getStaffAppointments` before repeating the update. That reply has not been observed. A refused call returns `success: false` and the error text.
+
 #### Dry run
 
 `test: true` sends the same request with `Test: true`. `UpdateAppointmentRequest` documents it as "validated, but no new appointment data is added". The guards are unchanged, so a dry run is refused wherever a real call would be. It is also refused with `sendEmail` or `applyPayment`. A refused dry run sends no POST. A successful dry run returns `success: true`, `dryRun: true`, no `appointment`, and a message that says nothing was saved. A Mindbody refusal is `success: false` with no `dryRun`.

@@ -905,6 +905,20 @@ describe("updateAppointmentTool — the write", () => {
     expect(client.posts[0].data.Execute).toBeUndefined();
   });
 
+  it("B152: reports success and asks for a lookup when Mindbody sends no appointment details", async () => {
+    for (const reply of [{}, { Appointment: null }, null]) {
+      const client = new RecordingClient([row(5)], () => reply);
+      const result = await updateAppointmentTool(CLIENT, 5, undefined, undefined, undefined, undefined, "n", undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+      expect(result.success).toBe(true);
+      expect(result.rejected).toEqual([]);
+      expect("appointment" in result).toBe(false);
+      expect(result.message).toContain("sent no appointment details");
+      expect(result.message).toContain("Do not repeat the update yet");
+      expect(result.message).toContain("getStaffAppointments");
+      expect(client.posts).toHaveLength(1);
+    }
+  });
+
   it("reports an upstream failure", async () => {
     const client = new RecordingClient([row(5)], () => { throw new Error("Mindbody API Error: nope (Code: 400)"); });
     const result = await updateAppointmentTool(CLIENT, 5, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
