@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `getClassVisits` could show only the instructor's first name, because Mindbody's `DisplayName` holds just that on this endpoint. It now shows the full name, as `getClasses` does.
 - `cancelClientBooking` now clears the class cache when its request failed but the re-read shows the booking gone, or the re-read failed too. `getClasses` showed the old spot count for up to 5 minutes.
 - When a late-cancel rule cannot be decided, the refusal told the caller both to omit `lateCancel` and to pass it explicitly, though omitting it or passing `true` is refused. It now says to pass `lateCancel: false` for a normal cancel.
 - The `updateAppointment` schema said `applyPayment` is refused on an appointment that has already taken place. It is refused on a Completed or NoShow one, whatever its time. Behaviour is unchanged.
