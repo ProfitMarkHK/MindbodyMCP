@@ -13,7 +13,6 @@ import {
 import dotenv from 'dotenv';
 import http from 'http';
 import https from 'https';
-import fs from 'fs';
 import { fileURLToPath } from 'node:url';
 
 dotenv.config();
@@ -46,6 +45,7 @@ import { OAuthSignIn, resolveOAuthSignInSettings } from './api/oauthSignIn.js';
 import { CallerTokenRenewal } from './api/tokenRenewal.js';
 import type { TokenStore } from './api/tokenStore.js';
 import { resolveSseAuthToken } from './sseAuth.js';
+import { loadSseTls, type SseTlsMaterial, type SseTlsPaths } from './sseTls.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings, type DnsRebindingSettings } from './sseServer.js';
 import { startHttpServer, createAccessJwtVerifier } from './httpServer.js';
 import { cacheScopeForAuthSetup, cacheScopeForCaller } from './cache/callerScope.js';
@@ -1797,6 +1797,10 @@ function resolvePort(transport: TransportKind, rawPort: string | undefined): num
   return parseInt(envPort || '', 10) || undefined;
 }
 
+function tlsPath(flags: ParsedFlags, flag: 'sslCert' | 'sslKey', fromEnv: string | undefined): string | undefined {
+  return flag in flags ? flags[flag] ?? '' : nonEmpty(fromEnv);
+}
+
 function parseArgs(): { transport: TransportKind, port?: number, host?: string, sslCert?: string, sslKey?: string } {
   const flags = parseFlags(process.argv.slice(2));
   const transport = resolveTransport(flags.transport);
@@ -1805,8 +1809,8 @@ function parseArgs(): { transport: TransportKind, port?: number, host?: string, 
     transport,
     port: resolvePort(transport, flags.port),
     host: flags.host ?? process.env.MCP_HOST,
-    sslCert: flags.sslCert ?? process.env.MCP_SSL_CERT,
-    sslKey: flags.sslKey ?? process.env.MCP_SSL_KEY,
+    sslCert: tlsPath(flags, 'sslCert', process.env.MCP_SSL_CERT),
+    sslKey: tlsPath(flags, 'sslKey', process.env.MCP_SSL_KEY),
   };
 }
 
@@ -1828,31 +1832,24 @@ function logDnsRebindingSettings(host: string, dnsRebinding: DnsRebindingSetting
   );
 }
 
-function createSseHttpServer(config: { sslCert?: string, sslKey?: string }, host: string, port: number): http.Server | https.Server {
-  if (!config.sslCert || !config.sslKey) {
-    console.error(`Starting HTTP SSE server on ${host}:${port}`);
-    return http.createServer();
-  }
-  try {
-    const sslOptions = {
-      cert: fs.readFileSync(config.sslCert),
-      key: fs.readFileSync(config.sslKey),
-    };
-    const server = https.createServer(sslOptions);
-    console.error(`Starting HTTPS SSE server on ${host}:${port}`);
-    return server;
-  } catch (error) {
-    console.error('Failed to load SSL certificates:', error);
-    console.error('Falling back to HTTP server');
-    return http.createServer();
-  }
+function createSseHttpServer(tls: SseTlsMaterial | undefined, host: string, port: number): http.Server | https.Server {
+  console.error(`Starting ${tls ? 'HTTPS' : 'HTTP'} SSE server on ${host}:${port}`);
+  return tls ? https.createServer(tls) : http.createServer();
 }
 
-function logSseEndpoints(host: string, port: number, sslCert: string | undefined): void {
-  const scheme = sslCert ? 'https' : 'http';
+function logSseEndpoints(host: string, port: number, scheme: 'http' | 'https'): void {
   console.error(`Mindbody MCP Server v2.0 (SSE) listening on ${host}:${port}`);
   console.error(`Health check: ${scheme}://${host}:${port}/health`);
   console.error(`SSE endpoint: ${scheme}://${host}:${port}/sse`);
+}
+
+function loadSseTlsOrExit(paths: SseTlsPaths): SseTlsMaterial | undefined {
+  try {
+    return loadSseTls(paths);
+  } catch (error) {
+    console.error(errorMessage(error));
+    process.exit(1);
+  }
 }
 
 async function startSSEServer(config: { port?: number, host?: string, sslCert?: string, sslKey?: string }) {
@@ -1864,7 +1861,8 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
   const dnsRebinding = resolveDnsRebindingSettings(port);
   logDnsRebindingSettings(host, dnsRebinding);
 
-  const httpServer = createSseHttpServer(config, host, port);
+  const tls = loadSseTlsOrExit(config);
+  const httpServer = createSseHttpServer(tls, host, port);
 
   const sse = createSseRequestHandler({
     createMcpServer: () => createMcpServerForOneConnection(),
@@ -1878,7 +1876,7 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
 
   await new Promise<void>((resolve, reject) => {
     httpServer.listen(port, host, () => {
-      logSseEndpoints(host, port, config.sslCert);
+      logSseEndpoints(host, port, tls ? 'https' : 'http');
       resolve();
     });
     httpServer.on('error', reject);

@@ -16,10 +16,10 @@ COPY tsconfig.json ./
 USER bun
 EXPOSE 3000
 
-# Serve Streamable HTTP by default, through MCP_TRANSPORT rather than a CMD
-# argument, so both `docker run -e MCP_TRANSPORT=sse ...` and `docker run ... --transport sse`
-# still select SSE. Auth for http comes from CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD; without
-# them the server refuses to start (MCP_ALLOW_UNAUTHENTICATED=true works on loopback only).
+# Serve Streamable HTTP. Auth comes from CF_ACCESS_TEAM_DOMAIN + CF_ACCESS_AUD; without
+# them the server refuses to start. The remote + oauth setting below allows no other
+# transport: selecting SSE, by MCP_TRANSPORT or --transport, exits at startup. SSE runs
+# only with MINDBODY_DEPLOYMENT=local and MINDBODY_CREDENTIAL=shared (docs/AUTH.md).
 ENV MCP_TRANSPORT=http
 # The image is the remote deployment: http behind Cloudflare Access, each caller
 # signed in with their own Mindbody staff login (docs/RAILWAY.md).

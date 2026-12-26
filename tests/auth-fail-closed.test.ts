@@ -76,6 +76,23 @@ describe("user token fail-close: no call goes out with the API key alone", () =>
     expect((error as Error).message).toContain("Stub refused to issue a token");
   });
 
+  it.each([
+    ["an HTML page", "<html>gateway</html>"],
+    ["an empty body", ""],
+    ["JSON null", null],
+    ["JSON with no AccessToken", { Message: "stub" }],
+    ["a blank AccessToken", { AccessToken: " " }],
+    ["a non-string AccessToken", { AccessToken: 7 }],
+  ])("B100: refuses a 200 token reply that is %s, and does not cache it", async (_label, data) => {
+    post.mockResolvedValueOnce({ status: 200, data });
+    const failure = await mindbodyAuth.getAuthHeaders().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(MindbodyAuthError);
+    expect((failure as Error).message).toBe("Mindbody user token request failed (200): the reply carried no AccessToken");
+
+    post.mockResolvedValueOnce({ status: 200, data: { AccessToken: "stub-token" } });
+    expect((await mindbodyAuth.getAuthHeaders()).Authorization).toBe("Bearer stub-token");
+  });
+
   it("tries again on the next call after a refusal", async () => {
     post
       .mockImplementationOnce(refuseIssue(503, "busy"))

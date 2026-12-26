@@ -66,8 +66,8 @@ Building the image is fine; the container runs `bun src/index.ts` directly (Bun 
 | `MCP_ALLOWED_HOSTS` | Comma-separated `Host` header values the server accepts | loopback names, with and without the port | **Yes** when remote clients connect |
 | `MCP_ALLOWED_ORIGINS` | Comma-separated `Origin` header values the server accepts | unset (Origin not checked) | No |
 | `MCP_DNS_REBINDING_PROTECTION` | `false`, `0`, `no` or `off` turns the Host/Origin check off | on | No |
-| `MCP_SSL_CERT` | Path to SSL certificate | - | No |
-| `MCP_SSL_KEY` | Path to SSL private key | - | No |
+| `MCP_SSL_CERT` | Path to SSL certificate | - | Only with `MCP_SSL_KEY` |
+| `MCP_SSL_KEY` | Path to SSL private key | - | Only with `MCP_SSL_CERT` |
 
 ### Command-Line Arguments
 
@@ -255,6 +255,8 @@ MCP_SSL_CERT=/path/to/cert.pem
 MCP_SSL_KEY=/path/to/key.pem
 ```
 
+A server asked for TLS never serves plain HTTP. If only one of the two is given, a flag has an empty value, or the files cannot be loaded as a certificate and key, it exits non-zero before listening. With neither given (an empty variable counts as not given) it serves plain HTTP; do that only on loopback or behind a proxy that terminates TLS.
+
 ### Host, Origin and CORS
 
 Three settings shape which browsers and hosts can reach the SSE endpoints. They sit beside the bearer token, not in place of it.
@@ -340,7 +342,8 @@ The server exposes Prometheus-compatible metrics at `/metrics` endpoint (when en
    - A `403 Invalid Host header` means `MCP_ALLOWED_HOSTS` lacks the Host the client sends; `403 Invalid Origin header` means `MCP_ALLOWED_ORIGINS` lacks its Origin
    - Ensure nginx is properly forwarding headers
 
-3. **SSL certificate errors**:
+3. **SSL certificate errors**, or the server exits with "Refusing to start the SSE transport without TLS":
+   - Set both the certificate and the key, or neither
    - Verify certificate paths are correct
    - Check certificate validity: `openssl x509 -in cert.pem -text -noout`
    - Ensure certificate matches domain name

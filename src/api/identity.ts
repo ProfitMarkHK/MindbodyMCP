@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { errorMessage } from '../utils/errors.js';
+import { AUTH_REQUEST_TIMEOUT_MS } from './authRequest.js';
 import { decodeTokenClaims, IDENTITY_BASE_URL } from './oauthSignIn.js';
 
 export interface MindbodyLoginIdentity {
@@ -31,6 +32,7 @@ export async function readLoginIdentity(
     const response = await axios.get(url, {
       headers: { Authorization: `Bearer ${accessToken}` },
       validateStatus: () => true,
+      timeout: AUTH_REQUEST_TIMEOUT_MS,
     });
     status = response.status;
     claims = jsonObject(response.data);
