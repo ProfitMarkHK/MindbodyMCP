@@ -1139,7 +1139,6 @@ interface Staff {
   MobilePhone?: string;
   ImageUrl?: string;
   Bio?: string;
-  isMale?: boolean;
 }
 
 // Location information
@@ -1182,31 +1181,9 @@ interface Class {
 }
 ```
 
-### API Response Types
+### Page size
 
-```typescript
-// Pagination information
-interface PaginationResponse {
-  PaginationResponse: {
-    RequestedLimit: number;
-    RequestedOffset: number;
-    PageSize: number;
-    TotalResults: number;
-  };
-}
-
-// Get classes response
-interface GetClassesResponse extends PaginationResponse {
-  Classes: Class[];
-}
-
-// Get staff response
-interface GetStaffResponse extends PaginationResponse {
-  StaffMembers: Staff[];
-}
-```
-
-**Page size.** The live API does not cap `Limit` at 200. On the `-99` sandbox, `Limit=500` returned `RequestedLimit: 500`, `PageSize: 141` and `TotalResults: 141`: every row on one page. `fetchAllPages` asks for 200 rows per page by default and honours a larger page size from its caller.
+The live API does not cap `Limit` at 200. On the `-99` sandbox, `Limit=500` returned `RequestedLimit: 500`, `PageSize: 141` and `TotalResults: 141`: every row on one page. `fetchAllPages` asks for 200 rows per page by default and honours a larger page size from its caller.
 
 ## Dates and Timezones
 

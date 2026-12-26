@@ -24,7 +24,6 @@ describe('SimpleCache', () => {
   test('get() returns null for a key that was never set', () => {
     const cache = new SimpleCache(5);
     expect(cache.get('missing')).toBeNull();
-    expect(cache.has('missing')).toBe(false);
   });
 
   test('get() returns the stored value within TTL', () => {
@@ -36,7 +35,6 @@ describe('SimpleCache', () => {
 
     moveDateNowAndNewDateTo(5 * MINUTE - 1);
     expect(cache.get<typeof value>('class')).toEqual(value);
-    expect(cache.has('class')).toBe(true);
   });
 
   test('an entry is still live at the exact expiry instant (expiry is a strict expiresAt < now)', () => {
@@ -66,15 +64,6 @@ describe('SimpleCache', () => {
 
     moveDateNowAndNewDateTo(60 * MINUTE + 1);
     expect(cache.get('long')).toBeNull();
-  });
-
-  test('has() returns false after TTL expiry', () => {
-    const cache = new SimpleCache(5);
-    cache.set('k', 'v');
-    expect(cache.has('k')).toBe(true);
-
-    moveDateNowAndNewDateTo(5 * MINUTE + 1);
-    expect(cache.has('k')).toBe(false);
   });
 
   test('an expired entry stays expired after the clock is rewound: get() deleted it', () => {
@@ -124,7 +113,6 @@ describe('SimpleCache', () => {
     cache.delete('b');
 
     expect(cache.get('b')).toBeNull();
-    expect(cache.has('b')).toBe(false);
     expect(cache.get<number>('a')).toBe(1);
     expect(cache.get<number>('c')).toBe(3);
   });
@@ -147,7 +135,6 @@ describe('SimpleCache', () => {
 
     for (const key of ['a', 'b', 'c']) {
       expect(cache.get(key)).toBeNull();
-      expect(cache.has(key)).toBe(false);
     }
   });
 

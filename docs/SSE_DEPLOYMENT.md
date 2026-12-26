@@ -107,8 +107,7 @@ Put a space between a flag and its value. The server refuses to start on `--flag
 
 This repository has no systemd setup that supplies credentials without writing
 them to a plain-text file, and that is not allowed (see
-[SECRETS.md](SECRETS.md)). Do not deploy with
-`deploy/mindbody-mcp-sse.service`. For an unattended deployment use
+[SECRETS.md](SECRETS.md)). For an unattended deployment use
 [Railway](RAILWAY.md), which has built-in secrets management. It serves
 Streamable HTTP at `/mcp`, not SSE, so the rest of this guide does not apply to it.
 
