@@ -1,9 +1,9 @@
-import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
+import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
 import { mindbodyAuth, MindbodyAuthError } from './auth.js';
 import { usesCallerTokens } from './authMode.js';
 import { errorMessage } from '../utils/errors.js';
 import { assertMethodAllowed, isReadOnlyMode } from '../readOnly.js';
-import { classifyFailure, nextStep, type RetryState } from './retryPolicy.js';
+import { classifyFailure, isReplayableMethod, nextStep, type RetryState } from './retryPolicy.js';
 import { PAGED_GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
 
 export interface PageRequestConfig extends AxiosRequestConfig {
@@ -32,6 +32,32 @@ function isMindbodyErrorBody(value: unknown): value is { Error: { Message?: stri
   if (typeof value !== 'object' || value === null) return false;
   const err = (value as { Error?: unknown }).Error;
   return typeof err === 'object' && err !== null;
+}
+
+function requestMethod(config: AxiosRequestConfig): string {
+  return (config.method ?? 'GET').toUpperCase();
+}
+
+function requestPath(config: AxiosRequestConfig): string {
+  return String(config.url ?? '').split('?')[0];
+}
+
+function isUnreadableReply(data: unknown): boolean {
+  return typeof data === 'string' || data === undefined;
+}
+
+function unreadableReplyError(config: AxiosRequestConfig, status: number): Error {
+  const method = requestMethod(config);
+  const path = requestPath(config);
+  const base = `Mindbody API Error: ${method} ${path} returned HTTP ${status} with an unreadable body (not valid JSON)`;
+  if (isReplayableMethod(method)) {
+    return new Error(`${base}; refusing to return an empty or partial result`);
+  }
+  return new Error(
+    `${base}. The ${method} ${path} was NOT retried: the write may already have been applied by the server, ` +
+      `and Mindbody's public API v6 documents no idempotency key that would make a replay safe. ` +
+      `Reconcile before retrying: read the record back (appointments, visits, sales, client) and repeat the write only if it did not land.`
+  );
 }
 
 function headerValue(headers: Record<string, unknown> | undefined, name: string): string {
@@ -78,9 +104,9 @@ export class MindbodyApiClient implements IMindbodyClient {
     assertPagedGet(config.method, config.url, config.params);
     const state: RetryState = { reauthUsed: false, backoffs: 0 };
     for (;;) {
+      let response: AxiosResponse<T>;
       try {
-        const response = await this.client.request<T>(config);
-        return response.data;
+        response = await this.client.request<T>(config);
       } catch (error: unknown) {
         const step = nextStep(classifyFailure(error), state, config.method);
         if (step === 'reauth') {
@@ -94,7 +120,12 @@ export class MindbodyApiClient implements IMindbodyClient {
         } else {
           throw this.formatError(error);
         }
+        continue;
       }
+      if (isUnreadableReply(response.data)) {
+        throw unreadableReplyError(config, response.status);
+      }
+      return response.data;
     }
   }
 
@@ -109,7 +140,7 @@ export class MindbodyApiClient implements IMindbodyClient {
 
   private unreconciledError(config: AxiosRequestConfig, error: unknown): Error {
     return new Error(
-      `${this.formatError(error).message}. The ${(config.method ?? 'GET').toUpperCase()} ${config.url} was NOT retried: ` +
+      `${this.formatError(error).message}. The ${requestMethod(config)} ${requestPath(config)} was NOT retried: ` +
       `the server may already have applied it, and Mindbody's public API v6 documents no idempotency key ` +
       `that would make a replay safe. Reconcile before retrying: read the record back ` +
       `(appointments, visits, sales, client) and repeat the write only if it did not land.`

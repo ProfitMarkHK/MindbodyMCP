@@ -121,6 +121,30 @@ export async function getStaffAppointmentsTool(
   };
 }
 
+export interface StaffAppointmentCount {
+  staffId: number;
+  staffName?: string;
+  total: number;
+  byStatus: Record<string, number>;
+}
+
+export async function getStaffAppointmentCountsTool(
+  ...args: Parameters<typeof getStaffAppointmentsTool>
+): Promise<{ totalAppointments: number; byStaff: StaffAppointmentCount[] }> {
+  const { appointments } = await getStaffAppointmentsTool(...args);
+  const byStaff = new Map<number, StaffAppointmentCount>();
+  for (const { staffId, staffName, status } of appointments) {
+    const row = byStaff.get(staffId) ?? { staffId, staffName, total: 0, byStatus: {} };
+    row.total += 1;
+    row.byStatus[status] = (row.byStatus[status] ?? 0) + 1;
+    byStaff.set(staffId, row);
+  }
+  return {
+    totalAppointments: appointments.length,
+    byStaff: [...byStaff.values()].sort((a, b) => b.total - a.total || a.staffId - b.staffId),
+  };
+}
+
 function appointmentTestRefusal(test: unknown, sendEmail?: boolean, applyPayment?: boolean): string | null {
   if (isPresentButNotBoolean(test)) return `test ${JSON.stringify(test)} is not a boolean`;
   if (test === true && sendEmail === true) return 'test cannot be combined with sendEmail: a dry run must not email a client';

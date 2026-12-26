@@ -16,7 +16,9 @@ export interface StubRequest {
 
 export interface StubResponse {
   status?: number;
-  body: unknown;
+  body?: unknown;
+  rawBody?: string;
+  contentType?: string;
 }
 
 type RouteHandler = (request: StubRequest) => StubResponse;
@@ -1405,9 +1407,10 @@ export class MindbodyStub {
       response = fault ?? match.handler(record);
     }
 
-    const payload = JSON.stringify(response.body);
+    const payload =
+      response.rawBody !== undefined ? response.rawBody : JSON.stringify(response.body) ?? '';
     res.writeHead(response.status ?? 200, {
-      'Content-Type': 'application/json',
+      'Content-Type': response.contentType ?? 'application/json',
       'Content-Length': Buffer.byteLength(payload).toString(),
     });
     res.end(payload);

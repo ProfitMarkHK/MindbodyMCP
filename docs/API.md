@@ -1237,6 +1237,10 @@ A POST (`checkoutshoppingcart`, `updateappointment`, `addclienttoclass`, ...) th
 
 A 4xx on a POST is a definitive answer and is reported unchanged. The one replay a POST still gets is after a 401: the token is refreshed and the request is sent once more, which is safe because a 401 means nothing was applied. Covered by `tests/api-client-retry.test.ts`.
 
+### Unreadable 2xx replies are errors
+
+An HTTP 2xx reply whose body is not valid JSON (an HTML page, an empty body, truncated JSON) is rejected in `MindbodyApiClient.request` before any tool sees it. It is never reported as an empty list or cached. The error names the method and path only, never the query string, search text, client IDs or any part of the body. A POST is sent once, is not retried, and its error says the write may already have been applied by the server with the same reconcile advice as a failed write above. A GET that receives an unreadable 2xx is also not retried. Valid JSON without the expected list (`{}` or `null`) is outside this check. Covered by `tests/api-client-unreadable.test.ts`.
+
 ## Authentication
 
 > **Investigating per-user OAuth:** Mindbody's Identity OAuth flow (distinct from the legacy

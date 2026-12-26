@@ -108,6 +108,12 @@ One caveat if you make checks required: a matrix job skipped this way
 (`Test with Node.js`) reports a single unexpanded check, not one per Node
 version, so require that name rather than the per-version names.
 
+A push to a branch that already has an open PR skips the same jobs, because the
+`pull_request` run for that push covers them. Pushes to the default branch and to
+branches without a PR always run, and so does a push whose PR lookup fails. GitHub
+starts no `pull_request` run while a PR has merge conflicts, so such a push is
+tested only once the conflict is resolved.
+
 The `Gates on Windows` job runs the whole of `bun run check` on a Windows
 runner. The other jobs run on Linux, where tests skipped on Windows still count
 towards the coverage floor, so they cannot catch a file that falls below it only
