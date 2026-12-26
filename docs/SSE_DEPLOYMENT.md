@@ -59,7 +59,7 @@ Building the image is fine; the container runs `bun src/index.ts` directly (Bun 
 | Variable | Description | Default | Required |
 |----------|-------------|---------|----------|
 | `MCP_TRANSPORT` | Transport type (`stdio` or `sse`) | `stdio` | No |
-| `MCP_PORT` | SSE server port | `3000` | No |
+| `MCP_PORT` | SSE server port, a whole number from 1 to 65535; any other value refuses startup | `3000` | No |
 | `MCP_HOST` | SSE server host | `0.0.0.0` | No |
 | `MCP_AUTH_TOKEN` | Bearer token clients must send | - | **Yes**, unless `MCP_HOST` is `127.0.0.1`, `::1` or `localhost` |
 | `MCP_CORS_ORIGIN` | Value of `Access-Control-Allow-Origin`: one origin or `*` | `*` | No |

@@ -1794,12 +1794,18 @@ function resolveTransport(rawTransport: string | undefined): TransportKind {
   process.exit(1);
 }
 
-function resolvePort(transport: TransportKind, rawPort: string | undefined): number | undefined {
-  if (rawPort !== undefined) return parseInt(rawPort, 10);
-  const envPort = transport === 'http'
-    ? process.env.PORT || process.env.MCP_PORT
-    : process.env.MCP_PORT;
-  return parseInt(envPort || '', 10) || undefined;
+function parsePort(raw: string, source: string): number {
+  const port = /^\d+$/.test(raw.trim()) ? Number(raw) : 0;
+  if (port >= 1 && port <= 65535) return port;
+  console.error(`Invalid port "${raw}" from ${source}; expected a whole number from 1 to 65535.`);
+  process.exit(1);
+}
+
+function resolvePort(transport: TransportKind, flags: ParsedFlags): number | undefined {
+  if (transport === 'stdio') return undefined;
+  if ('port' in flags) return parsePort(flags.port ?? '', '--port');
+  if (transport === 'http' && process.env.PORT) return parsePort(process.env.PORT, 'PORT');
+  return process.env.MCP_PORT ? parsePort(process.env.MCP_PORT, 'MCP_PORT') : undefined;
 }
 
 function tlsPath(flags: ParsedFlags, flag: 'sslCert' | 'sslKey', fromEnv: string | undefined): string | undefined {
@@ -1812,7 +1818,7 @@ function parseArgs(): { transport: TransportKind, port?: number, host?: string, 
 
   return {
     transport,
-    port: resolvePort(transport, flags.port),
+    port: resolvePort(transport, flags),
     host: flags.host ?? process.env.MCP_HOST,
     sslCert: tlsPath(flags, 'sslCert', process.env.MCP_SSL_CERT),
     sslKey: tlsPath(flags, 'sslKey', process.env.MCP_SSL_KEY),

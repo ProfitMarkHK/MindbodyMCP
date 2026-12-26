@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- A `--port`, `MCP_PORT` or `PORT` that is not a whole number from 1 to 65535 now refuses to start and names the setting. It used to be replaced by 3000 without a message.
 - The server reports the version in `package.json` in `initialize`, `/health` and `/info`. It used to report 2.0.0 whatever version was installed. The example files no longer pin `MCP_SERVER_VERSION`; it still overrides the version when set.
 - Calling a tool named after something every JavaScript object inherits, such as `toString` or `constructor`, now answers `Unknown tool`. It used to answer with an empty success or an invalid result.
 - A tool call that leaves out `arguments` is now treated as one that sends `{}`. Tools that read an argument used to answer with a JavaScript `undefined` error.
