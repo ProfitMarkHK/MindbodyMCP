@@ -13,10 +13,8 @@ data:
   MCP_PORT: "3000"
   MCP_HOST: "0.0.0.0"
   MCP_SERVER_NAME: "mindbody-mcp"
-  MCP_SERVER_VERSION: "2.0.0"
   MCP_CORS_ORIGIN: "*"
   MINDBODY_API_URL: "https://api.mindbodyonline.com/public/v6"
-  CACHE_TTL_MINUTES: "5"
 # The Secret mindbody-mcp-secrets is intentionally not in this manifest, so
 # re-applying it cannot overwrite live values. Create it with the op inject
 # step in docs/SSE_DEPLOYMENT.md, or use External Secrets / sealed-secrets.

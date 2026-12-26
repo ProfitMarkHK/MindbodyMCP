@@ -254,5 +254,11 @@ export function createSseRequestHandler(options: SseRequestHandlerOptions): SseR
     }
   };
 
-  return { listener: withBearerAuth(authToken, route), sessions, closeAll };
+  const authenticatedRoute = withBearerAuth(authToken, route);
+  const listener = (req: http.IncomingMessage, res: http.ServerResponse) => {
+    res.setHeader('Access-Control-Allow-Origin', corsOrigin);
+    return authenticatedRoute(req, res);
+  };
+
+  return { listener, sessions, closeAll };
 }

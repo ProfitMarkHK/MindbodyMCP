@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
+import fs from 'node:fs';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -122,6 +123,25 @@ describe('token store admin', () => {
     const reopened = new EncryptedFileTokenStore(settingsFor(directory, key));
     expect(reopened.get(CALLER)).toBeUndefined();
     expect(reopened.get(OTHER_CALLER)).toEqual(shared);
+  });
+
+  it('B097: does not say a record was removed when its file could not be deleted', () => {
+    const directory = tempDirectory();
+    const key = newKey();
+    new EncryptedFileTokenStore(settingsFor(directory, key)).set(CALLER, storedToken('alice-access'));
+    const context = admin(directory, key);
+    const realUnlink = fs.unlinkSync;
+    const locked = spyOn(fs, 'unlinkSync').mockImplementation((file) => {
+      if (String(file).endsWith('.token')) throw Object.assign(new Error('EPERM: not permitted'), { code: 'EPERM' });
+      realUnlink(file);
+    });
+    try {
+      expect(() => runAdmin([CALLER], context)).toThrow('could not be deleted (EPERM)');
+    } finally {
+      locked.mockRestore();
+    }
+    expect(context.lines).toEqual([]);
+    expect(tokenFiles(directory)).toHaveLength(1);
   });
 
   it('reports nothing found for a caller with no record and changes no file', () => {

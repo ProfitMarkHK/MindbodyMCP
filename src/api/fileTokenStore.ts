@@ -129,11 +129,32 @@ function assertWritableDirectory(directory: string): void {
   }
 }
 
+function fileErrorCode(error: unknown): string {
+  return (error as NodeJS.ErrnoException)?.code ?? 'unknown error';
+}
+
+export class TokenFileError extends Error {
+  constructor(readonly path: string, failed: 'read' | 'deleted', error: unknown) {
+    super(
+      `The token store entry ${basename(path)} could not be ${failed} (${fileErrorCode(error)}); it was kept, and any sign-in in it still stands`
+    );
+    this.name = 'TokenFileError';
+  }
+}
+
 function removeFile(file: string): void {
   try {
     fs.unlinkSync(file);
   } catch {
     return;
+  }
+}
+
+function deleteRecordFile(file: string): void {
+  try {
+    fs.unlinkSync(file);
+  } catch (error) {
+    if (fileErrorCode(error) !== 'ENOENT') throw new TokenFileError(file, 'deleted', error);
   }
 }
 
@@ -194,8 +215,9 @@ function recordFilesIn(directory: string): string[] {
       .readdirSync(directory)
       .filter((name) => name.endsWith(RECORD_SUFFIX))
       .map((name) => join(directory, name));
-  } catch {
-    return [];
+  } catch (error) {
+    if (fileErrorCode(error) === 'ENOENT') return [];
+    throw new TokenFileError(directory, 'read', error);
   }
 }
 
@@ -203,8 +225,9 @@ function readRecordFile(file: string, key: Buffer): TokenRecord | undefined {
   let bytes: Buffer;
   try {
     bytes = fs.readFileSync(file);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (fileErrorCode(error) === 'ENOENT') return undefined;
+    throw new TokenFileError(file, 'read', error);
   }
   return decryptRecord(bytes, key);
 }
@@ -242,6 +265,7 @@ export class EncryptedFileTokenStore implements TokenStore {
   private readonly clientId?: string;
   private readonly byCaller = new Map<string, string>();
   private clientChangeReported = false;
+  private readonly unreadablePathsReported = new Set<string>();
 
   constructor(settings: FileTokenStoreSettings) {
     this.directory = settings.directory;
@@ -255,6 +279,17 @@ export class EncryptedFileTokenStore implements TokenStore {
   }
 
   get(caller: string): StoredMindbodyToken | undefined {
+    try {
+      return this.readToken(caller);
+    } catch (error) {
+      if (!(error instanceof TokenFileError)) throw error;
+      if (!this.unreadablePathsReported.has(error.path)) this.reportFileError(error);
+      this.unreadablePathsReported.add(error.path);
+      return undefined;
+    }
+  }
+
+  private readToken(caller: string): StoredMindbodyToken | undefined {
     const file = this.fileForCaller(caller);
     if (!file) return undefined;
     const record = this.readRecord(file);
@@ -271,6 +306,10 @@ export class EncryptedFileTokenStore implements TokenStore {
   }
 
   set(caller: string, token: StoredMindbodyToken): void {
+    this.reportingFileErrors(() => this.storeToken(caller, token));
+  }
+
+  private storeToken(caller: string, token: StoredMindbodyToken): void {
     const file = this.fileForToken(token);
     const previous = this.fileForCaller(caller);
     if (previous && previous !== file) this.detach(caller, previous);
@@ -282,6 +321,10 @@ export class EncryptedFileTokenStore implements TokenStore {
   }
 
   delete(caller: string): boolean {
+    return this.reportingFileErrors(() => this.removeToken(caller));
+  }
+
+  private removeToken(caller: string): boolean {
     const file = this.fileForCaller(caller);
     if (!file) return false;
     this.detach(caller, file);
@@ -298,23 +341,37 @@ export class EncryptedFileTokenStore implements TokenStore {
     const known = this.byCaller.get(caller);
     if (known && fs.existsSync(known)) return known;
     if (known) this.byCaller.delete(caller);
-    this.scan();
-    return this.byCaller.get(caller);
+    const unreadable = this.scan();
+    const found = this.byCaller.get(caller);
+    if (!found && unreadable) throw unreadable;
+    return found;
   }
 
   private recordFiles(): string[] {
-    return recordFilesIn(this.directory);
+    const files = recordFilesIn(this.directory);
+    for (const path of this.unreadablePathsReported) {
+      if (!files.includes(path)) this.unreadablePathsReported.delete(path);
+    }
+    return files;
   }
 
-  private scan(): void {
+  private scan(): TokenFileError | undefined {
+    let unreadable: TokenFileError | undefined;
     for (const file of this.recordFiles()) {
-      const record = this.readRecord(file);
-      if (!record || this.fileForToken(record) !== file) {
-        this.remove(file);
-        continue;
+      try {
+        this.scanFile(file);
+      } catch (error) {
+        if (!(error instanceof TokenFileError)) throw error;
+        unreadable ??= error;
       }
-      this.index(file, record);
     }
+    return unreadable;
+  }
+
+  private scanFile(file: string): void {
+    const record = this.readRecord(file);
+    if (!record || this.fileForToken(record) !== file) this.remove(file);
+    else this.index(file, record);
   }
 
   private index(file: string, record: TokenRecord): void {
@@ -334,6 +391,15 @@ export class EncryptedFileTokenStore implements TokenStore {
 
   private remove(file: string): void {
     removeFile(file);
+    this.forget(file);
+  }
+
+  private signOutEveryCaller(file: string): void {
+    deleteRecordFile(file);
+    this.forget(file);
+  }
+
+  private forget(file: string): void {
     for (const [caller, indexed] of this.byCaller) {
       if (indexed === file) this.byCaller.delete(caller);
     }
@@ -343,12 +409,12 @@ export class EncryptedFileTokenStore implements TokenStore {
     this.byCaller.delete(caller);
     const record = this.readRecord(file);
     if (!record) {
-      this.remove(file);
+      this.signOutEveryCaller(file);
       return;
     }
     const callers = record.callers.filter((entry) => entry !== caller);
     if (callers.length === 0) {
-      this.remove(file);
+      this.signOutEveryCaller(file);
       return;
     }
     this.writeRecord(file, { ...storedTokenOf(record), callers });
@@ -366,8 +432,23 @@ export class EncryptedFileTokenStore implements TokenStore {
     );
   }
 
+  private reportFileError(error: TokenFileError): void {
+    console.error(`[auth] ${error.message}`);
+  }
+
+  private reportingFileErrors<T>(work: () => T): T {
+    try {
+      return work();
+    } catch (error) {
+      if (error instanceof TokenFileError) this.reportFileError(error);
+      throw error;
+    }
+  }
+
   private readRecord(file: string): TokenRecord | undefined {
-    return readRecordFile(file, this.key);
+    const record = readRecordFile(file, this.key);
+    this.unreadablePathsReported.delete(file);
+    return record;
   }
 
   private writeRecord(file: string, record: TokenRecord): void {
@@ -419,7 +500,7 @@ export function removeStoredCaller(settings: FileTokenStoreSettings, caller: str
     if (!record.callers.includes(caller)) continue;
     removed += 1;
     const callers = record.callers.filter((entry) => entry !== caller);
-    if (callers.length === 0) removeFile(file);
+    if (callers.length === 0) deleteRecordFile(file);
     else writeRecordFile(file, { ...storedTokenOf(record), callers }, settings.key);
   }
   return removed;

@@ -285,8 +285,10 @@ describe('hermeticity', () => {
 });
 
 describe('handshake', () => {
-  itE2E('reports its identity after initialize', () => {
-    expect(client.getServerVersion()).toEqual({ name: 'mindbody-mcp', version: '2.0.0' });
+  itE2E('B116: reports its name and the published package version after initialize', () => {
+    const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { version: string };
+    expect(version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(client.getServerVersion()).toEqual({ name: 'mindbody-mcp', version });
   });
 
   itE2E('negotiates an explicitly requested protocol version', async () => {
@@ -311,7 +313,9 @@ describe('handshake', () => {
   itE2E('announces tool capability and writes diagnostics to stderr, not stdout', () => {
     expect(client.getServerCapabilities()).toHaveProperty('tools');
     expect(client.getServerCapabilities()?.tools).toBeDefined();
-    expect(serverStderr.join('')).toContain('Mindbody MCP Server v2.0 started (STDIO)');
+    const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { version: string };
+    expect(serverStderr.join('')).toContain(`Starting Mindbody MCP Server v${version}\n`);
+    expect(serverStderr.join('')).toContain(`Mindbody MCP Server v${version} started (STDIO)`);
   });
 });
 
@@ -2494,6 +2498,23 @@ describe('tools/call — error handling', () => {
 
     const { tools } = await client.listTools();
     expect(tools, 'the connection survives an unknown tool').toHaveLength(EXPECTED_TOOL_NAMES.length);
+  });
+
+  itE2E('B114: names every object also inherits are unknown tools, not empty successes', async () => {
+    for (const name of ['toString', 'constructor', 'hasOwnProperty', '__proto__']) {
+      const result = await client.callTool({ name, arguments: {} });
+      expect(result.isError, name).toBe(true);
+      expect(resultText(result)).toBe(`Unknown tool: ${name}`);
+    }
+  });
+
+  itE2E('B112: answers a tool call that omits arguments exactly as one that sends an empty object', async () => {
+    const omitted = await client.callTool({ name: 'getClients' });
+    const empty = await client.callTool({ name: 'getClients', arguments: {} });
+    expect(resultText(omitted)).not.toContain('undefined');
+    expect(omitted.isError).toBeFalsy();
+    expect(resultJson(omitted).totalClients).toBeGreaterThan(0);
+    expect(resultJson(omitted)).toEqual(resultJson(empty));
   });
 
   itE2E('returns a clean error result when a required argument is missing', async () => {

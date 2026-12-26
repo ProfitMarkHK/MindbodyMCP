@@ -59,7 +59,7 @@ Building the image is fine; the container runs `bun src/index.ts` directly (Bun 
 | Variable | Description | Default | Required |
 |----------|-------------|---------|----------|
 | `MCP_TRANSPORT` | Transport type (`stdio` or `sse`) | `stdio` | No |
-| `MCP_PORT` | SSE server port | `3000` | No |
+| `MCP_PORT` | SSE server port, a whole number from 1 to 65535; any other value refuses startup | `3000` | No |
 | `MCP_HOST` | SSE server host | `0.0.0.0` | No |
 | `MCP_AUTH_TOKEN` | Bearer token clients must send | - | **Yes**, unless `MCP_HOST` is `127.0.0.1`, `::1` or `localhost` |
 | `MCP_CORS_ORIGIN` | Value of `Access-Control-Allow-Origin`: one origin or `*` | `*` | No |
@@ -84,6 +84,8 @@ bun run src/index.ts \
   --ssl-cert /path/to/cert.pem \
   --ssl-key /path/to/key.pem
 ```
+
+Put a space between a flag and its value. The server refuses to start on `--flag=value`, so a certificate or a port given that way is never ignored.
 
 ## Production Deployment
 
@@ -165,7 +167,6 @@ kubectl logs -f deployment/mindbody-mcp-sse -n mindbody-mcp
 | `/sse?sessionId=<uuid>` | POST | One JSON-RPC message for that session (token required). `202` when accepted; the response arrives on that session's stream |
 | `/health` | GET | Health check endpoint (no token) |
 | `/info` | GET | Server information and capabilities (token required) |
-| `/metrics` | GET | Prometheus metrics (optional) |
 
 ### How messages are routed
 
@@ -326,7 +327,7 @@ kubectl logs -f deployment/mindbody-mcp-sse -n mindbody-mcp
 
 ### Metrics
 
-The server exposes Prometheus-compatible metrics at `/metrics` endpoint (when enabled).
+The server has no metrics endpoint. Monitor `/health` and the logs.
 
 ## Troubleshooting
 
