@@ -151,6 +151,32 @@ describe("ci-code-changed.sh end to end", () => {
   });
 });
 
+describe("ci-code-changed.sh and open pull requests", () => {
+  const codeChange = (extra: Record<string, string>): string => {
+    let output = "";
+    withRepo((dir) => {
+      const base = git(dir, "rev-parse", "HEAD");
+      writeFileSync(join(dir, "index.ts"), "code\n");
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "-m", "code");
+      output = bashRun('bash "$1"', [CI_SCRIPT], dir, { PUSH_BEFORE: base, PR_BASE: base, ...extra }).stdout.trim();
+    });
+    return output;
+  };
+
+  it("skips a push run when the branch has an open pull request", () => {
+    expect(codeChange({ EVENT: "push", HAS_OPEN_PR: "true" })).toBe("code=false");
+  });
+
+  it("runs a push without an open pull request, or whose lookup failed", () => {
+    expect(codeChange({ EVENT: "push", HAS_OPEN_PR: "" })).toBe("code=true");
+  });
+
+  it("always runs the pull_request event", () => {
+    expect(codeChange({ EVENT: "pull_request", HAS_OPEN_PR: "true" })).toBe("code=true");
+  });
+});
+
 describe("pre-commit end to end", () => {
   it("skips the gates for README.md plus an image", () => {
     withRepo((dir) => {
