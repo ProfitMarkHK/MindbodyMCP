@@ -684,6 +684,19 @@ describe("addClientArrivalTool (C-24)", () => {
     });
     expect(recorder.posts).toHaveLength(1);
   });
+
+  it("B131: reports an unknown outcome when Mindbody does not say whether the arrival was added", async () => {
+    for (const reply of [{}, { ArrivalAdded: null }, null]) {
+      const recorder = new PostBodyRecordingClient(reply);
+      const result = await addClientArrivalTool("c-9", 1, recorder);
+
+      expect(result.success).toBe(false);
+      expect("arrivalAdded" in result).toBe(false);
+      expect(result.message).toContain("the outcome is unknown");
+      expect(result.message).toContain("before retrying");
+      expect(recorder.posts).toHaveLength(1);
+    }
+  });
 });
 
 const formulaNotesFixture = {

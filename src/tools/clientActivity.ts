@@ -8,6 +8,9 @@ import { locationNames, staffNames } from './lookups.js';
 const DEFAULT_VISIT_LOOKBACK_DAYS = -30;
 const FIXED_ARRIVAL_SUCCESS_MESSAGE = 'Client checked in successfully';
 const NO_ARRIVAL_ADDED_MESSAGE = 'Mindbody added no arrival. The client was not checked in.';
+const ARRIVAL_OUTCOME_UNKNOWN_MESSAGE =
+  'Mindbody did not say whether the arrival was added, so the outcome is unknown. ' +
+  'Check in Mindbody whether the client was checked in before retrying.';
 
 export function nameFor(index: Map<number, string>, id: unknown): string | undefined {
   return typeof id === 'number' && Number.isFinite(id) ? index.get(id) : undefined;
@@ -133,7 +136,7 @@ export async function addClientArrivalTool(
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
   success: boolean;
-  arrivalAdded: boolean;
+  arrivalAdded?: boolean;
   message: string;
 }> {
   try {
@@ -142,13 +145,17 @@ export async function addClientArrivalTool(
       LocationId: locationId,
     });
 
-    if (response.ArrivalAdded === false) {
+    const arrivalAdded = response?.ArrivalAdded;
+    if (arrivalAdded === undefined || arrivalAdded === null) {
+      return { success: false, message: ARRIVAL_OUTCOME_UNKNOWN_MESSAGE };
+    }
+    if (arrivalAdded === false) {
       return { success: false, arrivalAdded: false, message: NO_ARRIVAL_ADDED_MESSAGE };
     }
 
     return {
       success: true,
-      arrivalAdded: response.ArrivalAdded,
+      arrivalAdded,
       message: FIXED_ARRIVAL_SUCCESS_MESSAGE,
     };
   } catch (error: unknown) {

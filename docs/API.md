@@ -703,7 +703,7 @@ The cap is Mindbody's: the spec's `request.clientIDs` notes "maximum 20 clients 
 
 ### addClientArrival
 
-Wraps `POST /client/addarrival` with `ClientId` and `LocationId`. The spec's `AddArrivalResponse` has only `ArrivalAdded` and `ClientService`, no `Message`, so on success the tool returns `arrivalAdded` from the response and the fixed message "Client checked in successfully". A 200 with `ArrivalAdded: false` returns `success: false`, `arrivalAdded: false` and "Mindbody added no arrival. The client was not checked in."; that reply has not been observed for a real call. A refused call returns `success: false`, `arrivalAdded: false` and the error text.
+Wraps `POST /client/addarrival` with `ClientId` and `LocationId`. The spec's `AddArrivalResponse` has only `ArrivalAdded` and `ClientService`, no `Message`, so on success the tool returns `arrivalAdded` from the response and the fixed message "Client checked in successfully". A 200 with `ArrivalAdded: false` returns `success: false`, `arrivalAdded: false` and "Mindbody added no arrival. The client was not checked in."; that reply has not been observed for a real call. A 200 with no `ArrivalAdded` (missing or `null`) returns `success: false` with no `arrivalAdded` and a message saying the outcome is unknown and to check in Mindbody before retrying; that reply has not been observed either. A refused call returns `success: false`, `arrivalAdded: false` and the error text.
 
 ### updateClient
 

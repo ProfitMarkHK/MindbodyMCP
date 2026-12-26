@@ -79,6 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `addClientArrival` reported a successful check-in when Mindbody answered that no arrival was added. It now returns `success: false` and says that Mindbody added no arrival.
+- `addClientArrival` reported a successful check-in when Mindbody's answer did not say whether the arrival was added. It now returns `success: false` with no `arrivalAdded`, says the outcome is unknown, and says to check before retrying.
 - `addAppointment` reported a failure when Mindbody accepted the booking but sent no appointment details, which invited a second booking. It now returns `success: true` with no `appointment` and says to look the appointment up before booking again.
 - `updateAppointment` reported a failure when Mindbody accepted the update but sent no appointment details, which invited a repeat of an update that may already be applied. It now returns `success: true` with no `appointment` and says to look the appointment up before repeating the update.
 - Removed the `days` parameter of `getActiveSessionTimes` from the docs. The tool never accepted it.

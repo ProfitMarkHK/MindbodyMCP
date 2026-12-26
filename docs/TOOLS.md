@@ -160,6 +160,8 @@ Check in a client at the studio.
 
 When Mindbody answers without adding an arrival, the result is `success: false`, `arrivalAdded: false` and the message "Mindbody added no arrival. The client was not checked in."
 
+When Mindbody's answer does not say whether the arrival was added, the result is `success: false` with no `arrivalAdded`, and the message says the outcome is unknown. Check in Mindbody whether the client was checked in before retrying.
+
 ### `getClientAccountBalances`
 Get client's account and credit balances.
 

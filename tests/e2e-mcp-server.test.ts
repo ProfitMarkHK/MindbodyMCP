@@ -995,6 +995,26 @@ describe('domain — clients (read and write)', () => {
       stub.clearFaults();
     }
   });
+
+  itE2E('B131: addClientArrival reports an unknown outcome when Mindbody does not say whether the arrival was added', async () => {
+    stub.resetLog();
+    stub.setFault('POST', '/public/v6/client/addarrival', { status: 200, body: {} });
+    try {
+      const result = await client.callTool({
+        name: 'addClientArrival',
+        arguments: { clientId: STUB_FIXTURES.clientId, locationId: 1 },
+      });
+      expect(resultJson(result)).toEqual({
+        success: false,
+        message:
+          'Mindbody did not say whether the arrival was added, so the outcome is unknown. ' +
+          'Check in Mindbody whether the client was checked in before retrying.',
+      });
+      expect(stub.requestsTo('/public/v6/client/addarrival', 'POST')).toHaveLength(1);
+    } finally {
+      stub.clearFaults();
+    }
+  });
 });
 
 describe('domain — orders (read and write)', () => {
