@@ -779,16 +779,17 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     `.git` directory and is not skipped). Each excluded worktree scans itself when
     the script runs from its own root. Every exclusion is **printed** before the
     result, so a pass is auditable: the log names what was not scanned. If the
-    worktree list cannot be read, nothing is excluded. This exists because one
+    worktree list cannot be read, nothing is excluded. Paths are compared as the
+    running shell spells them, because on Windows git lists `C:/...` while Git Bash
+    says `/c/...`. This exists because one
     branch's in-flight edit to `ci.yml` or `deploy/k8s-deployment.yaml` must not
     turn another branch's gate red on a file that is not its own.
 
-    **Residual gap, stated plainly.** `grep --exclude-dir` matches on the
-    **basename** anywhere under the target. A directory elsewhere in the checkout
-    that shares a worktree's name is therefore skipped as well. The script finds
-    such directories and emits a `::warning::` naming them, so the gap is reported
-    rather than silent, but it is not closed: files inside one of them are not
-    scanned. This check is not gap-free.
+    **A shared name is scanned, not skipped.** `grep --exclude-dir` matches on the
+    **basename** anywhere under the target, so excluding a worktree would also skip
+    any directory in the checkout with the same name. When there is one, the script
+    prints a `::warning::` naming it and scans the worktree too. That can turn the
+    gate red on another branch's file; rename the worktree directory to clear it.
 
     What it does, so the guarantees can be checked by reading it rather than
     trusted: it runs under `set -uo pipefail` (deliberately **no** `set -e`,

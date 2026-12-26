@@ -87,3 +87,46 @@ describe("Gate 8 staged .env guard", () => {
     }
   });
 });
+
+describe("secret-scan.sh and nested worktrees", () => {
+  const KEY = "MINDBODY_API_KEY";
+  const CREDENTIAL_SHAPED = `${KEY}="abcdefghijkl"\n`;
+  const scan = (dir: string) => run(["bash", "scripts/secret-scan.sh", "."], dir);
+  const withNestedWorktree = (files: Record<string, string> = {}): string => {
+    const dir = repoWith(files);
+    git(dir, "worktree", "add", "-q", "-b", "other", ".claude/worktrees/other");
+    write(dir, ".claude/worktrees/other/x.txt", CREDENTIAL_SHAPED);
+    return dir;
+  };
+
+  it("leaves a nested linked worktree out of the scan and says so", () => {
+    const result = scan(withNestedWorktree());
+    expect(result.output).toContain("Nested linked worktrees inside . are separate checkouts");
+    expect(result.output).toContain("/.claude/worktrees/other\n");
+    expect(result.code).toBe(0);
+  });
+
+  it("still finds a match in the checkout around a nested worktree", () => {
+    const dir = withNestedWorktree();
+    write(dir, "deploy/y.txt", CREDENTIAL_SHAPED);
+    const result = scan(dir);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("./deploy/y.txt");
+    expect(result.output).not.toContain("x.txt");
+  });
+
+  it("scans a directory that only shares a nested worktree's name", () => {
+    const result = scan(withNestedWorktree({ "deploy/other/y.txt": CREDENTIAL_SHAPED }));
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("./deploy/other/y.txt");
+  });
+
+  it("scans a nested clone, which is not a linked worktree", () => {
+    const dir = repoWith({});
+    git(dir, "clone", "-q", ".", "clone");
+    write(dir, "clone/x.txt", CREDENTIAL_SHAPED);
+    const result = scan(dir);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("./clone/x.txt");
+  });
+});
