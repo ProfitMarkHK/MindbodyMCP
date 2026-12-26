@@ -12,7 +12,6 @@ import {
   LOGIN_ENV,
   DEPLOYMENT_ENV,
   parseAuthSetup,
-  REMOVED_AUTH_MODE_ENV,
   type AuthSetup,
   type TransportChoice,
 } from '../src/api/authMode.js';
@@ -89,7 +88,7 @@ async function startRecorder(responder?: (index: number) => RecorderAnswer): Pro
     peakInFlight = Math.max(peakInFlight, inFlight);
     const answer: RecorderAnswer = responder?.(requests.length) ?? {
       status: 200,
-      body: { Clients: [], PaginationResponse: { TotalResults: 0 } },
+      body: { Clients: [{ Id: '1', AccountBalance: 0 }], PaginationResponse: { TotalResults: 1 } },
     };
     if (answer.delayMs) await new Promise((resolve) => setTimeout(resolve, answer.delayMs));
     inFlight -= 1;
@@ -140,14 +139,6 @@ describe('deployment and credential settings', () => {
     expect(() => parseAuthSetup({ [LOGIN_ENV]: 'per-user' })).toThrow(
       /MINDBODY_CREDENTIAL must be shared or oauth; got "per-user"/
     );
-  });
-
-  it('refuses the removed MINDBODY_AUTH_MODE whatever its value, naming the new settings', () => {
-    for (const value of ['shared', 'per-user', 'anything']) {
-      expect(() => parseAuthSetup({ [REMOVED_AUTH_MODE_ENV]: value, ...REMOTE_OAUTH_ENV })).toThrow(
-        /MINDBODY_AUTH_MODE was removed.*MINDBODY_DEPLOYMENT=local\|remote.*MINDBODY_CREDENTIAL=shared\|oauth/
-      );
-    }
   });
 });
 
@@ -327,7 +318,7 @@ describe('per-user credentials on outbound tool calls', () => {
   it('keeps two concurrent callers on their own tokens', async () => {
     const recorder = await startRecorder(() => ({
       status: 200,
-      body: { Clients: [], PaginationResponse: { TotalResults: 0 } },
+      body: { Clients: [{ Id: '1', AccountBalance: 0 }], PaginationResponse: { TotalResults: 1 } },
       delayMs: 100,
     }));
     try {
@@ -364,7 +355,7 @@ describe('per-user credentials on outbound tool calls', () => {
     const recorder = await startRecorder((index) =>
       index === 1
         ? { status: 401, body: {} }
-        : { status: 200, body: { Clients: [], PaginationResponse: { TotalResults: 0 } } }
+        : { status: 200, body: { Clients: [{ Id: '1', AccountBalance: 0 }], PaginationResponse: { TotalResults: 1 } } }
     );
     try {
       store.set('alice@example.com', storedToken('alice-token'));
@@ -410,11 +401,6 @@ describe('startup refuses invalid auth mode combinations', () => {
       title: 'an unknown credential',
       env: { [LOGIN_ENV]: 'per-user' },
       expected: 'MINDBODY_CREDENTIAL must be shared or oauth',
-    },
-    {
-      title: 'the removed MINDBODY_AUTH_MODE',
-      env: { [REMOVED_AUTH_MODE_ENV]: 'shared' },
-      expected: 'MINDBODY_AUTH_MODE was removed',
     },
     {
       title: 'remote + shared',

@@ -81,7 +81,7 @@ Two settings choose, once per process, where the server runs and whose Mindbody 
 - **local + oauth**: one staff member's own Mindbody login, on their own machine. Serves `stdio`, or `http` on loopback with `MCP_ALLOW_UNAUTHENTICATED=true`; not `sse`. Sign-in is a command, `bun run signin` (see "Local sign-in" below).
 - **remote + oauth**: an internet-facing server for many staff. Serves only `http` behind Cloudflare Access (`CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`), and refuses `MCP_ALLOW_UNAUTHENTICATED` and headless callers (Access service tokens, identified by `common_name` with no email).
 
-`local` serves `http` only on a loopback host, so an internet-facing `http` server must be `remote + oauth`; remote with the shared login is refused. `MINDBODY_AUTH_MODE` was removed: any value refuses startup and names the two settings (`per-user` is now `MINDBODY_DEPLOYMENT=remote` with `MINDBODY_CREDENTIAL=oauth`). With either `oauth` combination the Mindbody credential is resolved per request from an encrypted token store (`src/api/callerContext.ts`, `src/api/tokenStore.ts`, `src/api/fileTokenStore.ts`), so the source credentials are neither required nor read and `/usertoken/issue` is never called. Both need the Web OAuth client's `MINDBODY_OAUTH_CLIENT_ID`, `MINDBODY_OAUTH_CLIENT_SECRET` and `MINDBODY_OAUTH_REDIRECT_URI` (an `https` URL registered on that client exactly as written). A Mindbody Web client allows only the hybrid flow (`code id_token`, with a nonce); the id_token is verified (RS256 signature against Mindbody's JWKS, `iss`, `aud`, `exp`, `nonce` and `c_hash`) before the code is exchanged, and the S256 PKCE challenge and the single-use, caller-bound state also protect the flow. The token is stored only after the staff user type and site checks pass.
+`local` serves `http` only on a loopback host, so an internet-facing `http` server must be `remote + oauth`; remote with the shared login is refused. With either `oauth` combination the Mindbody credential is resolved per request from an encrypted token store (`src/api/callerContext.ts`, `src/api/tokenStore.ts`, `src/api/fileTokenStore.ts`), so the source credentials are neither required nor read and `/usertoken/issue` is never called. Both need the Web OAuth client's `MINDBODY_OAUTH_CLIENT_ID`, `MINDBODY_OAUTH_CLIENT_SECRET` and `MINDBODY_OAUTH_REDIRECT_URI` (an `https` URL registered on that client exactly as written). A Mindbody Web client allows only the hybrid flow (`code id_token`, with a nonce); the id_token is verified (RS256 signature against Mindbody's JWKS, `iss`, `aud`, `exp`, `nonce` and `c_hash`) before the code is exchanged, and the S256 PKCE challenge and the single-use, caller-bound state also protect the flow. The token is stored only after the staff user type and site checks pass.
 
 **Remote + oauth.** The store is one AES-256-GCM-encrypted file per `(site, sub)` under `MINDBODY_TOKEN_STORE_DIR`, keyed by `MINDBODY_TOKEN_STORE_KEY` (base64, exactly 32 bytes); both are required at startup and the directory must be writable. Put the directory on the Railway volume so records survive App Sleeping, restarts and deploys. A record that cannot be decrypted or parsed is treated as absent and removed, so changing the key signs everyone out instead of crashing the server; a changed `MINDBODY_OAUTH_CLIENT_ID` also signs everyone out and is reported as such. Sign-in is served on the HTTP transport at `/oauth/start` and `/oauth/callback`, behind Cloudflare Access: the caller signs in to Mindbody's staff form for `MINDBODY_SITE_ID`, and the token is stored for their Access identity. The authorize request uses `form_post`, and the redirect URI is `https://<hostname>/oauth/callback`. The callback is a cross-site POST from the identity provider, so the Cloudflare Access application cookie must keep `SameSite=None` (the default); `Lax` or `Strict` drops it and the callback answers 401. An operator lists stored callers or removes one person's record with `bun run scripts/token-store-admin.ts` (see [Removing a person](docs/RAILWAY.md#removing-a-person)).
 
@@ -158,7 +158,10 @@ The server provides the tools below, grouped by category:
 - `getClientAccountBalances` - View account balances
 - `getClientContracts` - View contracts
 - `getClientFormulaNotes` - Read a client's formula notes, by client and/or appointment (read-only)
-- `getClientPurchases` - A client's purchase history with prices (read-only): price, amount paid, discount, tax, account-payment flag, and the sale's items and payments. Default window: the last 365 days through today in the site timezone; `saleId` reads one sale back. Sale times are site-local; do not convert them
+- `getClientContactLogs` - Read a client's contact logs (read-only), every page fetched, each row with `createdBy` (staff ID and name)
+- `addContactLog` - Add one contact log to a client (`contactMethod`, `text`, `isComplete`); `test: true` is a dry run (result has `dryRun: true` and no `id`; Mindbody does not fill `CreatedBy` on a dry run)
+- `deleteContactLog` - Delete one contact log by ID for one client; the log must be found on that client first, otherwise the call is refused and no DELETE is sent
+- `getClientPurchases` - A client's purchase history with prices (read-only): price, amount paid, discount, tax, account-payment flag, and the sale's items and payments. Default window: the last 365 days through today in the site timezone; a lone `endDate` starts 365 days before it, and a lone `startDate` runs through today or its own day if later; `saleId` reads one sale back. Sale times are site-local; do not convert them
 - `getClientCompleteInfo` - A client's whole wallet in one call: account balance, services, contracts, memberships and arrivals. Optional sandbox-verified parameters: `requiredClientData` (subset of collections), `showActiveOnly` (services that can pay now), `startDate` (include expired purchase history)
 
 ### 💰 Sales & Commerce
@@ -344,7 +347,7 @@ bun run src/index.ts --transport sse --port 8080
 
 #### Docker Deployment
 
-Building the image is supported; running it with real credentials is not. `docker run -e` and Compose `environment:` store resolved values in the container configuration (`docker inspect`), even when `op run` supplies them. Use [Railway](docs/RAILWAY.md) or [Kubernetes](docs/SSE_DEPLOYMENT.md#3-kubernetes-deployment), which keep values in platform secret stores.
+Building the image is supported; running it with real credentials is not. `docker run -e` and Compose `environment:` store resolved values in the container configuration (`docker inspect`), even when `op run` supplies them. The image also refuses to start with SSE. To host it, use [Railway](docs/RAILWAY.md), which keeps values in a platform secret store and serves Streamable HTTP at `/mcp`, not SSE.
 
 #### Production Configuration
 
@@ -392,19 +395,12 @@ Deploying to Railway — including the cost model, the Access setup and the part
 # Run all tests
 bun run test
 
-# Test SSE connection (token resolved from 1Password refs, never typed)
-# Add MCP_AUTH_TOKEN=op://<vault>/<item>/<field> to .env.op-refs first
-op run --env-file .env.op-refs -- bun run test:sse
-
 # Test specific tool (add --env-file .env.op-refs if the references are in a file)
 op run -- bun run test:tool
 
 # Read-only sandbox smoke: credentials, staff token and representative tools;
 # writes no Mindbody records and no credential file
 op run --env-file .env.op-refs -- ./scripts/beta-smoke.sh --client-id 12345
-
-# Run benchmarks
-bun run benchmark
 
 # Type checking
 bun run typecheck

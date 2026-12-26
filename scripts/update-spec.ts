@@ -17,6 +17,7 @@ export function renderSpecPaths(spec: any): string {
   const paged: string[] = [];
   const single: string[] = [];
   const post: string[] = [];
+  const del: string[] = [];
   for (const [raw, item] of Object.entries<any>(spec.paths ?? {})) {
     const path = normalisePath(raw);
     if (item?.get) {
@@ -25,6 +26,7 @@ export function renderSpecPaths(spec: any): string {
       (isPaged ? paged : single).push(path);
     }
     if (item?.post) post.push(path);
+    if (item?.delete) del.push(path);
   }
   const list = (name: string, doc: string, paths: string[]) =>
     `/** ${doc} */\nexport const ${name} = [\n${paths.sort().map((p) => `  '${p}',\n`).join('')}] as const;\n`;
@@ -35,12 +37,14 @@ export function renderSpecPaths(spec: any): string {
     list('PAGED_GET_PATHS', 'GETs the spec pages (request.limit + request.offset). Call them only through fetchAllPages.', paged),
     list('SINGLE_GET_PATHS', 'GETs the spec does not page.', single),
     list('POST_PATHS', 'POSTs the spec defines.', post),
+    list('DELETE_PATHS', 'DELETEs the spec defines.', del),
     '/** A `{param}` segment of a spec path accepts any string. */',
     'type Fill<P extends string> = P extends `${infer A}{${string}}${infer B}` ? `${A}${string}${Fill<B>}` : P;',
     '',
     'export type PagedGetPath = Fill<(typeof PAGED_GET_PATHS)[number]>;',
     'export type SingleGetPath = Fill<(typeof SINGLE_GET_PATHS)[number]>;',
     'export type PostPath = Fill<(typeof POST_PATHS)[number]>;',
+    'export type DeletePath = Fill<(typeof DELETE_PATHS)[number]>;',
     '',
   ].join('\n');
 }

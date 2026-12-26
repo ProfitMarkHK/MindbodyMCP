@@ -124,7 +124,7 @@ describe("argument parsing and help", () => {
       });
       expect(await main([flag], ctx)).toBe(2);
       expect(runner.calls).toHaveLength(0);
-      expect(ctx.warns.join("\n")).toContain(`unknown option: ${flag}`);
+      expect(ctx.warns.join("\n")).toContain("--save and --no-load are gone.");
     }
   });
 
@@ -164,7 +164,7 @@ describe("argument parsing and help", () => {
       encoding: "utf8",
     });
     expect(result.status).toBe(2);
-    expect(`${result.stdout}${result.stderr}`).toContain("unknown option: --save");
+    expect(`${result.stdout}${result.stderr}`).toContain("--save and --no-load are gone.");
   });
 });
 

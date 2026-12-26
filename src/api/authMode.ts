@@ -1,6 +1,5 @@
 export const DEPLOYMENT_ENV = 'MINDBODY_DEPLOYMENT';
 export const LOGIN_ENV = 'MINDBODY_CREDENTIAL';
-export const REMOVED_AUTH_MODE_ENV = 'MINDBODY_AUTH_MODE';
 export const SIGN_IN_PATH = '/oauth/start';
 export const SIGN_IN_CALLBACK_PATH = '/oauth/callback';
 export const LOCAL_SIGN_IN_COMMAND = 'bun run signin';
@@ -32,12 +31,6 @@ function choice<T extends string>(env: NodeJS.ProcessEnv, name: string, allowed:
 }
 
 export function parseAuthSetup(env: NodeJS.ProcessEnv): AuthSetup {
-  if (env[REMOVED_AUTH_MODE_ENV]?.trim()) {
-    throw new Error(
-      `${REMOVED_AUTH_MODE_ENV} was removed; unset it and set ${DEPLOYMENT_ENV}=local|remote and ` +
-      `${LOGIN_ENV}=shared|oauth instead (allowed: ${ALLOWED_AUTH_SETUPS})`
-    );
-  }
   const deployment = choice(env, DEPLOYMENT_ENV, DEPLOYMENTS, 'local');
   const credential = choice(env, LOGIN_ENV, CREDENTIALS, 'shared');
   if (deployment === 'remote' && credential === 'shared') {

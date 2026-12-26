@@ -598,9 +598,9 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     outside Gate 2, still inside Gate 1's `bun test`: `tests/sse-routing.test.ts`
     runs the routing in-process and the real `src/index.ts` with
     `--transport sse` against this stub (`initialize`, `tools/list` compared
-    with STDIO, one tool call, with and without `MCP_AUTH_TOKEN`), and
-    `tests/sse-auth.test.ts` covers the bearer check. `bun run test:sse` remains
-    a manual script for a server that is already listening.
+    with STDIO, `getLocations`, with and without `MCP_AUTH_TOKEN`; three
+    concurrent clients; `getSites` with a site and with none), and
+    `tests/sse-auth.test.ts` covers the bearer check and the `/info` transport type.
   - **Streamable HTTP transport.** `tests/http-server.test.ts` covers the server
     in-process: the `/health` and `/mcp` routes, the Cloudflare Access JWT check
     (issuer, audience, expiry, RS256), the loopback-only rule for
@@ -785,7 +785,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     worktree list cannot be read, nothing is excluded. Paths are compared as the
     running shell spells them, because on Windows git lists `C:/...` while Git Bash
     says `/c/...`. This exists because one
-    branch's in-flight edit to `ci.yml` or `deploy/k8s-deployment.yaml` must not
+    branch's in-flight edit to `ci.yml` must not
     turn another branch's gate red on a file that is not its own.
 
     **A shared name is scanned, not skipped.** `grep --exclude-dir` matches on the
@@ -860,11 +860,6 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     npm, a public registry and its mirrors within minutes. `ci.yml` now declares `permissions: { contents: read }`; it previously
     had no `permissions:` block at all, so `bun install` inherited the repository
     default token, often `contents: write`.
-  - **Secrets stay out of the manifest by design.** `deploy/k8s-deployment.yaml`
-    has no `kind: Secret`; `docs/SSE_DEPLOYMENT.md` shows the only supported
-    path, an `op inject` heredoc of `op://` references piped to `kubectl apply`.
-    No allowlist is needed for Kubernetes values, and re-applying the manifest
-    cannot overwrite the live Secret.
   - `.env` is untracked and gitignored; never read or print it, and refer to
     variable names and lengths only.
 - **Gate 13 — mandatory pagination (applies; passes; no allowlist).**
@@ -888,7 +883,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   **How it is enforced: by the type checker.** `scripts/update-spec.ts`
   generates [`src/api/specPaths.ts`](../src/api/specPaths.ts) from the spec:
   `PAGED_GET_PATHS` (GETs with `request.limit` and `request.offset`),
-  `SINGLE_GET_PATHS` and `POST_PATHS`, lowercased without `/public/v{version}`,
+  `SINGLE_GET_PATHS`, `POST_PATHS` and `DELETE_PATHS`, lowercased without `/public/v{version}`,
   plus their union types (a `{param}` segment accepts any string). `bun run
   spec:paths` rewrites it offline; `bun run spec:update` rewrites it with the spec.
   `IMindbodyClient` takes those types:
@@ -899,6 +894,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   - `fetchAllPages(client, url: PagedGetPath, …)`, so paging a non-paged path
     does not compile;
   - `post(url: PostPath, …)`;
+  - `delete(url: DeletePath, config?)`;
   - `request` is private to `MindbodyApiClient`, so nothing outside the
     transport can send a raw config.
 

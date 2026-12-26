@@ -74,6 +74,9 @@ import {
   getClientCompleteInfoTool,
   getClientScheduleTool,
   getClientPurchasesTool,
+  getClientContactLogsTool,
+  addContactLogTool,
+  deleteContactLogTool,
 } from './tools/clientManagement.js';
 import {
   getServicesTool,
@@ -164,7 +167,7 @@ Deployment and credential:
   bun run signout or the signOutOfMindbody tool.
   remote + oauth requires the http transport behind Cloudflare Access and
   serves no caller without a stored Mindbody token; sign-in is served at
-  /oauth/start and /oauth/callback. MINDBODY_AUTH_MODE was removed.
+  /oauth/start and /oauth/callback.
 
 See README.md for full setup and tool documentation.`;
 
@@ -245,8 +248,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           type: 'object',
           properties: {
             teacherName: { type: 'string', description: 'The name of the teacher' },
-            startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
-            endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 7 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
           },
           required: ['teacherName'],
         },
@@ -278,8 +281,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
         inputSchema: {
           type: 'object',
           properties: {
-            startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
-            endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: now through 7 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
             locationIds: { type: 'array', items: { type: 'number' }, description: 'Location IDs to filter by' },
             classDescriptionIds: { type: 'array', items: { type: 'number' }, description: 'Class description IDs' },
             staffIds: { type: 'array', items: { type: 'number' }, description: 'Staff IDs to filter by' },
@@ -450,8 +453,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
-            startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
-            endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: the last 30 days through today at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
           },
           required: ['clientId'],
         },
@@ -463,8 +466,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
-            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD); default today at the site' },
-            endDate: { type: 'string', description: 'End date (YYYY-MM-DD); default 30 days after today at the site' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 30 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
           },
           required: ['clientId'],
         },
@@ -483,7 +486,9 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'addClientArrival',
-        description: 'Check in a client (mark arrival)',
+        description:
+          'Check in a client (mark arrival). If Mindbody answers without adding an arrival, the result is success: false and the message says the client was not checked in. ' +
+          'success: false with no arrivalAdded means the outcome is unknown, because Mindbody did not say whether the arrival was added, answered with a server error (5xx), a redirect or an unreadable reply, or sent no response (timeout or lost connection): check in Mindbody before retrying',
         inputSchema: {
           type: 'object',
           properties: {
@@ -495,7 +500,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'getClientAccountBalances',
-        description: 'Get client\'s account balances',
+        description: 'Get client\'s account balances. An id that returns no client is a not-found error, not a zero balance',
         inputSchema: {
           type: 'object',
           properties: {
@@ -534,14 +539,14 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
         description:
           'Get a client\'s purchase history with prices (read-only): description, price, amount paid, discount, tax, ' +
           'account-payment flag and the nested sale with its items and payments. Default window: the last 365 days through ' +
-          'today in the site timezone. Use a one-day window to check for an existing sale before a checkout, or saleId to read one sale back. ' +
+          'today in the site timezone; with only endDate, the 365 days before it; with only startDate, through today or its own day if later. Use a one-day window to check for an existing sale before a checkout, or saleId to read one sale back. ' +
           'sale.saleDateTime is site-local (no UTC offset); do not convert it',
         inputSchema: {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
-            startDate: { type: 'string', description: 'Purchases on or after this site-local date (YYYY-MM-DD). Default: 365 days ago' },
-            endDate: { type: 'string', description: 'Purchases up to the end of this site-local date (YYYY-MM-DD). Default: today' },
+            startDate: { type: ['string', 'null'], description: 'Purchases on or after this site-local date (YYYY-MM-DD, sent as T00:00:00). A timestamp with a T keeps its own time; the time is not validated and an offset is not interpreted. The date part must be a valid calendar date; given alone, it must be in the years 1900 to 2100, and T24 on today or a later day is refused. Its day must not be after the day of endDate; on one day, two offset-free YYYY-MM-DDTHH:MM:SS timestamps (fraction optional) must also be in time order. Leave out or pass null for the default; an empty string is refused. Default: 365 days before endDate, or before today when endDate is not given either' },
+            endDate: { type: ['string', 'null'], description: 'Purchases up to this site-local date (YYYY-MM-DD, sent as T23:59:59). A timestamp with a T keeps its own time, so 2026-10-31T12:00:00 stops at noon: pass only the date for the whole day. The date part must be a valid calendar date; given alone, it and the start 365 days before it must be in the years 1900 to 2100. The time is not validated and an offset is not interpreted. Leave out or pass null for the default; an empty string is refused. Default: today at the site, or the day of startDate if later (the next midnight when startDate is a timestamp on that last day)' },
             saleId: { type: 'number', description: 'Only the record for this sale ID' },
           },
           required: ['clientId'],
@@ -575,6 +580,51 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
             },
           },
           required: ['clientId'],
+        },
+      },
+      {
+        name: 'getClientContactLogs',
+        description:
+          'Get a client\'s contact logs (read-only), every page fetched. Each row carries createdBy: { id, name } of the staff member who created the log. Always sends a wide StartDate/EndDate, because the endpoint defaults to the current date only',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            clientId: { type: 'string', description: 'Client ID' },
+          },
+          required: ['clientId'],
+        },
+      },
+      {
+        name: 'addContactLog',
+        description:
+          'Add one contact log for a client. test: true is a dry run: sent as Test: true, Mindbody validates the log and saves nothing, and the result has dryRun: true and no id (CreatedBy is not filled on a dry run)',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            clientId: { type: 'string', description: 'Client ID' },
+            contactMethod: { type: 'string', description: 'How the client wants to be contacted' },
+            text: { type: 'string', description: 'The contact log body' },
+            isComplete: { type: 'boolean', description: 'Marks the contact log complete' },
+            test: {
+              type: 'boolean',
+              description:
+                'Dry run (default false): sent as Test. Mindbody validates the log, saves nothing and the result carries dryRun: true with no id. CreatedBy is not filled on a dry run.',
+            },
+          },
+          required: ['clientId', 'contactMethod'],
+        },
+      },
+      {
+        name: 'deleteContactLog',
+        description:
+          'Delete one contact log by ID for a client. The log is looked up on that client first; a log not found on the given client is refused and no delete request is sent',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            clientId: { type: 'string', description: 'Client ID' },
+            contactLogId: { type: 'number', description: 'The contact log ID' },
+          },
+          required: ['clientId', 'contactLogId'],
         },
       },
 
@@ -703,8 +753,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
         inputSchema: {
           type: 'object',
           properties: {
-            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Default: 1st of the current month' },
-            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local). Default: today' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: the 1st of the current month through today at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
             productsOnly: { type: 'boolean', description: 'Keep only retail product items (IsService false) and drop sales left empty' },
             salesRepIds: { type: 'array', items: { type: 'number' }, description: 'Only sales credited to these sales rep (staff) IDs' },
             clientIds: { type: 'array', items: { type: 'string' }, description: 'Only sales to these client IDs' },
@@ -822,7 +872,9 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'purchaseContract',
-        description: 'Purchase a contract/membership',
+        description:
+          'Purchase a contract/membership. If Mindbody reports payment processing failures the result is success: false, ' +
+          'but the contract may already exist: check getClientContracts before retrying, or the client may be sold it twice',
         inputSchema: {
           type: 'object',
           properties: {
@@ -916,8 +968,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           properties: {
             staffIds: { type: 'array', items: { type: 'number' }, description: 'Staff IDs' },
             locationIds: { type: 'array', items: { type: 'number' }, description: 'Location IDs' },
-            startDate: { type: 'string', description: 'Start date in YYYY-MM-DD format' },
-            endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 7 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
             appointmentIds: { type: 'array', items: { type: 'number' }, description: 'Appointment IDs' },
             clientId: { type: 'string', description: 'Client ID (a single client)' },
             summaryOnly: { type: 'boolean', description: 'Return counts per staff member and status instead of the appointments (default false)' },
@@ -928,7 +980,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       {
         name: 'addAppointment',
         description:
-          'Book an appointment. test: true is a dry run: Mindbody validates the booking, saves nothing, and the result has dryRun: true with no appointment',
+          'Book an appointment. test: true is a dry run: Mindbody validates the booking, saves nothing, and the result has dryRun: true with no appointment. ' +
+          'success: true with no appointment and no dryRun means Mindbody sent no appointment details: look it up with getStaffAppointments before booking again, or the client may be booked twice',
         inputSchema: {
           type: 'object',
           properties: {
@@ -964,7 +1017,9 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           `are still fine); booked, confirmed, requested and arrived ones accept every update; ` +
           `execute complete needs the appointment to have started, in the site's timezone. applyPayment may not be ` +
           `combined with a reschedule. test: true is a dry run: the same guards run, Mindbody validates the ` +
-          `update and nothing is saved (result has dryRun: true). Does not cancel: use cancelAppointments.`,
+          `update and nothing is saved (result has dryRun: true). success: true with no appointment and no dryRun ` +
+          `means Mindbody sent no appointment details: look it up with getStaffAppointments before repeating the ` +
+          `update, which may already be applied. Does not cancel: use cancelAppointments.`,
         inputSchema: {
           type: 'object',
           properties: {
@@ -1082,8 +1137,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
             sessionTypeIds: { type: 'array', items: { type: 'number' }, description: 'Session type IDs' },
             locationIds: { type: 'array', items: { type: 'number' }, description: 'Location IDs' },
             staffIds: { type: 'array', items: { type: 'number' }, description: 'Staff IDs' },
-            startDate: { type: 'string', description: 'Start date' },
-            endDate: { type: 'string', description: 'End date' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 7 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
             appointmentId: { type: 'number', description: 'Appointment ID for rescheduling' },
           },
           required: ['sessionTypeIds'],
@@ -1111,8 +1166,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           properties: {
             locationIds: { type: 'array', items: { type: 'number' }, description: 'Location IDs' },
             staffIds: { type: 'array', items: { type: 'number' }, description: 'Staff IDs' },
-            startDate: { type: 'string', description: 'Start date' },
-            endDate: { type: 'string', description: 'End date' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 7 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
             ignorePrepFinishTimes: { type: 'boolean', description: 'Ignore appointment prep/finish times' },
           },
         },
@@ -1129,8 +1184,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
             staffIds: { type: 'array', items: { type: 'number' }, description: 'Staff IDs' },
             programIds: { type: 'array', items: { type: 'number' }, description: 'Program IDs (enrollment programs: getPrograms with scheduleType Enrollment)' },
             sessionTypeIds: { type: 'array', items: { type: 'number' }, description: 'Session type IDs' },
-            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD); default today at the site' },
-            endDate: { type: 'string', description: 'End date (YYYY-MM-DD); default 365 days after startDate' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 365 days ahead at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
           },
         },
       },
@@ -1160,7 +1215,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
             startDate: { type: 'string', description: 'Start date (YYYY-MM-DD); default today at the site' },
-            endDate: { type: 'string', description: 'End date (YYYY-MM-DD); default 365 days after startDate' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD); default 365 days after today at the site' },
           },
           required: ['clientId'],
         },
@@ -1359,8 +1414,8 @@ const clientToolHandlers: Record<string, ToolHandler> = {
   },
   getClientPurchases: async (args) => {
     const purchasesResult = await getClientPurchasesTool(args.clientId as string, {
-      startDate: typeof args.startDate === 'string' ? args.startDate : undefined,
-      endDate: typeof args.endDate === 'string' ? args.endDate : undefined,
+      startDate: args.startDate as string | undefined,
+      endDate: args.endDate as string | undefined,
       saleId: typeof args.saleId === 'number' ? args.saleId : undefined,
     });
     return jsonResult(purchasesResult);
@@ -1374,6 +1429,27 @@ const clientToolHandlers: Record<string, ToolHandler> = {
       startDate: typeof args.startDate === 'string' ? args.startDate : undefined,
     });
     return jsonResult(completeInfoResult);
+  },
+  getClientContactLogs: async (args) => {
+    const contactLogsResult = await getClientContactLogsTool(args.clientId as string);
+    return jsonResult(contactLogsResult);
+  },
+  addContactLog: async (args) => {
+    const addResult = await addContactLogTool(
+      args.clientId as string,
+      args.contactMethod as string,
+      args.text as string | undefined,
+      args.isComplete as boolean | undefined,
+      args.test as boolean | undefined
+    );
+    return jsonResult(addResult);
+  },
+  deleteContactLog: async (args) => {
+    const deleteResult = await deleteContactLogTool(
+      args.clientId as string,
+      args.contactLogId as number
+    );
+    return jsonResult(deleteResult);
   },
 };
 

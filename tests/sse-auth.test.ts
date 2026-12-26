@@ -405,10 +405,11 @@ describe('SSE server with MCP_AUTH_TOKEN set', () => {
     }
   });
 
-  it('/info needs the token', async () => {
+  it('/info needs the token and reports the SSE transport', async () => {
     expect((await call({ path: '/info' })).status).toBe(401);
     const info = await call({ path: '/info', headers: auth });
     expect(info.status).toBe(200);
+    expect(JSON.parse(info.body).transport.type).toBe('sse');
   });
 
   it('a request failing the DNS-rebinding Host check with no token gets 401, not 403', async () => {

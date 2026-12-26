@@ -551,15 +551,32 @@ const flatPurchaseContractResponse = {
 
 describe("purchaseContractTool (C-23)", () => {
   it("reads the flat response instead of a ClientContract object", async () => {
-    const client = new PostBodyRecordingClient(flatPurchaseContractResponse);
+    const client = new PostBodyRecordingClient({ ...flatPurchaseContractResponse, PaymentProcessingFailures: [] });
     const result = await purchaseContractTool("c1", 5, "2026-01-01", undefined, undefined, undefined, 1, undefined, client);
 
     expect(result.success).toBe(true);
+    expect(result.message).toBe("Contract purchased successfully");
     expect(result.clientContractId).toBe(42);
     expect(result.contractId).toBe(5);
     expect(result.clientId).toBe("c1");
     expect(result.locationId).toBe(1);
     expect(result.totals).toEqual({ subTotal: 231.48, discount: 0, tax: 18.52, total: 250 });
+  });
+
+  it.each([
+    ["with a contract id", 42, "ClientContract 42"],
+    ["without a contract id", null, "no contract id"],
+  ])("B145: reports failure and warns against a second purchase when payment processing failed %s", async (_case, clientContractId, idText) => {
+    const client = new PostBodyRecordingClient({ ...flatPurchaseContractResponse, ClientContractId: clientContractId });
+    const result = await purchaseContractTool("c1", 5, "2026-01-01", undefined, undefined, undefined, 1, undefined, client);
+
+    expect(result.success).toBe(false);
+    expect(result.clientContractId).toBe(clientContractId);
+    expect(result.message).toStartWith("DO NOT RETRY YET: the contract may already exist");
+    expect(result.message).toContain("getClientContracts");
+    expect(result.message).toContain(idText);
+    expect(result.message).toContain("Additional authentication required");
+    expect(client.bodies).toHaveLength(1);
   });
 
   it("surfaces paymentProcessingFailures", async () => {
