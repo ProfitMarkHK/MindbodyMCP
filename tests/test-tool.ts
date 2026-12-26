@@ -3,7 +3,7 @@ import { getTeacherScheduleTool } from '../src/tools/teacherSchedule.js';
 
 dotenv.config();
 
-async function printTeacherScheduleForAlexiaBauer() {
+async function printTeacherScheduleForAlexiaBauer(): Promise<boolean> {
   console.log('Testing Mindbody MCP Server...\n');
 
   try {
@@ -21,7 +21,7 @@ async function printTeacherScheduleForAlexiaBauer() {
       console.log(`  ${cls.startTime} (${cls.duration} min)`);
       console.log(`  Spots: ${cls.spotsAvailable}/${cls.totalSpots}`);
       if (cls.isCanceled) console.log('  ⚠️ CANCELED');
-      if (cls.isSubstitute) console.log('  👤 SUBSTITUTE');
+      if (cls.substitute) console.log('  👤 SUBSTITUTE');
       console.log();
     });
 
@@ -29,7 +29,7 @@ async function printTeacherScheduleForAlexiaBauer() {
     console.log('By Day:', result.summary.byDay);
     console.log('By Location:', result.summary.byLocation);
     console.log('By Class Type:', result.summary.byClassType);
-
+    return true;
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     console.error('Test failed:', message);
@@ -37,7 +37,8 @@ async function printTeacherScheduleForAlexiaBauer() {
       const response = (error as { response?: { data?: unknown } }).response;
       if (response) console.error('API Response:', response.data);
     }
+    return false;
   }
 }
 
-printTeacherScheduleForAlexiaBauer().catch(console.error);
+process.exit((await printTeacherScheduleForAlexiaBauer()) ? 0 : 1);

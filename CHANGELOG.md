@@ -81,6 +81,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `resolveCheckoutService` returned `resolved` for a mapped service that is a multi-visit pack, after a hand edit of the pricing map or a catalogue change. It now returns `service_not_single_visit` with the pack's `count`.
 - The `checkoutShoppingCart` schema now says that `sendEmail` defaults to true. Behaviour is unchanged.
 - `checkoutShoppingCart` committed a real sale when `test` arrived as a non-boolean such as `"true"` or `1`. It now refuses before any request, as `addClientToClass` does, and every write tool applies the same rule to each `test`, `sendEmail`, `sendAccountEmails`, `lateCancel` and `applyPayment` it takes.
+- `bun run test:tool` now marks classes taught by a substitute.
+- `bun run test:tool` now exits when it is done: 0 on success and 1 when the tool call fails. It used to print the result and keep running, because the server's cache timer held the process open.
+- `bun run test:sse` now fails its concurrent-connections check when a client receives an empty tool list.
+- `bun run test:sse` now prints the site it read, and fails its `getSites` check when the tool answers with an error instead of a site.
+- `bun run test:sse` and the client example in `docs/SSE_DEPLOYMENT.md` now call tools with the arguments the MCP SDK expects. The script's `getSites` check used to fail against a healthy server.
+- `scripts/mcp-sidecar.sh` now asks `ps` for the full command line (`-ww`), so a narrow terminal on macOS does not stop it recognising its own sidecar.
+- `scripts/mcp-sidecar.sh --background` now refuses to start when `curl` is missing. It used to start a working server, wait 90 seconds for a health check that could not run, and kill it.
+- `scripts/mcp-sidecar.ps1 -Profile` now accepts `PROD` or `Sandbox` in any case. It used to pass the name on as typed, and the launcher refused it.
+- `bun run op-sat install` now refuses empty input before it touches the OS store. Pressing Enter at the prompt used to replace the working token with an empty one.
+- The OAuth probe's callback listener now refuses a `fragment` response, the default for a web client, and points at `--url` then `--code`. It used to wait for a callback that could not carry the code.
+- The OAuth probe's contact-log read-back now starts one day before the UTC date, so it covers a site west of UTC in the evening, when the UTC date is already the next day.
+- The OAuth probe's `--keep-token` no longer loses both tokens when the refresh response states no `expires_in`. It uses the sign-in's lifetime, or keeps the refresh token alone when neither response states one.
+- `scripts/oauth-probe.ts --forget-token` now deletes the refresh token on macOS when no access token is stored, and tries it even when deleting the access token fails.
+- The OAuth probe's refresh check (`scripts/oauth-probe.ts`) reports a newer refresh token as revoked only on `invalid_grant`. A 429 or 5xx is now "no verdict", and `--keep-token` keeps the token.
+- The OAuth probe's attribution test (`scripts/oauth-probe.ts`) now deletes its note or contact log even when the read-back request fails, and says how to remove the record by hand when the delete cannot be confirmed.
+- `scripts/mb-auth-check.ts --help` and `docs/LOCAL_DEV.md` now say that a full run issues two tokens, not one.
+- `scripts/mb-auth-check.ts` no longer asks for `--client-id` when it was given. For a client with no name, the verdict now asks for one that has a name.
+- `scripts/mb-auth-check.ts` no longer blames the source name or password for a timeout, a 429, a server error or an unreadable reply, nor the API key and site when the site check gets one. It reports those as inconclusive, and no longer calls a client missing when the record reply was cut off.
+- `scripts/mb-web-login.ts` now masks addresses and credentials in quoted page text before it cuts the text to 300 characters. A username across the cut used to be printed in part.
+- Review gate G14 now sees a PowerShell native command with a quoted argument piped to `Out-Null`. The one it had missed, `icacls` in `scripts/op-sat.ts`, now checks `$LASTEXITCODE`.
+- Review gates G1 and G3 no longer count the baseline file itself as code, so a removed name, documented name or documented flag can be baselined.
+- `scripts/seed-platform-secrets.ts azure` can seed Azure Key Vault from Linux and WSL. `az` could not open `/dev/stdin`, so it stopped at the first key. The value still travels on standard input only.
+- `scripts/secret-scan.sh` now leaves nested linked worktrees out of the scan under Git Bash on Windows too, where the path formats never matched. A worktree that shares its name with a directory of the checkout is scanned with it, so that directory is no longer skipped on any platform.
+- The staged `.env` guard no longer blocks the commit that removes a tracked `.env` file. Adding, changing or renaming to one is still refused.
+- A documentation-only commit or pull request now runs the gates that read Markdown (links, documented names, the Markdown secret check, deviation records and the pinned OAuth sentences) through `scripts/docs-gates.sh`, in the pre-commit hook and in a new `Documentation gates` CI job. It used to skip every gate.
+- Renaming a code file to a `.md` or image path no longer counts as a documentation-only change, so the pre-commit gates and the CI jobs run for it.
 - A Mindbody 2xx reply whose body is not valid JSON (an HTML page, an empty body or truncated JSON) is now an error instead of an empty list or zero result, and is never cached (#212). The error names only the method and path, never the query string, search text, client IDs or any part of the body. A POST is sent once and is not retried, and its message says the write may already have been applied and to reconcile before retrying; a GET with an unreadable 2xx is not retried either.
 - `scripts/mcp-sidecar.ps1 -Background` now returns to a caller that pipes or captures its output. The server used to inherit that pipe, so the call stayed open until the server stopped or the caller's time limit ran out.
 - `scripts/mcp-sidecar.ps1` now refuses before launch when Windows has reserved the port (Hyper-V and WSL ranges can cover 3000 and 3001), and says how to list the ranges. It used to start the server and fail with "Is port 3000 in use?" although nothing was listening.
@@ -90,6 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `getSales` and `getClientPurchases` reported sale times shifted by the site's UTC offset. Mindbody sends `SaleDateTime` as the site-local date joined to a UTC time of day; both tools now convert the time and keep the date, and fail if the site zone cannot be resolved (D-11, #100). Both tool descriptions now say `saleDateTime` is site-local and must not be converted. The 8-hour shift in #132 was this same defect, fixed by #105; that report came from a sidecar started before the merge, so no conversion change was needed (#132).
 - Corrected the authentication documentation: it claimed `src/api/auth.ts` falls back to API-key-only auth and logs `Falling back to API-key-only auth` when `POST /usertoken/issue` fails. No such fallback exists — every request obtains headers through `getAuthHeaders()`, which throws `MindbodyAuthError`, and that string appears in no code path. An empty collection from a tool therefore can never mean "token missing". Fixed in `AGENTS.md` (defect class 4), `docs/API.md` (Authentication), `docs/mindbody-spec-discrepancies.md` (F-2) and `tests/live/README.md`.
 - `bun install` no longer fails on Windows. The `prepare` script that installs the pre-commit hook used `>/dev/null 2>&1`, which Bun's Windows shell cannot parse, and under npm on Windows it never set `core.hooksPath`. It is now shell-independent and acts only when the package root has its own `.git`.
+- The release workflow starts when a release is published, including one first saved as a draft, which never started it before.
+- `bun run benchmark` counts the SDK, dotenv and axios imports it used to leave out, and says what its total does not cover.
+- The live cancel-impact test fails when a wallet read fails. It checked only timestamps, which are set before each read.
+- The live test banner and LEFTOVERS list name both sales a default run commits and the two class seats it books and cancels.
 - The SSE transport now routes message POSTs. `POST /sse?sessionId=<id>` used to answer `404` and a bare `POST /sse` hung, so no client could complete `initialize`. Each POST now reaches the session that owns the id (`202`), and is refused with `400` (no `sessionId`), `404` (unknown or closed session), `403` (DNS-rebinding check) or `401` (no bearer token). An automated SSE round trip now runs in `bun test`.
 - Non-idempotent POST requests are no longer retried. A POST that fails transiently is reported for reconciliation, because the v6 API has no idempotency key. Retries apply only to GET, HEAD and OPTIONS.
 - The pager fails loudly instead of truncating a result: it throws on an empty page before the server's total is reached, on a total that contradicts the rows received, and on a server that ignores `Offset`.
@@ -97,6 +127,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Corrected how the OAuth token expiry is read. Token authentication was briefly made optional to work around sandbox `DeniedAccess` errors; that was reverted, because an API-key-only call is answered with a different data set. The client now fails closed (`tests/auth-fail-closed.test.ts`).
 - `getClassVisits` reads visits from the class in the response and includes the class details.
 - `ClientMembership.IconCode` was typed `number`; it is a string on the wire (e.g. `"6"`). Retyped to `string` everywhere, after a live sandbox probe.
+
+### Removed
+- Dead code with no caller: unused request and response types, date helpers, the unused general cache, two unread error marker fields, an unused constant, the `rimraf` dev dependency, the root `.npmignore`, `docs/swagger-ui.html` and `tests/test-bun-compat.ts`. No tool changes behaviour.
 
 ### Security
 - The SSE transport authenticates inbound clients with `MCP_AUTH_TOKEN` (constant-time compare). Every request except `GET /health` and `OPTIONS` without the token gets `401`, before a session is created and before the DNS-rebinding check. Previously anyone who could reach the port could open sessions with the server's Mindbody credentials (#40).

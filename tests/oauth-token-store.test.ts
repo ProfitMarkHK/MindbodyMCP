@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { join } from 'node:path';
+import { loadConfig, runProbe } from '../scripts/oauth-probe.ts';
 import type { CommandResult, CommandSpec } from '../scripts/op-sat.ts';
+import { STUB_FIXTURES } from './support/mindbody-stub.ts';
 import {
   decodeStoredRefreshToken,
   decodeStoredToken,
@@ -89,6 +91,41 @@ describe('oauth token store commands', () => {
     await forgetToken('220689', ctx);
     expect(ctx.calls[0].args).toEqual(['delete-generic-password', '-a', 'site-220689', '-s', 'mindbody-oauth-token']);
     await expect(forgetToken('220689', store('darwin', [{ exitCode: 1, stdout: '', stderr: '' }]))).rejects.toThrow(/Unable to delete/);
+  });
+});
+
+describe('deleting a token that is not stored', () => {
+  const macosItemNotFound: CommandResult = { exitCode: 44, stdout: '', stderr: '' };
+
+  it('counts the macOS "item not found" exit code as deleted', async () => {
+    await forgetToken('-99', store('darwin', [macosItemNotFound]));
+    await forgetRefreshToken('-99', store('darwin', [macosItemNotFound]));
+  });
+
+  it('still fails on that exit code elsewhere, where it has no such meaning', async () => {
+    await expect(forgetToken('-99', store('linux', [macosItemNotFound]))).rejects.toThrow(/Unable to delete/);
+  });
+});
+
+describe('oauth-probe --forget-token', () => {
+  const cfg = loadConfig({ MB_OAUTH_CLIENT_ID: 'client-123', MINDBODY_API_KEY: STUB_FIXTURES.apiKey });
+  const servicesDeleted = (ctx: { calls: CommandSpec[] }) => ctx.calls.map((call) => call.args.at(-1));
+
+  it('deletes the refresh token on macOS when no access token is stored', async () => {
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const ctx = store('darwin', [{ exitCode: 44, stdout: '', stderr: '' }]);
+      expect(await runProbe(cfg, { urlOnly: false, forgetToken: true }, ctx)).toBe(0);
+      expect(servicesDeleted(ctx)).toEqual(['mindbody-oauth-token', 'mindbody-oauth-refresh-token']);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('tries the refresh token even when deleting the access token fails, then reports the failure', async () => {
+    const ctx = store('darwin', [{ exitCode: 1, stdout: '', stderr: '' }]);
+    await expect(runProbe(cfg, { urlOnly: false, forgetToken: true }, ctx)).rejects.toThrow('Unable to delete the OAuth token for site -99 from the OS store');
+    expect(servicesDeleted(ctx)).toEqual(['mindbody-oauth-token', 'mindbody-oauth-refresh-token']);
   });
 });
 

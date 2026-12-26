@@ -176,6 +176,18 @@ describe("readSat and installSat", () => {
     expect(runner.calls[0].args.join(" ")).not.toContain(SAT);
   });
 
+  it("refuses an empty SAT before touching the store, so the working one survives", async () => {
+    for (const platform of ["darwin", "win32", "linux"] as const) {
+      for (const input of ["", "\r\n", "  \n"]) {
+        const runner = recordingRunner();
+        await expect(installSat("prod", context({ runner, platform, readStdin: async () => input }))).rejects.toThrow(
+          /^No 1Password service account token \(SAT\) was entered for prod; nothing was stored$/
+        );
+        expect(runner.calls).toHaveLength(0);
+      }
+    }
+  });
+
   it("stores long macOS SATs without truncating them (regression: security -w prompt capped at 128 chars)", async () => {
     const longSat = `ops_${"A".repeat(860)}`;
     const runner = recordingRunner([STORED, { exitCode: 0, stdout: `${longSat}\n`, stderr: "" }]);

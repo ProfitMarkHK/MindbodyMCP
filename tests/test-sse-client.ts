@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { requireToolsForEveryClient } from './support/smoke-checks.js';
 
 const SSE_URL = process.env.SSE_URL || 'http://localhost:3000/sse';
 const SERVER_BEARER_TOKEN = process.env.MCP_AUTH_TOKEN;
@@ -188,14 +189,13 @@ async function testCallTool(): Promise<TestResult> {
     
     await client.connect(transport);
     
-    const response = await client.callTool('getSites', {});
+    const response = await client.callTool({ name: 'getSites', arguments: {} });
     
     if (response.content && response.content.length > 0) {
       const result = JSON.parse(response.content[0].text);
+      if (!result.site) throw new Error(result.error ?? 'getSites answered without a site');
       logSuccess(`Tool call successful: Retrieved site info`);
-      if (result.Site) {
-        logInfo(`Site ID: ${result.Site.Id}, Name: ${result.Site.Name}`);
-      }
+      logInfo(`Site ID: ${result.site.id}, Name: ${result.site.name}`);
     } else {
       throw new Error('Empty response from tool');
     }
@@ -245,7 +245,8 @@ async function testConcurrentConnections(): Promise<TestResult> {
       return response;
     });
     
-    await Promise.all(testPromises);
+    const responses = await Promise.all(testPromises);
+    requireToolsForEveryClient(responses.map((response) => response.tools?.length ?? 0));
     
     await Promise.all(clients.map(client => client.close()));
     
