@@ -900,7 +900,7 @@ The endpoint's own defaults are `StartDate: now` and `EndDate: end of today`, so
 |-----------|------|----------|-------------|---------|
 | `clientId` | string | Yes | Client to read | - |
 | `startDate` | string | No | Site-local date (YYYY-MM-DD). Sent as `StartDate` `T00:00:00` | 365 days before `endDate`; without `endDate`, 365 days before today, site zone |
-| `endDate` | string | No | Site-local date (YYYY-MM-DD). Sent as `EndDate` `T23:59:59` | Today, site zone |
+| `endDate` | string | No | Site-local date (YYYY-MM-DD). Sent as `EndDate` `T23:59:59`; a timestamp keeps its own time. Without `startDate` it must be a valid calendar date, or the call is refused before any request; the date part of a timestamp is used to count back | Today, site zone |
 | `saleId` | number | No | Sent as `SaleId`: only the record for that sale | - |
 
 #### Response

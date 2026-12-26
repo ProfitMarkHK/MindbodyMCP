@@ -2,7 +2,7 @@ import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/clie
 import { classCache, SimpleCache } from '../cache/index.js';
 import { ClientPurchaseRecord } from '../types/mindbody.js';
 import { addDays, getDateOnly } from '../utils/dates.js';
-import { isSiteLocalDate } from '../utils/siteLocalDateTime.js';
+import { isCalendarDate } from '../utils/siteLocalDateTime.js';
 import { defaultDateRange, saleStampConverter } from '../utils/siteTime.js';
 
 export const CLIENT_PURCHASES_DEFAULT_DAYS = 365;
@@ -54,10 +54,18 @@ function toPurchase(r: ClientPurchaseRecord, saleTime: (stamp: string | undefine
   };
 }
 
+function calendarDayOf(field: 'startDate' | 'endDate', value: string): string {
+  const day = getDateOnly(value);
+  if (!isCalendarDate(day)) {
+    throw new Error(
+      `getClientPurchases ${field} must be YYYY-MM-DD or a timestamp that starts with one, and a valid calendar date; got "${value}"`
+    );
+  }
+  return day;
+}
+
 function defaultStartBefore(endDate: string): string {
-  const endDay = getDateOnly(endDate);
-  if (!isSiteLocalDate(endDay)) throw new Error(`getClientPurchases endDate must be YYYY-MM-DD, got "${endDate}"`);
-  return addDays(endDay, -CLIENT_PURCHASES_DEFAULT_DAYS);
+  return addDays(calendarDayOf('endDate', endDate), -CLIENT_PURCHASES_DEFAULT_DAYS);
 }
 
 async function purchaseDateRange(

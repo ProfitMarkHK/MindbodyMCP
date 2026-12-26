@@ -175,6 +175,12 @@ describe("getClientPurchasesTool (issue #25)", () => {
     expect(client.calls.length).toBe(0);
   });
 
+  it.each(["2025-02-29", "2026-13-01", "2026-04-31T23:30:00"])("refuses a lone endDate that is not a real calendar day: %s", async (endDate) => {
+    const client = purchasesClient([]);
+    await expect(getClientPurchasesTool("c-1", { endDate }, client, client.cache)).rejects.toThrow("a valid calendar date");
+    expect(client.calls.length).toBe(0);
+  });
+
   it("maps every listed field, including the nested sale items and payments", async () => {
     const client = purchasesClient([SANDBOX_OVERRIDDEN_PRICE_SALE]);
     const result = await getClientPurchasesTool("100000123", { startDate: "2026-10-28", endDate: "2026-10-28" }, client, client.cache);
