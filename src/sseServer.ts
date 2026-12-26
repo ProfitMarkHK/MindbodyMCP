@@ -96,6 +96,7 @@ export interface SseRequestHandler {
 }
 
 const SSE_PATH = '/sse';
+const URL_BASE = 'http://localhost';
 
 export function createSseRequestHandler(options: SseRequestHandlerOptions): SseRequestHandler {
   const { createMcpServer, authToken, dnsRebinding, corsOrigin, serverName, serverVersion } = options;
@@ -227,7 +228,12 @@ export function createSseRequestHandler(options: SseRequestHandlerOptions): SseR
       return;
     }
 
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    const target = req.url ?? '/';
+    if (!URL.canParse(target, URL_BASE)) {
+      sendText(res, 404, 'Not Found');
+      return;
+    }
+    const url = new URL(target, URL_BASE);
     if (url.pathname === SSE_PATH && req.method === 'GET') {
       await openStream(req, res);
       return;

@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- The SSE server answers `404` to a request target that is not a valid URL, such as `//`. It used to exit with an unhandled `Invalid URL` error, dropping every session.
 - A client that disconnects while posting the sign-in form to `/oauth/callback` no longer ends the HTTP server process and every request in flight. The failed sign-in is logged.
 - A 2xx reply from `POST /usertoken/issue` with no `AccessToken` (an HTML page, an empty body, other JSON) is now refused with `Mindbody user token request failed (<status>): the reply carried no AccessToken`. It used to be cached for up to 23 hours and sent as the bearer token, spelled `undefined`.
 - Three credential requests now give up after 30 seconds instead of waiting for ever on a connection that is accepted but never answered: the shared-login token request, whose stall blocked every tool call; the login lookup behind `getSignedInStaff`; and the sign-in code exchange. The token refresh already had this limit.
