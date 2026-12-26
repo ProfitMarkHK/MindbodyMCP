@@ -97,10 +97,8 @@ export class SimpleCache {
 
 export const teacherCache = new SimpleCache(60);
 export const classCache = new SimpleCache(5);
-export const generalCache = new SimpleCache(10);
 
 setInterval(() => {
   teacherCache.cleanup();
   classCache.cleanup();
-  generalCache.cleanup();
 }, 5 * 60 * 1000);

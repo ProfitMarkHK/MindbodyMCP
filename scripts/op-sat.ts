@@ -273,6 +273,7 @@ export function secretStoreCommand(
         "$e=[System.Security.Cryptography.ProtectedData]::Protect($b,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
         "[IO.File]::WriteAllBytes($env:MB_OP_SAT_PATH,$e)",
         'icacls $env:MB_OP_SAT_PATH /inheritance:r /grant:r "$($env:USERNAME):(F)" | Out-Null',
+        "if ($LASTEXITCODE -ne 0) { throw 'icacls could not restrict the secret file' }",
       ],
       delete: ["if (Test-Path -LiteralPath $env:MB_OP_SAT_PATH) { Remove-Item -LiteralPath $env:MB_OP_SAT_PATH -Force }"],
     };

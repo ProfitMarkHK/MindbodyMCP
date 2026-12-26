@@ -332,6 +332,9 @@ AZURE_KEYVAULT=my-vault bun run scripts/seed-platform-secrets.ts azure productio
 - Azure: values go to stdin and
   `az keyvault secret set --vault-name <vault> --name <secret-name> --file /dev/stdin`
   reads them from there, so no file ever holds a value, including on failure.
+  The script starts `az` as `cat | az …` in `sh`: Linux cannot open `/dev/stdin`
+  when it is the socket Bun gives a child process, but it can open a shell pipe.
+  The value is only ever on standard input, never in an argument.
   `AZURE_KEYVAULT` is required; secret names default to `<environment>-<key-name>`
   and can be prefixed with `AZURE_SECRET_PREFIX`. Windows has no `/dev/stdin`:
   seed from macOS/Linux or WSL instead.
