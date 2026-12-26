@@ -1,11 +1,11 @@
 import axios from 'axios';
 import { MindbodyAuthError, signInRequired } from './authError.js';
 import { signInInstruction } from './authMode.js';
+import { AUTH_REQUEST_TIMEOUT_MS } from './authRequest.js';
 import { checkStaffToken, decodeTokenClaims, IDENTITY_BASE_URL } from './oauthSignIn.js';
 import type { StoredMindbodyToken, TokenStore } from './tokenStore.js';
 
 export const EXPIRY_MARGIN_MS = 60_000;
-const DEFAULT_REFRESH_TIMEOUT_MS = 30_000;
 const FALLBACK_TOKEN_LIFETIME_SECONDS = 3600;
 const PERMANENT_GRANT_ERRORS = new Set(['invalid_grant', 'invalid_token']);
 
@@ -67,7 +67,7 @@ export class CallerTokenRenewal {
       ...settings,
       identityUrl: (settings.identityUrl ?? IDENTITY_BASE_URL).replace(/\/+$/, ''),
       now: settings.now ?? (() => Date.now()),
-      timeoutMs: settings.timeoutMs ?? DEFAULT_REFRESH_TIMEOUT_MS,
+      timeoutMs: settings.timeoutMs ?? AUTH_REQUEST_TIMEOUT_MS,
     };
   }
 

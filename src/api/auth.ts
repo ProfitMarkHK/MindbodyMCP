@@ -2,6 +2,7 @@ import axios from 'axios';
 import { errorMessage } from '../utils/errors.js';
 import { usesCallerTokens } from './authMode.js';
 import { MindbodyAuthError, signInRequired } from './authError.js';
+import { AUTH_REQUEST_TIMEOUT_MS } from './authRequest.js';
 import { currentCaller } from './callerContext.js';
 import { EXPIRY_MARGIN_MS } from './tokenRenewal.js';
 
@@ -47,7 +48,7 @@ function tokenErrorMessage(error: unknown): string {
   return `Mindbody user token request failed (${status ?? 'no status'}): ${message}`;
 }
 
-class MindbodyAuth {
+export class MindbodyAuth {
   private userToken: UserToken | null = null;
   private issueSharedByConcurrentCallers: Promise<string> | null = null;
   private readonly apiUrl: string;
@@ -112,6 +113,7 @@ class MindbodyAuth {
             ...siteIdHeader(),
             'Content-Type': 'application/json',
           },
+          timeout: AUTH_REQUEST_TIMEOUT_MS,
         }
       );
 
