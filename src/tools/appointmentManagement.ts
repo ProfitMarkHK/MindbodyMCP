@@ -155,7 +155,7 @@ function dryRunOptionRefusal(test?: boolean, sendEmail?: boolean, applyPayment?:
 }
 
 function hasAppointmentDetails(appointment: any): boolean {
-  return Number(appointment?.Id) > 0;
+  return Number.isInteger(appointment?.Id) && appointment.Id > 0;
 }
 
 const BOOKED_WITHOUT_DETAILS_MESSAGE =

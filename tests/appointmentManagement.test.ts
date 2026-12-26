@@ -919,8 +919,8 @@ describe("updateAppointmentTool — the write", () => {
     }
   });
 
-  it("B152: treats an appointment without an Id as no appointment details", async () => {
-    for (const appointment of [{}, { Id: null }, { Id: 0 }, { Status: "Booked" }]) {
+  it("B152: treats an appointment without a positive integer Id as no appointment details", async () => {
+    for (const appointment of [{}, { Id: null }, { Id: 0 }, { Id: -1 }, { Id: 1.5 }, { Id: true }, { Id: [1] }, { Id: "1" }, { Status: "Booked" }]) {
       const client = new RecordingClient([row(5)], () => ({ Appointment: appointment }));
       const result = await updateAppointmentTool(CLIENT, 5, undefined, undefined, undefined, undefined, "n", undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
       expect(result.success).toBe(true);
@@ -1149,8 +1149,8 @@ describe("addAppointmentTool", () => {
     }
   });
 
-  it("B152: treats an appointment without an Id as no appointment details", async () => {
-    for (const appointment of [{}, { Id: null }, { Id: 0 }, { Status: "Booked" }]) {
+  it("B152: treats an appointment without a positive integer Id as no appointment details", async () => {
+    for (const appointment of [{}, { Id: null }, { Id: 0 }, { Id: -1 }, { Id: 1.5 }, { Id: true }, { Id: [1] }, { Id: "1" }, { Status: "Booked" }]) {
       const client = new RecordingClient([], () => ({ Appointment: appointment }));
       const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, undefined, false, undefined, undefined, client);
       expect(result.success).toBe(true);
