@@ -607,7 +607,6 @@ Returns the active session start times: the business-hours increments at which a
 | `sessionTypeIds` | number[] | No | Session types to report | - |
 | `startTime` | string | No | Time-of-day window start | - |
 | `endTime` | string | No | Time-of-day window end | - |
-| `days` | string[] | No | Days of the week | - |
 
 #### Response
 
