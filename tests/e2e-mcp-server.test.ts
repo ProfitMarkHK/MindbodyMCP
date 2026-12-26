@@ -2146,8 +2146,9 @@ describe('domain — enrollments', () => {
     const [request] = stub.requestsTo('/public/v6/enrollment/enrollments', 'GET');
     expect(request.queryAll['ProgramIds[]']).toEqual(['10']);
     expect(request.query).toMatchObject({ StartDate: '2026-10-01', EndDate: '2027-03-31', Limit: '200', Offset: '0' });
-    expect(request.query).not.toHaveProperty('SemesterIds[]');
-    expect(request.query).not.toHaveProperty('CourseIds[]');
+    const sentNames = Object.keys(request.query);
+    expect(sentNames).toContain('ProgramIds[]');
+    expect(sentNames.filter((name) => /^(?:SemesterIds|CourseIds)/i.test(name))).toEqual([]);
   });
 
   itE2E('getEnrollments defaults to today through 365 days in the site zone', async () => {
