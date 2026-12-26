@@ -377,7 +377,7 @@ For detailed deployment instructions, see [SSE Deployment Guide](docs/SSE_DEPLOY
 
 For managed hosting, `--transport http` serves the SDK's stateless Streamable HTTP transport at `/mcp` plus `/health`. Being stateless it has no session to route and sends nothing while idle, which is what lets a host scale the service to zero.
 
-**Authentication is a Cloudflare Access JWT, not a bearer token.** Every client acts as the studio's one Mindbody login, so the server refuses to start without `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`; Cloudflare performs the Google Workspace sign-in and the MCP OAuth flow, and the server verifies the forwarded `Cf-Access-Jwt-Assertion` header (RS256, issuer, audience and expiry). `MCP_ALLOW_UNAUTHENTICATED=true` serves unauthenticated on a loopback host only.
+**Authentication is a Cloudflare Access JWT, not a bearer token.** The server refuses to start without `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`; Cloudflare performs the Google Workspace sign-in and the MCP OAuth flow, and the server verifies the forwarded `Cf-Access-Jwt-Assertion` header (RS256, issuer, audience and expiry). On a hosted server (remote + oauth, which the Docker image sets) each caller then signs in to Mindbody at `/oauth/start` with their own staff login, and their tool calls run with that login's permissions. `MCP_ALLOW_UNAUTHENTICATED=true` serves unauthenticated on a loopback host only.
 
 ```bash
 # Local, unauthenticated, loopback only

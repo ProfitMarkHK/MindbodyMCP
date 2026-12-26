@@ -1,10 +1,12 @@
-# Hosting on Railway (shared studio key, scale to zero)
+# Hosting on Railway (per-person sign-in, scale to zero)
 
-One Railway service runs the server over Streamable HTTP (`/mcp`). Everyone who
-connects acts as the studio's one Mindbody login. Access is gated only by
-Cloudflare Access (Google Workspace sign-in); the server verifies the JWT Access
-forwards and refuses to start without `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`.
-There are no bearer tokens or other credentials.
+One Railway service runs the server over Streamable HTTP (`/mcp`). Cloudflare
+Access (Google Workspace sign-in) decides who can connect; the server verifies the
+JWT Access forwards and refuses to start without `CF_ACCESS_TEAM_DOMAIN` and
+`CF_ACCESS_AUD`. Each person then signs in with their own Mindbody staff login
+at `/oauth/start`, and their tool calls run with that login's Mindbody permissions.
+Until they sign in, Mindbody tool calls are refused. Callers share the API key;
+the server has no Mindbody login of its own.
 
 The SSE transport is not removed: it remains available for self-hosted
 deployments (see the README and `docs/SSE_DEPLOYMENT.md`). This document covers
@@ -27,8 +29,9 @@ only the HTTP transport and Railway.
   heartbeat. Do not add telemetry or a keep-alive, or the service never sleeps.
   (The 5-minute cache sweep timer sends no packets and does not matter.)
 - Static outbound IPs keep a service awake; leave that feature off.
-- Sleep or restart loses only in-memory caches and the shared Mindbody user token, which are
-  re-fetched on demand. A signed-in caller's token is kept on the volume (see
+- Sleep or restart loses only in-memory caches, which are re-fetched on demand, and any
+  sign-in still in progress, which the caller starts again. A signed-in caller's token is
+  kept on the volume (see
   [Per-user token store and App Sleeping](#per-user-token-store-and-app-sleeping)), so a sleep,
   restart or deploy does not force a new sign-in.
 - **Deploys and restarts drain.** On SIGTERM the server stops accepting new
