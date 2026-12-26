@@ -18,7 +18,7 @@ MINDBODY_SOURCE_PASSWORD=op://<vault>/<item>/<source-password-field>
 MINDBODY_API_URL=https://api.mindbodyonline.com/public/v6
 CACHE_TTL_MINUTES=5
 MCP_SERVER_NAME=mindbody-mcp
-MCP_SERVER_VERSION=2.0.0
+# MCP_SERVER_VERSION=  # Overrides the version the server reports; unset or empty = the version in package.json
 # MINDBODY_SITE_TIMEZONE=America/Los_Angeles  # Fallback only; normally read from the API
 # MINDBODY_PRICING_MAP_DIR=/path/outside/repo  # Holds pricing.<siteId>.json (staff titles, session-type services)
 # MINDBODY_LATE_CANCEL_WINDOW_HOURS=24  # lateCancel is refused unless set; then only within N hours of the start

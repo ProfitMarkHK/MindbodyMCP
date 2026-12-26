@@ -285,8 +285,10 @@ describe('hermeticity', () => {
 });
 
 describe('handshake', () => {
-  itE2E('reports its identity after initialize', () => {
-    expect(client.getServerVersion()).toEqual({ name: 'mindbody-mcp', version: '2.0.0' });
+  itE2E('B116: reports its name and the published package version after initialize', () => {
+    const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { version: string };
+    expect(version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(client.getServerVersion()).toEqual({ name: 'mindbody-mcp', version });
   });
 
   itE2E('negotiates an explicitly requested protocol version', async () => {

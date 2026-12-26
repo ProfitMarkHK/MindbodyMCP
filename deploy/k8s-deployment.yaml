@@ -13,7 +13,6 @@ data:
   MCP_PORT: "3000"
   MCP_HOST: "0.0.0.0"
   MCP_SERVER_NAME: "mindbody-mcp"
-  MCP_SERVER_VERSION: "2.0.0"
   MCP_CORS_ORIGIN: "*"
   MINDBODY_API_URL: "https://api.mindbodyonline.com/public/v6"
   CACHE_TTL_MINUTES: "5"

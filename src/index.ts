@@ -20,6 +20,7 @@ dotenv.config();
 import { getTeacherScheduleTool } from './tools/teacherSchedule.js';
 import { getSignInPrompt, LOCAL_SIGN_IN_TOOLS, localSignInHandlers, SIGN_IN_PROMPT } from './tools/localSignIn.js';
 import { errorMessage } from './utils/errors.js';
+import { PACKAGE_VERSION } from './packageVersion.js';
 import {
   assertToolAllowed,
   configureReadOnlyMode,
@@ -1732,7 +1733,7 @@ function createMcpServerForOneConnection(scopeToolCall?: ToolCallScope): Server 
   const server = new Server(
     {
       name: process.env.MCP_SERVER_NAME || 'mindbody-mcp',
-      version: process.env.MCP_SERVER_VERSION || '2.0.0',
+      version: process.env.MCP_SERVER_VERSION || PACKAGE_VERSION,
     },
     {
       capabilities: {
@@ -1874,7 +1875,7 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
     dnsRebinding,
     corsOrigin: process.env.MCP_CORS_ORIGIN || '*',
     serverName: process.env.MCP_SERVER_NAME || 'mindbody-mcp',
-    serverVersion: process.env.MCP_SERVER_VERSION || '2.0.0',
+    serverVersion: process.env.MCP_SERVER_VERSION || PACKAGE_VERSION,
   });
   httpServer.on('request', sse.listener);
 
@@ -1927,7 +1928,7 @@ async function startHttp(
         : undefined,
       allowUnauthenticated,
       allowedHosts: parseList(env.MCP_ALLOWED_HOSTS),
-      version: env.MCP_SERVER_VERSION || '2.0.0',
+      version: env.MCP_SERVER_VERSION || PACKAGE_VERSION,
       cacheScopeFor: cacheScopeForAuthSetup(authSetup, tokenStore),
       tokenStore,
       renewal,
