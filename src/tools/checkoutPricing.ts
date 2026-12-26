@@ -168,6 +168,17 @@ export async function resolveCheckoutServiceTool(
   if (!live) {
     return { status: 'service_not_in_catalogue', staffId, sessionTypeId, tier, serviceId, reason: 'mapped service is no longer offered for this session type' };
   }
+  if (!singleVisit([live]).length) {
+    return {
+      status: 'service_not_single_visit',
+      staffId,
+      sessionTypeId,
+      tier,
+      serviceId,
+      count: live.count,
+      reason: `mapped service is a pack (count ${live.count}); map a single-visit option instead`,
+    };
+  }
   return {
     status: 'resolved' as const,
     staffId,

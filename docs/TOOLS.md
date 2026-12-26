@@ -223,7 +223,7 @@ Pick the single-visit service that a staff member's title books for a session ty
 - `sessionTypeId` (required): Session type ID of the appointment
 - `locationId` (optional): Location ID
 
-**Returns:** `{ status: 'resolved', staffId, sessionTypeId, tier, serviceId, serviceName, price, mapVersion }`. Pass `serviceId` as the cart item's `metadata.id` in `checkoutShoppingCart`. Any other `status` (`map_absent`, `map_invalid`, `no_tier`, `no_service_mapping`, `service_not_in_catalogue`) comes with a `reason` and means stop and ask; never guess a title.
+**Returns:** `{ status: 'resolved', staffId, sessionTypeId, tier, serviceId, serviceName, price, mapVersion }`. Pass `serviceId` as the cart item's `metadata.id` in `checkoutShoppingCart`. Any other `status` (`map_absent`, `map_invalid`, `no_tier`, `no_service_mapping`, `service_not_in_catalogue`, `service_not_single_visit`) comes with a `reason` and means stop and ask; never guess a title.
 
 ### `getPricingMap`
 Read the local pricing map with live staff names. Takes no parameters.

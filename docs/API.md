@@ -1327,9 +1327,10 @@ Mindbody prices the same session differently by stylist title (for example "High
 
 | `status` | Meaning |
 |----------|---------|
-| `resolved` | Title and service found, and the service is still offered in the live catalogue |
+| `resolved` | Title and service found, and the service is still offered in the live catalogue as a single visit |
 | `map_absent` | `MINDBODY_PRICING_MAP_DIR` unset, or no file for this site yet |
 | `map_invalid` | File fails validation (bad title, wrong site ID, non-numeric key) |
 | `no_tier` | The staff member has no title in the map |
 | `no_service_mapping` | The title has no service for this session type |
 | `service_not_in_catalogue` | The mapped service is no longer offered for the session type |
+| `service_not_single_visit` | The mapped service is a multi-visit pack in the live catalogue, after a hand edit of the map or a change to the service. The result carries its `count` |

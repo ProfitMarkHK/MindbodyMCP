@@ -156,6 +156,13 @@ describe("resolveCheckoutService", () => {
     expect(result.status).toBe("service_not_in_catalogue");
   });
 
+  it("does not resolve to a mapped service that is a multi-visit pack in the live catalogue", async () => {
+    await writeMap({ siteId: SITE, staff: { "111": "creative" }, sessionTypeServices: { "277": { creative: 99001 } } });
+    const result = await resolveCheckoutServiceTool(111, 277, undefined, stubClient());
+    expect(result).toMatchObject({ status: "service_not_single_visit", serviceId: 99001, count: 5 });
+    expect(result).not.toHaveProperty("price");
+  });
+
   it("resolves to the mapped service and takes the price from the live catalogue", async () => {
     await writeMap({ siteId: SITE, staff: { "111": "senior" }, sessionTypeServices: { "277": { senior: 14528 } } });
     const result = await resolveCheckoutServiceTool(111, 277, undefined, stubClient());
