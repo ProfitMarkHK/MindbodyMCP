@@ -349,7 +349,9 @@ export class EncryptedFileTokenStore implements TokenStore {
 
   private recordFiles(): string[] {
     const files = recordFilesIn(this.directory);
-    this.unreadablePathsReported.delete(this.directory);
+    for (const path of this.unreadablePathsReported) {
+      if (!files.includes(path)) this.unreadablePathsReported.delete(path);
+    }
     return files;
   }
 

@@ -439,6 +439,36 @@ describe('encrypted file token store', () => {
       expect(linesDuring(() => { store.get(CALLER); })).toEqual([line]);
     });
 
+    it.each([
+      ['this server', false],
+      ['another process', true],
+    ])('logs again when a record removed by the operator and recreated by %s becomes unreadable', (_label, byAnotherProcess) => {
+      const directory = tempDirectory();
+      const settings = settingsFor(directory);
+      const store = new EncryptedFileTokenStore(settings);
+      const token = storedToken('alice-access');
+      store.set(CALLER, token);
+      const [file] = tokenFiles(directory);
+      const readWhileFailing = (): void => {
+        const failing = failReadsOf(isRecord);
+        try {
+          expect(store.get(CALLER)).toBeUndefined();
+        } finally {
+          failing.mockRestore();
+        }
+      };
+
+      readWhileFailing();
+      expect(logged).toHaveBeenCalledTimes(1);
+      rmSync(join(directory, file));
+      expect(store.get(CALLER)).toBeUndefined();
+      (byAnotherProcess ? new EncryptedFileTokenStore(settings) : store).set(CALLER, token);
+      expect(tokenFiles(directory)).toEqual([file]);
+
+      readWhileFailing();
+      expect(logged).toHaveBeenCalledTimes(2);
+    });
+
     it('does not answer "nothing stored" to a sign-out when the store directory cannot be listed', () => {
       const directory = tempDirectory();
       const key = newKey();
