@@ -646,9 +646,6 @@ export const CANCELLATION_FIXTURES = {
   futureBookedB: 9002,
   futureConfirmed: 9003,
   futureBookedC: 9004,
-  past: 9005,
-  futureCancelled: 9006,
-  otherClientFutureBooked: 9101,
   appointments: [
     appointmentAt(9001, 'C-100', 'Booked', 3),
     appointmentAt(9002, 'C-100', 'Booked', 4),
@@ -756,7 +753,6 @@ const ENROLLMENT_SESSIONS = [
 export const ENROLLMENT_FIXTURES = {
   clientId: STUB_FIXTURES.clientId,
   classScheduleId: 2256,
-  pastVisit: 100001,
   futureVisitA: 100002,
   futureVisitB: 100003,
   futureVisitC: 100004,
