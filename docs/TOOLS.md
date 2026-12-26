@@ -188,7 +188,7 @@ A client's purchase history with prices (`GET /client/clientpurchases`, every pa
 
 **Parameters:**
 - `clientId` (required): Client ID
-- `startDate`, `endDate` (optional): YYYY-MM-DD, site-local, sent as `StartDate` `T00:00:00` and `EndDate` `T23:59:59`. Both are always sent, because the endpoint's own defaults (`now` through end of today) return almost nothing. Default: 365 days back through today in the site's zone.
+- `startDate`, `endDate` (optional): YYYY-MM-DD, site-local, sent as `StartDate` `T00:00:00` and `EndDate` `T23:59:59`. Both are always sent, because the endpoint's own defaults (`now` through end of today) return almost nothing. With neither: 365 days back through today in the site's zone. With only `endDate`: from 365 days before that date. With only `startDate`: through today.
 - `saleId` (optional): Only the record for this sale
 
 **Returns:** `{ purchases: [{ description, price, amountPaid, discount, tax, returned, quantity, accountPayment, sale: { id, saleDateTime, locationId, purchasedItems: [{ id, isService, description, unitPrice, quantity, totalAmount, returned, contractId, expDate, activeDate }], payments: [{ id, amount, method, type, transactionId }] } }], totalPurchases }`. An `AccountPayment: true` record (a payment onto the account) is kept and reported as `accountPayment: true`. `saleDateTime` is site-local: Mindbody sends the site's date with a UTC time of day, so the time is converted and the date kept; the call fails if the site zone cannot be resolved (D-11). Do not convert it again. No per-session value is computed.

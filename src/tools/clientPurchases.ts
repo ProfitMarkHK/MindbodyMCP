@@ -1,6 +1,8 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { ClientPurchaseRecord } from '../types/mindbody.js';
+import { addDays, getDateOnly } from '../utils/dates.js';
+import { isSiteLocalDate } from '../utils/siteLocalDateTime.js';
 import { defaultDateRange, saleStampConverter } from '../utils/siteTime.js';
 
 export const CLIENT_PURCHASES_DEFAULT_DAYS = 365;
@@ -52,15 +54,23 @@ function toPurchase(r: ClientPurchaseRecord, saleTime: (stamp: string | undefine
   };
 }
 
+function defaultStartBefore(endDate: string): string {
+  const endDay = getDateOnly(endDate);
+  if (!isSiteLocalDate(endDay)) throw new Error(`getClientPurchases endDate must be YYYY-MM-DD, got "${endDate}"`);
+  return addDays(endDay, -CLIENT_PURCHASES_DEFAULT_DAYS);
+}
+
 async function purchaseDateRange(
   options: GetClientPurchasesOptions,
   client: IMindbodyClient,
   cache: SimpleCache,
   now: Date
 ): Promise<{ start: string; end: string }> {
-  if (options.startDate && options.endDate) return { start: options.startDate, end: options.endDate };
+  if (options.endDate) {
+    return { start: options.startDate || defaultStartBefore(options.endDate), end: options.endDate };
+  }
   const defaults = await defaultDateRange(-CLIENT_PURCHASES_DEFAULT_DAYS, client, cache, now);
-  return { start: options.startDate || defaults.start, end: options.endDate || defaults.end };
+  return { start: options.startDate || defaults.start, end: defaults.end };
 }
 
 export async function getClientPurchasesTool(

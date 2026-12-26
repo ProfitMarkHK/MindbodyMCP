@@ -899,7 +899,7 @@ The endpoint's own defaults are `StartDate: now` and `EndDate: end of today`, so
 | Parameter | Type | Required | Description | Default |
 |-----------|------|----------|-------------|---------|
 | `clientId` | string | Yes | Client to read | - |
-| `startDate` | string | No | Site-local date (YYYY-MM-DD). Sent as `StartDate` `T00:00:00` | 365 days before today, site zone |
+| `startDate` | string | No | Site-local date (YYYY-MM-DD). Sent as `StartDate` `T00:00:00` | 365 days before `endDate`; without `endDate`, 365 days before today, site zone |
 | `endDate` | string | No | Site-local date (YYYY-MM-DD). Sent as `EndDate` `T23:59:59` | Today, site zone |
 | `saleId` | number | No | Sent as `SaleId`: only the record for that sale | - |
 
@@ -1214,7 +1214,7 @@ Mindbody takes and returns every date and time as the site's local time with no 
   - The record has a usable `TimeZone` and the override names a different zone: the write is refused (`... disagrees with the site record's TimeZone ...`). Read tools ignore the override and use the record's zone.
 - **No site configured.** If `MINDBODY_SITE_ID` is unset or blank, no `SiteId` header is sent (never the string `undefined`) and Mindbody applies the key's default; a multi-site key is then refused as above.
 - **Default date ranges** are the site's calendar date, not the host machine's. For example, `getStaffAppointments` defaults to the site's today through seven days out.
-- **One date only.** A read tool given only one of `startDate` and `endDate` covers that one day; its default window applies only when neither is given. The exceptions are `getClientPurchases` and `getClientEnrollments`, where the missing side keeps its own default.
+- **One date only.** A read tool given only one of `startDate` and `endDate` covers that one day; its default window applies only when neither is given. There are two exceptions. In `getClientEnrollments` the missing side keeps its own default. In `getClientPurchases` a lone `startDate` runs through today, and a lone `endDate` starts 365 days before it.
 - **Cancellation guard.** `cancelAppointments` compares each start time with now in the site zone. If the zone cannot be resolved, it refuses to write. The same comparison bounds `lateCancel` by `MINDBODY_LATE_CANCEL_WINDOW_HOURS`.
 - **Read tools.** If the zone cannot be resolved, read tools with a default date range fall back to UTC and print one warning to stderr per process.
 - **DST.** An ambiguous wall time (fall back; e.g. 01:30 in Los Angeles on the night the clocks go back) resolves to the earlier instant. A nonexistent wall time (spring forward; e.g. 02:30) moves forward by the gap, to 03:30.

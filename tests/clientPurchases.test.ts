@@ -155,6 +155,26 @@ describe("getClientPurchasesTool (issue #25)", () => {
     });
   });
 
+  it.each([
+    ["a past date more than 365 days ago", "2024-06-15", "2023-06-16T00:00:00", "2024-06-15T23:59:59"],
+    ["a recent past date", "2026-09-30", "2025-09-30T00:00:00", "2026-09-30T23:59:59"],
+    ["the first day of a year", "2026-01-01", "2025-01-01T00:00:00", "2026-01-01T23:59:59"],
+    ["the last day of a leap year", "2028-12-31", "2028-01-01T00:00:00", "2028-12-31T23:59:59"],
+    ["the day after a leap day", "2028-03-01", "2027-03-02T00:00:00", "2028-03-01T23:59:59"],
+    ["a late time on the last day of a month", "2026-10-31T23:30:00", "2025-10-31T00:00:00", "2026-10-31T23:30:00"],
+    ["an early time on the first day of a month", "2026-11-01T00:30:00", "2025-11-01T00:00:00", "2026-11-01T00:30:00"],
+  ])("a lone endDate starts 365 days before it: %s", async (_case, endDate, StartDate, EndDate) => {
+    const client = purchasesClient([]);
+    await getClientPurchasesTool("c-1", { endDate }, client, client.cache, new Date("2026-11-15T12:00:00Z"));
+    expect(client.purchaseCalls()[0].params).toMatchObject({ StartDate, EndDate });
+  });
+
+  it.each(["2026-3-5", "yesterday"])("refuses a lone endDate it cannot count back from: %s", async (endDate) => {
+    const client = purchasesClient([]);
+    await expect(getClientPurchasesTool("c-1", { endDate }, client, client.cache)).rejects.toThrow("endDate must be YYYY-MM-DD");
+    expect(client.calls.length).toBe(0);
+  });
+
   it("maps every listed field, including the nested sale items and payments", async () => {
     const client = purchasesClient([SANDBOX_OVERRIDDEN_PRICE_SALE]);
     const result = await getClientPurchasesTool("100000123", { startDate: "2026-10-28", endDate: "2026-10-28" }, client, client.cache);

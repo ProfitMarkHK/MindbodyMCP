@@ -534,13 +534,13 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
         description:
           'Get a client\'s purchase history with prices (read-only): description, price, amount paid, discount, tax, ' +
           'account-payment flag and the nested sale with its items and payments. Default window: the last 365 days through ' +
-          'today in the site timezone. Use a one-day window to check for an existing sale before a checkout, or saleId to read one sale back. ' +
+          'today in the site timezone; with only endDate, the 365 days before it; with only startDate, through today. Use a one-day window to check for an existing sale before a checkout, or saleId to read one sale back. ' +
           'sale.saleDateTime is site-local (no UTC offset); do not convert it',
         inputSchema: {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
-            startDate: { type: 'string', description: 'Purchases on or after this site-local date (YYYY-MM-DD). Default: 365 days ago' },
+            startDate: { type: 'string', description: 'Purchases on or after this site-local date (YYYY-MM-DD). Default: 365 days before endDate, or before today when endDate is not given either' },
             endDate: { type: 'string', description: 'Purchases up to the end of this site-local date (YYYY-MM-DD). Default: today' },
             saleId: { type: 'number', description: 'Only the record for this sale ID' },
           },
