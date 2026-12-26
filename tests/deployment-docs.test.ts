@@ -69,6 +69,10 @@ describe('B017: the proxies in front of the server leave CORS to it', () => {
     expect(directives('deploy/nginx.conf').match(/^.*(?:\$request_method|\bOPTIONS\b).*$/gm) ?? []).toEqual([]);
   });
 
+  it('nginx still proxies /sse to the server', () => {
+    expect(directives('deploy/nginx.conf')).toMatch(/location \/sse \{[^}]*proxy_pass http:\/\/mindbody_mcp_sse\/sse;/);
+  });
+
   it('the Kubernetes ingress sets no CORS annotation', () => {
     const ingressCors = /^.*(?:ingress\.kubernetes\.io\/[\w-]*cors|Access-Control-).*$/gim;
     expect(directives('deploy/k8s-deployment.yaml').match(ingressCors) ?? []).toEqual([]);
