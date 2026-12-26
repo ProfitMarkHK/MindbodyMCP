@@ -172,6 +172,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `getBookableItems` no longer looks for row fields Mindbody does not send (`ScheduledItemId`, `ScheduledId`, `StaffId`, `SessionTypeId`, `SessionTypeName`, `LocationId`, `LocationName`, `StartTime`, `EndTime`). Its output is unchanged.
 - A second staff, location and session type name catalogue (`src/utils/referenceData.ts`), most of it unused. `getSales` now takes staff names from the catalogue the other tools use: names are trimmed, and a failed staff read logs one warning to stderr. Sales figures are unchanged.
 - The copy of the id-list check in `cancelEnrollmentVisits`: it now shares one check with `cancelAppointments`. The checks, their order and every message are unchanged.
+- Second and third copies of the sign-in token answer parser in `src/api/tokenRenewal.ts` and `src/api/identity.ts`; both now use the one in `src/api/oauthSignIn.ts`. Sign-in and token renewal are unchanged.
 
 ### Security
 - The SSE transport authenticates inbound clients with `MCP_AUTH_TOKEN` (constant-time compare). Every request except `GET /health` and `OPTIONS` without the token gets `401`, before a session is created and before the DNS-rebinding check. Previously anyone who could reach the port could open sessions with the server's Mindbody credentials (#40).
