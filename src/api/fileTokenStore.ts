@@ -129,6 +129,19 @@ function assertWritableDirectory(directory: string): void {
   }
 }
 
+function fileErrorCode(error: unknown): string {
+  return (error as NodeJS.ErrnoException)?.code ?? 'unknown error';
+}
+
+export class TokenFileError extends Error {
+  constructor(path: string, failed: 'read', error: unknown) {
+    super(
+      `The token store entry ${basename(path)} could not be ${failed} (${fileErrorCode(error)}); it was kept, and any sign-in in it still stands`
+    );
+    this.name = 'TokenFileError';
+  }
+}
+
 function removeFile(file: string): void {
   try {
     fs.unlinkSync(file);
@@ -194,8 +207,9 @@ function recordFilesIn(directory: string): string[] {
       .readdirSync(directory)
       .filter((name) => name.endsWith(RECORD_SUFFIX))
       .map((name) => join(directory, name));
-  } catch {
-    return [];
+  } catch (error) {
+    if (fileErrorCode(error) === 'ENOENT') return [];
+    throw new TokenFileError(directory, 'read', error);
   }
 }
 
@@ -203,8 +217,9 @@ function readRecordFile(file: string, key: Buffer): TokenRecord | undefined {
   let bytes: Buffer;
   try {
     bytes = fs.readFileSync(file);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (fileErrorCode(error) === 'ENOENT') return undefined;
+    throw new TokenFileError(file, 'read', error);
   }
   return decryptRecord(bytes, key);
 }
@@ -242,6 +257,7 @@ export class EncryptedFileTokenStore implements TokenStore {
   private readonly clientId?: string;
   private readonly byCaller = new Map<string, string>();
   private clientChangeReported = false;
+  private readonly reportedFileErrors = new Set<string>();
 
   constructor(settings: FileTokenStoreSettings) {
     this.directory = settings.directory;
@@ -255,6 +271,16 @@ export class EncryptedFileTokenStore implements TokenStore {
   }
 
   get(caller: string): StoredMindbodyToken | undefined {
+    try {
+      return this.readToken(caller);
+    } catch (error) {
+      if (!(error instanceof TokenFileError)) throw error;
+      this.reportFileError(error);
+      return undefined;
+    }
+  }
+
+  private readToken(caller: string): StoredMindbodyToken | undefined {
     const file = this.fileForCaller(caller);
     if (!file) return undefined;
     const record = this.readRecord(file);
@@ -298,23 +324,33 @@ export class EncryptedFileTokenStore implements TokenStore {
     const known = this.byCaller.get(caller);
     if (known && fs.existsSync(known)) return known;
     if (known) this.byCaller.delete(caller);
-    this.scan();
-    return this.byCaller.get(caller);
+    const unreadable = this.scan();
+    const found = this.byCaller.get(caller);
+    if (!found && unreadable) throw unreadable;
+    return found;
   }
 
   private recordFiles(): string[] {
     return recordFilesIn(this.directory);
   }
 
-  private scan(): void {
+  private scan(): TokenFileError | undefined {
+    let unreadable: TokenFileError | undefined;
     for (const file of this.recordFiles()) {
-      const record = this.readRecord(file);
-      if (!record || this.fileForToken(record) !== file) {
-        this.remove(file);
-        continue;
+      try {
+        this.scanFile(file);
+      } catch (error) {
+        if (!(error instanceof TokenFileError)) throw error;
+        unreadable ??= error;
       }
-      this.index(file, record);
     }
+    return unreadable;
+  }
+
+  private scanFile(file: string): void {
+    const record = this.readRecord(file);
+    if (!record || this.fileForToken(record) !== file) this.remove(file);
+    else this.index(file, record);
   }
 
   private index(file: string, record: TokenRecord): void {
@@ -364,6 +400,12 @@ export class EncryptedFileTokenStore implements TokenStore {
     console.error(
       '[auth] a stored token was issued to a different OAuth client; signing out (the configured client ID changed), so every caller must sign in again'
     );
+  }
+
+  private reportFileError(error: TokenFileError): void {
+    if (this.reportedFileErrors.has(error.message)) return;
+    this.reportedFileErrors.add(error.message);
+    console.error(`[auth] ${error.message}`);
   }
 
   private readRecord(file: string): TokenRecord | undefined {

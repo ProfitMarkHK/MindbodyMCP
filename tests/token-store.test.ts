@@ -266,6 +266,122 @@ describe('encrypted file token store', () => {
     expect(tokenFiles(directory)).toHaveLength(1);
   });
 
+  describe('B096: a record file that cannot be read is kept', () => {
+    const failReadsOf = (isVictim: (file: string) => boolean, code = 'EIO') => {
+      const realRead = fs.readFileSync;
+      return spyOn(fs, 'readFileSync').mockImplementation(((file: string, ...rest: unknown[]) => {
+        if (isVictim(String(file))) throw Object.assign(new Error(`${code}: read failed`), { code });
+        return (realRead as (...args: unknown[]) => unknown)(file, ...rest);
+      }) as typeof fs.readFileSync);
+    };
+    const isRecord = (file: string) => file.endsWith('.token');
+    let logged: ReturnType<typeof spyOn>;
+
+    beforeEach(() => {
+      logged = spyOn(console, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      logged.mockRestore();
+    });
+
+    it('serves no token while the read fails, says why once, and serves both callers again afterwards', () => {
+      const directory = tempDirectory();
+      const store = new EncryptedFileTokenStore(settingsFor(directory));
+      const token = storedToken('shared-access');
+      store.set(CALLER, token);
+      store.set(OTHER_CALLER, token);
+
+      const failing = failReadsOf(isRecord, 'EMFILE');
+      try {
+        expect(store.get(CALLER)).toBeUndefined();
+        expect(store.get(CALLER)).toBeUndefined();
+      } finally {
+        failing.mockRestore();
+      }
+
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(String(logged.mock.calls[0][0])).toContain('EMFILE');
+      expect(String(logged.mock.calls[0][0])).not.toContain('shared-access');
+      expect(store.get(CALLER)).toEqual(token);
+      expect(store.get(OTHER_CALLER)).toEqual(token);
+    });
+
+    it('keeps every record when a new process cannot read them while scanning', () => {
+      const directory = tempDirectory();
+      const key = newKey();
+      const store = new EncryptedFileTokenStore(settingsFor(directory, key));
+      store.set(CALLER, storedToken('alice-access', { subject: 'staff-a' }));
+      store.set(OTHER_CALLER, storedToken('bob-access', { subject: 'staff-b' }));
+
+      const reopened = new EncryptedFileTokenStore(settingsFor(directory, key));
+      const failing = failReadsOf(isRecord);
+      try {
+        expect(reopened.get(CALLER)).toBeUndefined();
+      } finally {
+        failing.mockRestore();
+      }
+
+      expect(tokenFiles(directory)).toHaveLength(2);
+      expect(reopened.get(CALLER)?.accessToken).toBe('alice-access');
+      expect(reopened.get(OTHER_CALLER)?.accessToken).toBe('bob-access');
+    });
+
+    it('serves a readable record while another caller\'s cannot be read', () => {
+      const directory = tempDirectory();
+      const key = newKey();
+      const store = new EncryptedFileTokenStore(settingsFor(directory, key));
+      store.set(CALLER, storedToken('alice-access', { subject: 'staff-a' }));
+      const aliceFile = tokenFiles(directory)[0];
+      store.set(OTHER_CALLER, storedToken('bob-access', { subject: 'staff-b' }));
+
+      const failing = failReadsOf((file) => file.endsWith(aliceFile));
+      try {
+        expect(new EncryptedFileTokenStore(settingsFor(directory, key)).get(OTHER_CALLER)?.accessToken).toBe('bob-access');
+      } finally {
+        failing.mockRestore();
+      }
+      expect(tokenFiles(directory)).toHaveLength(2);
+    });
+
+    it('refuses to sign out or to store a sign-in over a record it cannot read, and changes nothing', () => {
+      const directory = tempDirectory();
+      const key = newKey();
+      const token = storedToken('shared-access');
+      const store = new EncryptedFileTokenStore(settingsFor(directory, key));
+      store.set(CALLER, token);
+      store.set(OTHER_CALLER, token);
+
+      for (const subject of [store, new EncryptedFileTokenStore(settingsFor(directory, key))]) {
+        const failing = failReadsOf(isRecord);
+        try {
+          expect(() => subject.delete(CALLER)).toThrow('could not be read (EIO)');
+          expect(() => subject.set(CALLER, storedToken('newer-access'))).toThrow('could not be read (EIO)');
+        } finally {
+          failing.mockRestore();
+        }
+      }
+      expect(store.get(CALLER)).toEqual(token);
+      expect(store.get(OTHER_CALLER)).toEqual(token);
+    });
+
+    it('does not answer "nothing stored" to a sign-out when the store directory cannot be listed', () => {
+      const directory = tempDirectory();
+      const key = newKey();
+      new EncryptedFileTokenStore(settingsFor(directory, key)).set(CALLER, storedToken('alice-access'));
+      const reopened = new EncryptedFileTokenStore(settingsFor(directory, key));
+      const failing = spyOn(fs, 'readdirSync').mockImplementation((() => {
+        throw Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' });
+      }) as unknown as typeof fs.readdirSync);
+      try {
+        expect(() => reopened.delete(CALLER)).toThrow('could not be read (EMFILE)');
+      } finally {
+        failing.mockRestore();
+      }
+      expect(reopened.delete(CALLER)).toBe(true);
+    });
+  });
+
   it('ignores a record for another site without removing it', () => {
     const directory = tempDirectory();
     const key = newKey();

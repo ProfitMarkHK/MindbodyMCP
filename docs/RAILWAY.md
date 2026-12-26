@@ -84,6 +84,11 @@ read as absent, so the caller gets the sign-in message instead of a crashed
 server. A changed `MINDBODY_OAUTH_CLIENT_ID` makes every record miss; the server
 reports that as a mass sign-out, not as a caller who never signed in.
 
+A record file the disk refuses to read (an I/O error, a permission fault, too many
+open files) is kept, not removed. Until it can be read the server sends no token
+from it and logs one `[auth]` line with the error code; a sign-in or sign-out that
+depends on it fails and changes nothing.
+
 A caller signs in at `https://<hostname>/oauth/start`, behind the same
 Cloudflare Access application as `/mcp`. The route redirects to Mindbody's staff
 sign-in for `MINDBODY_SITE_ID` with `response_type=code id_token` and
