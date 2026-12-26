@@ -1139,8 +1139,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
             classScheduleId: { type: 'number', description: 'Enrollment ID (the `id` from getEnrollments)' },
-            enrollDateForward: { type: 'string', description: 'Enroll from this date on (YYYY-MM-DDTHH:mm:ss, site-local). Takes priority over enrollOpenDates' },
-            enrollOpenDates: { type: 'array', items: { type: 'string' }, description: 'Enroll only for these session date-times (YYYY-MM-DDTHH:mm:ss, site-local)' },
+            enrollDateForward: { type: 'string', description: 'Enroll from this date on (YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS], site-local, no offset). Takes priority over enrollOpenDates' },
+            enrollOpenDates: { type: 'array', items: { type: 'string' }, description: 'Enroll only for these session date-times (YYYY-MM-DDTHH:MM[:SS], site-local, no offset)' },
             waitlist: { type: 'boolean', description: 'Add to the enrollment waitlist instead (default false)' },
             waitlistEntryId: { type: 'number', description: 'Move this waitlist entry into the enrollment' },
             sendEmail: { type: 'boolean', description: 'Email the client (default false)' },
