@@ -94,7 +94,7 @@ describe("getTeacherScheduleTool date range", () => {
     setSystemTime();
   });
 
-  it("B106: keeps endDate when startDate is omitted, and a lone date covers that one day", async () => {
+  it("B105, B106: a lone startDate or endDate covers that one day, and neither covers a week from today at the site", async () => {
     setSystemTime(new Date("2026-12-26T03:00:00Z"));
     const client = new SpecValidatingClient(spec, {
       StaffMembers: [staff(1, "Maria", "Garcia")],

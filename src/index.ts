@@ -1153,13 +1153,13 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'getClientEnrollments',
-        description: 'A client\'s enrollments (courses, workshops, series) with every session they hold, grouped by enrollment. Reads the client schedule (GET /client/clientschedule, waitlist entries included) and resolves each visit\'s class (GET /class/classes); a visit counts as an enrollment session only when its class belongs to a Program with ScheduleType Enrollment, so drop-in classes and appointments are excluded. Each session carries the visitId that cancelEnrollmentVisits takes. Without dates: today through 365 days ahead in the site timezone, so past sessions appear only in an explicit date range; for a period, give both dates.',
+        description: 'A client\'s enrollments (courses, workshops, series) with every session they hold, grouped by enrollment. Reads the client schedule (GET /client/clientschedule, waitlist entries included) and resolves each visit\'s class (GET /class/classes); a visit counts as an enrollment session only when its class belongs to a Program with ScheduleType Enrollment, so drop-in classes and appointments are excluded. Each session carries the visitId that cancelEnrollmentVisits takes. Without dates: today through 365 days ahead in the site timezone, so past sessions appear only when startDate is given.',
         inputSchema: {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
-            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD, site-local). Without endDate, covers only this day. With neither date: today through 365 days ahead at the site' },
-            endDate: { type: 'string', description: 'End date (YYYY-MM-DD, site-local), inclusive. Without startDate, covers only this day' },
+            startDate: { type: 'string', description: 'Start date (YYYY-MM-DD); default today at the site' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD); default 365 days after startDate' },
           },
           required: ['clientId'],
         },

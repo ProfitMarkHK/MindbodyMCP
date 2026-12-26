@@ -605,7 +605,7 @@ A client's enrollments with every session they hold, grouped by enrollment. Read
 
 **Parameters:**
 - `clientId` (required)
-- `startDate`, `endDate` (optional): given only one of `startDate` and `endDate`, it covers that one day. With neither: today through 365 days ahead in the site's zone, so past sessions appear only in an explicit date range
+- `startDate`, `endDate` (optional): default today through 365 days ahead in the site's zone, so past sessions appear only when `startDate` is given
 
 **Returns:** `{ enrollments: [{ classScheduleId, name, programId, programName, staffId, staffName, locationId, locationName, semesterId, sessions: [{ visitId, classId, startDateTime, endDateTime, signedIn, lateCancelled, missed, makeUp, isWaitlisted, waitlistEntryId }], totals: { sessions, attended, missed, lateCancelled, waitlisted } }], totalEnrollments, totalSessions }`. `visitId` is what `cancelEnrollmentVisits` takes.
 

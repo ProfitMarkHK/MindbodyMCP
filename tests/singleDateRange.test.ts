@@ -95,16 +95,17 @@ const TOOLS: DatedTool[] = [
     call: (start, end, client, cache) => getEnrollmentsTool(undefined, undefined, undefined, undefined, undefined, start, end, client, cache),
   },
   {
-    name: "getClientEnrollments", url: "/client/clientschedule", ...dateOnly,
-    defaultWindow: ["2026-12-25", "2027-12-25"],
-    call: (start, end, client, cache) => getClientEnrollmentsTool("c-1", start, end, client, cache),
-  },
-  {
     name: "getSales", url: "/sale/sales", startParam: "StartSaleDateTime", endParam: "EndSaleDateTime", sendsTimes: true,
     defaultWindow: ["2026-12-01T00:00:00", "2026-12-25T23:59:59"],
     call: (startDate, endDate, client, cache) => getSalesTool({ startDate, endDate }, client, cache),
   },
 ];
+
+const CLIENT_ENROLLMENTS_KEEPS_ITS_OPEN_ENDED_WINDOW: DatedTool = {
+  name: "getClientEnrollments", url: "/client/clientschedule", ...dateOnly,
+  defaultWindow: ["2026-12-25", "2027-12-25"],
+  call: (start, end, client, cache) => getClientEnrollmentsTool("c-1", start, end, client, cache),
+};
 
 async function windowSent(tool: DatedTool, start?: string, end?: string) {
   const client = new RecordingClient();
@@ -132,8 +133,22 @@ describe("B105, B143, B150: one explicit date covers that one day", () => {
       expect(await windowSent(tool, undefined, "2026-10-31")).toEqual(wholeDay(tool, "2026-10-31"));
     });
 
+    it(`${tool.name} with both dates sends them unchanged`, async () => {
+      const [firstDay, lastDay] = [wholeDay(tool, "2026-10-31"), wholeDay(tool, "2028-03-01")];
+      expect(await windowSent(tool, "2026-10-31", "2028-03-01")).toEqual([firstDay[0], lastDay[1]]);
+    });
+
     it(`${tool.name} with neither date keeps its default window`, async () => {
       expect(await windowSent(tool)).toEqual(tool.defaultWindow);
     });
   }
+
+  it.each([
+    ["only startDate runs on to 365 days after today", "2026-10-31", undefined, ["2026-10-31", "2027-12-25"]],
+    ["only endDate starts today", undefined, "2027-03-01", ["2026-12-25", "2027-03-01"]],
+    ["both dates sends them unchanged", "2026-10-31", "2028-03-01", ["2026-10-31", "2028-03-01"]],
+    ["neither date keeps its default window", undefined, undefined, ["2026-12-25", "2027-12-25"]],
+  ])("getClientEnrollments is excluded from the one-day rule: %s", async (_case, start, end, expected) => {
+    expect(await windowSent(CLIENT_ENROLLMENTS_KEEPS_ITS_OPEN_ENDED_WINDOW, start, end)).toEqual(expected);
+  });
 });
