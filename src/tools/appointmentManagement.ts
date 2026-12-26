@@ -145,8 +145,10 @@ export async function getStaffAppointmentCountsTool(
 }
 
 function appointmentFlagRefusal(test?: boolean, sendEmail?: boolean, applyPayment?: boolean): string | null {
-  const flagRefusal = nonBooleanFlagRefusal({ test, sendEmail, applyPayment });
-  if (flagRefusal) return flagRefusal;
+  return nonBooleanFlagRefusal({ test, sendEmail, applyPayment }) ?? dryRunOptionRefusal(test, sendEmail, applyPayment);
+}
+
+function dryRunOptionRefusal(test?: boolean, sendEmail?: boolean, applyPayment?: boolean): string | null {
   if (test === true && sendEmail === true) return 'test cannot be combined with sendEmail: a dry run must not email a client';
   if (test === true && applyPayment === true) return 'test cannot be combined with applyPayment: a dry run must not apply a payment';
   return null;
@@ -430,7 +432,7 @@ function updateOptionRefusal(
       'applyPayment cannot be combined with a reschedule; move the appointment first, then apply the payment in a second call'
     );
   }
-  const dryRunRefusal = appointmentFlagRefusal(test, sendEmail, applyPayment);
+  const dryRunRefusal = dryRunOptionRefusal(test, sendEmail, applyPayment);
   if (dryRunRefusal) return updateRefusal(-1, dryRunRefusal);
   const sessionRefusal = sessionTypeIdRefusal(sessionTypeId);
   if (sessionRefusal) return sessionRefusal;
