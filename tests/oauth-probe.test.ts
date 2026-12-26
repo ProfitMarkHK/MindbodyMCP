@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import {
   configNeeds,
   contactLogCreator,
+  contactLogStartDate,
   isProductionSite,
   isAllowedWriteTarget,
   isTestClient,
@@ -152,6 +153,11 @@ describe('oauth-probe note test guards', () => {
     const out = noteAuthor({ Id: 7, Note: 'private formula', StaffDisplayName: 'A B', StaffFirstName: 'A', StaffLastName: 'B', ClientId: '42' });
     expect(out).toMatchObject({ Id: 7, StaffDisplayName: 'A B', StaffFirstName: 'A', StaffLastName: 'B' });
     expect(JSON.stringify(out)).not.toContain('private formula');
+  });
+
+  it('reads contact logs back from the day before, so a site west of UTC is covered while UTC is already tomorrow', () => {
+    expect(contactLogStartDate(new Date('2026-12-27T01:30:00Z'))).toBe('2026-12-26');
+    expect(contactLogStartDate(new Date('2027-01-01T00:00:00Z'))).toBe('2026-12-31');
   });
 
   it('keeps a contact log\'s creator and drops its text and client', () => {

@@ -525,6 +525,12 @@ export function claimStaffIdMatch(loginStaffId: string, log: Record<string, unkn
   return `Q7 UniqueSubscriberClaim staff ID equals CreatedBy.Id (${source}): ${verdict}`;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function contactLogStartDate(now: Date): string {
+  return new Date(now.getTime() - DAY_MS).toISOString().slice(0, 10);
+}
+
 export async function runContactLogTest(
   cfg: ProbeConfig,
   accessToken: string,
@@ -562,8 +568,7 @@ export async function runContactLogTest(
   }
   console.log(`Added contact log ${String(logId)}. Add response: ${JSON.stringify(contactLogCreator(added.json))}`);
 
-  const today = new Date().toISOString().slice(0, 10);
-  const range = `ClientId=${clientId}&StartDate=${today}&EndDate=2100-12-31&Limit=200`;
+  const range = `ClientId=${clientId}&StartDate=${contactLogStartDate(new Date())}&EndDate=2100-12-31&Limit=200`;
   let code = 0;
   const read = await answerOrFailure(apiRequest(cfg, accessToken, 'GET', `/client/contactlogs?${range}`, undefined, http));
   const logs = Array.isArray(read.json?.ContactLogs) ? (read.json.ContactLogs as Record<string, unknown>[]) : [];
