@@ -1758,7 +1758,7 @@ describe("getScheduleItemsTool — emits the spec's three lists (C-4, C-5)", () 
           description: "Lunch",
         },
       ],
-      totalItems: 1,
+      totalItems: 3,
     });
     expect("scheduleItems" in result, "the one flattened row type is gone").toBe(false);
     const [appointment] = result.appointments;
@@ -1804,7 +1804,7 @@ describe("getScheduleItemsTool — emits the spec's three lists (C-4, C-5)", () 
     expect(result.appointments).toHaveLength(1);
     expect(result.availabilities).toHaveLength(1);
     expect(result.unavailabilities).toHaveLength(1);
-    expect(result.totalItems).toBe(2);
+    expect(result.totalItems, "B125: three items, not two staff members").toBe(3);
   });
 
   it("leaves the names undefined when the catalogues do not contain the ids, and still reports the ids", async () => {
