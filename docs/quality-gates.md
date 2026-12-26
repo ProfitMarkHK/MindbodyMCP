@@ -825,7 +825,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
 
     ```bash
     bash scripts/secret-scan.sh .        # part 1 — the CI script, verbatim
-    git diff --cached --name-only        # part 2 — names only, never contents
+    git diff --cached --no-renames --diff-filter=d --name-only   # part 2 — names only, never contents
     ```
 
     Part 2 exists because of a gap part 1 has **by design**: the scan excludes
@@ -833,7 +833,9 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     prove it cannot contain one. That makes `.gitignore` the only thing keeping
     `.env.production` out of a commit, and `git add -f` defeats `.gitignore`
     silently. Part 2 refuses any staged path matching `.env` / `.env.*`, with
-    `.env.example` (the one tracked `.env*` file) allowed. It reads the index
+    `.env.example` (the one tracked `.env*` file) allowed. A staged deletion is not
+    refused, so a tracked `.env*` file can be removed without bypassing the hook;
+    adding, changing or renaming to one is. It reads the index
     only, prints names only, and passes on an empty list — with nothing staged,
     a bare `bun run check` has nothing to check.
 
