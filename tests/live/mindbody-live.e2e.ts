@@ -5,7 +5,15 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { unprovenWalletReads } from './cancel-impact-reads.js';
 import { buildLiveChildEnv, resolveLiveTier, type LiveConfig } from './live-config.js';
+import {
+  classSeatLeftoverLine,
+  PLANNED_WRITES,
+  saleLeftoverLines,
+  type BookedClassSeat,
+  type CommittedSale,
+} from './run-report.js';
 
 const SERVER_ENTRY = resolve(__dirname, '../../src/index.ts');
 const BUN_BINARY = process.execPath;
@@ -67,6 +75,14 @@ function recordForLeftoversBannerBeforeAnyAssertion(contract: { contractId: numb
   purchasedContract = contract;
 }
 
+const committedSales: CommittedSale[] = [];
+const bookedClassSeats: BookedClassSeat[] = [];
+
+function recordClassSeatCancelled(classId: number): void {
+  const seat = bookedClassSeats.find((booked) => booked.classId === classId && !booked.cancelled);
+  if (seat) seat.cancelled = true;
+}
+
 let createdClientId: string | null = null;
 let createdAppointmentId: number | null = null;
 let createdAppointmentStart: string | null = null;
@@ -85,7 +101,7 @@ console.log(
     decision.kind === 'run'
       ? ` site id:   ${decision.config.siteId} (sandbox)`
       : ` reason:   ${decision.reason}`,
-    ' writes:    client, appointment, one comp-paid sale and one account-credit contract (no payment instrument is ever sent)',
+    ` writes:    ${PLANNED_WRITES.join('\n            ')}`,
     '='.repeat(78),
     '',
   ].join('\n')
@@ -370,6 +386,8 @@ afterAll(async () => {
       console.log('\n LIVE E2E LEFTOVERS');
       console.log(`   client id:      ${createdClientId ?? 'none'}`);
       console.log(`   appointment id: ${appointmentLine}`);
+      for (const line of saleLeftoverLines(committedSales)) console.log(line);
+      console.log(classSeatLeftoverLine(bookedClassSeats));
       console.log(
         purchasedContract === null
           ? '   contract:       none'
@@ -736,7 +754,10 @@ describe('live tier — booking-cancel resolver', () => {
     const failures: string[] = [];
     for (const cls of candidates) {
       const result = await callTool('addClientToClass', { clientId: createdClientId, classId: cls.id, requirePayment: false });
-      if (result.success) return cls.id;
+      if (result.success) {
+        bookedClassSeats.push({ classId: cls.id, cancelled: false });
+        return cls.id;
+      }
       const known = CLASS_BOOKING_REFUSALS_TO_SKIP_PAST.some((pattern) => pattern.test(String(result.message)));
       expect(known, `addClientToClass refused class ${cls.id}: ${result.message}`).toBe(true);
       failures.push(`class ${cls.id}: ${result.message}`);
@@ -793,6 +814,7 @@ describe('live tier — booking-cancel resolver', () => {
     const booked = { classId };
 
     const result = await callTool('cancelClientBooking', { clientId: createdClientId, classId: booked.classId, lateCancel: false });
+    if (result.success) recordClassSeatCancelled(booked.classId);
     expect(result, result.message).toMatchObject({ success: true, outcome: 'cancelled', mode: 'normal', booking: { classId: booked.classId } });
     expect(['removeClientFromClass', 'cancelEnrollmentVisits']).toContain(result.receipt.tool);
     expect(result.receipt).toMatchObject({ endpoint: '/class/removeclientfromclass', request: { ClassId: booked.classId, LateCancel: false } });
@@ -808,18 +830,19 @@ describe('live tier — booking-cancel resolver', () => {
     if (classId === undefined) return;
 
     const result = await callTool('cancelClientBooking', { clientId: createdClientId, classId, lateCancel: false, observeBalance: true });
+    if (result.success) recordClassSeatCancelled(classId);
     expect(result, result.message).toMatchObject({ success: true, outcome: 'cancelled', mode: 'normal' });
     const impact = result.impact;
     expect(impact, 'impact block').toBeDefined();
     expect(typeof impact.observed).toBe('boolean');
     expect(Date.parse(impact.readAtBefore)).not.toBeNaN();
     expect(Date.parse(impact.readAtAfter)).not.toBeNaN();
+    expect(unprovenWalletReads(impact), `a wallet read did not succeed (reason: ${impact.reason ?? 'none'})`).toEqual([]);
     expect(impact.caveats.length).toBeGreaterThan(0);
     if (impact.observed) expect(Number.isInteger(impact.consumed)).toBe(true);
     else expect(typeof impact.reason).toBe('string');
-    if (impact.accountBalanceBefore !== undefined && impact.accountBalanceAfter !== undefined) {
-      expect(impact.accountBalanceDelta).toBe(Math.round((impact.accountBalanceAfter - impact.accountBalanceBefore) * 100) / 100);
-    }
+    const { accountBalanceBefore = NaN, accountBalanceAfter = NaN } = impact;
+    expect(impact.accountBalanceDelta).toBe(Math.round((accountBalanceAfter - accountBalanceBefore) * 100) / 100);
     console.log(
       `\n LIVE cancel impact: class ${classId}, observed ${impact.observed}` +
         `${impact.observed ? `, consumed ${impact.consumed}` : ` (${impact.reason})`}, balance delta ${impact.accountBalanceDelta}.\n`
@@ -1554,8 +1577,9 @@ describe('live tier — comp-paid checkout (after arrival, before the appointmen
       sendEmail: false,
       locationId: discovered.locationId,
     });
+    if (result.success) committedSales.push({ cartId: result.shoppingCart?.id, paidWith: 'comp' });
     expect(result.success, `checkoutShoppingCart failed: ${result.message}`).toBe(true);
-    console.log(`\n LIVE financial write: sale ${result.shoppingCart?.id ?? 'unknown'} committed. NOT reversible.\n`);
+    console.log(`\n LIVE financial write: sale from cart ${result.shoppingCart?.id ?? 'unknown'} committed. NOT reversible.\n`);
 
     const cartItems: any[] = result.shoppingCart?.items ?? result.items ?? [];
     const appointmentIdFromIdOrObject = (entry: any): number | undefined => {
@@ -1615,10 +1639,11 @@ describe('live tier — comp-paid checkout (after arrival, before the appointmen
       sendEmail: false,
       locationId: discovered.locationId,
     });
+    if (result.success) committedSales.push({ cartId: result.shoppingCart?.id, paidWith: 'custom' });
     expect(result.success, `checkoutShoppingCart failed: ${result.message}`).toBe(true);
     expect(result.shoppingCart?.grandTotal).toBe(discovered.appointmentServicePrice);
     console.log(
-      `\n LIVE financial write: sale ${result.shoppingCart?.id ?? 'unknown'} paid with custom method ` +
+      `\n LIVE financial write: sale from cart ${result.shoppingCart?.id ?? 'unknown'} paid with custom method ` +
         `${discovered.customPaymentMethodId} committed. NOT reversible.\n`
     );
   });
