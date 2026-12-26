@@ -85,6 +85,8 @@ bun run src/index.ts \
   --ssl-key /path/to/key.pem
 ```
 
+Put a space between a flag and its value. The server refuses to start on `--flag=value`, so a certificate or a port given that way is never ignored.
+
 ## Production Deployment
 
 ### 1. Systemd Service (Linux): not supported

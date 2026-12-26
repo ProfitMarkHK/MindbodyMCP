@@ -104,3 +104,29 @@ describe('B115: a port the server cannot use refuses to start instead of becomin
     expect(port).toBeUndefined();
   });
 });
+
+describe('an option written as --flag=value is refused, never ignored', () => {
+  it.concurrent.each([
+    ['--ssl-cert', ['--transport', 'sse', '--ssl-cert=cert.pem', '--ssl-key=key.pem']],
+    ['--ssl-key', ['--transport', 'sse', '--ssl-key=key.pem']],
+    ['--transport', ['--transport=sse']],
+    ['--port', ['--transport', 'sse', '--port=8080']],
+    ['--host', ['--transport', 'sse', '--host=127.0.0.1']],
+    ['-p', ['--transport', 'sse', '-p=8080']],
+    ['--read-only', ['--transport', 'sse', '--read-only=true']],
+    ['--no-such-option', ['--no-such-option=placeholder-value']],
+  ])('%s=', async (flag, args) => {
+    const port = await freePort();
+    const { outcome, stderr } = await start(args, { MCP_PORT: String(port) });
+    expect(outcome).toBe(1);
+    expect(stderr).toContain(`Refusing to start: ${flag}= is not supported`);
+    expect(stderr).not.toContain('placeholder-value');
+  });
+
+  it('accepts an equals sign inside a value that follows its flag', async () => {
+    const { outcome, stderr } = await start(['--transport', 'sse', '--ssl-cert', 'a=b.pem', '--ssl-key', 'c=d.pem']);
+    expect(outcome).toBe(1);
+    expect(stderr).toContain('a=b.pem');
+    expect(stderr).not.toContain('is not supported');
+  });
+});

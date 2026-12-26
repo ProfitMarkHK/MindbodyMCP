@@ -139,6 +139,8 @@ Options:
       --allow-writes          Allow writes (overrides MCP_READ_ONLY)
   -h, --help                   Show this help and exit
 
+Put a space between an option and its value: --port 3000, not --port=3000.
+
 Read-only mode:
   On by default for every site, sandbox included. The sandbox launchers
   (dev:sandbox, launch:sandbox, the sandbox sidecar) set MCP_READ_ONLY=false
@@ -1778,10 +1780,20 @@ function nonEmpty(value: string | undefined): string | undefined {
   return value ? value : undefined;
 }
 
+function refuseInlineValue(arg: string): void {
+  const inline = /^(-[^=]*)=/.exec(arg);
+  if (!inline) return;
+  console.error(
+    `Refusing to start: ${inline[1]}= is not supported. Put a space between an option and its value, as in --port 3000; see --help.`
+  );
+  process.exit(1);
+}
+
 function parseFlags(args: string[]): ParsedFlags {
   const flags: ParsedFlags = {};
   for (let i = 0; i < args.length; i++) {
-    const flag = FLAG_NAMES[args[i]];
+    refuseInlineValue(args[i]);
+    const flag = ownEntry(FLAG_NAMES, args[i]);
     if (flag) flags[flag] = args[++i];
   }
   return flags;
