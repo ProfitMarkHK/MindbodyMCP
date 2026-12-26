@@ -202,7 +202,6 @@ export interface ProbeArgs {
   urlOnly: boolean;
   code?: string;
   noteClientId?: string;
-  contactLog?: boolean;
   commit?: boolean;
   control?: boolean;
   keepToken?: boolean;
@@ -262,7 +261,6 @@ export function parseArgs(argv: string[]): ProbeArgs {
     urlOnly,
     code,
     ...(noteClientId ? { noteClientId } : {}),
-    ...(contactLog ? { contactLog } : {}),
     ...(commit ? { commit } : {}),
     ...(control ? { control } : {}),
     ...(keepToken ? { keepToken } : {}),
