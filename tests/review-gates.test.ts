@@ -268,6 +268,13 @@ describe("G14 ignored-result lint", () => {
     expect(run(fixed, "G14")).toEqual([]);
   });
 
+  test("fails a PowerShell native with a quoted argument piped to Out-Null", () => {
+    for (const quoted of ['"$($env:USERNAME):(F)"', "'me:(F)'", "`me:(F)`"]) {
+      const dir = sandbox({ "scripts/op.ts": `export const script =\n  icacls target /grant:r ${quoted} | Out-Null\n` });
+      expect(run(dir, "G14")).toEqual([expect.objectContaining({ line: 2, key: "ps-discarded|scripts/op.ts" })]);
+    }
+  });
+
   test("fails a bare promise call in src and passes every consumed form", () => {
     const dir = sandbox({
       "src/a.ts": [

@@ -484,7 +484,7 @@ const g14: CheckDef = {
       }
       if (!/LASTEXITCODE/.test(text)) {
         lines.forEach((line, i) => {
-          if (/\b(?:icacls|takeown|attrib|robocopy|schtasks|taskkill)\b[^"'`]*\|\s*Out-Null/i.test(line)) {
+          if (/\b(?:icacls|takeown|attrib|robocopy|schtasks|taskkill)\b.*\|\s*Out-Null/i.test(line)) {
             violations.push({ file: f, line: i + 1, key: `ps-discarded|${f}`, message: "a PowerShell native command is piped to Out-Null and its $LASTEXITCODE is never checked" });
           }
         });

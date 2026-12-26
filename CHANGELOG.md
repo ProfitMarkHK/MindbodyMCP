@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- Review gate G14 now sees a PowerShell native command with a quoted argument piped to `Out-Null`. The one it had missed, `icacls` in `scripts/op-sat.ts`, now checks `$LASTEXITCODE`.
 - Review gates G1 and G3 no longer count the baseline file itself as code, so a removed name, documented name or documented flag can be baselined.
 - `scripts/seed-platform-secrets.ts azure` can seed Azure Key Vault from Linux and WSL. `az` could not open `/dev/stdin`, so it stopped at the first key. The value still travels on standard input only.
 - `scripts/secret-scan.sh` now leaves nested linked worktrees out of the scan under Git Bash on Windows too, where the path formats never matched. A worktree that shares its name with a directory of the checkout is scanned with it, so that directory is no longer skipped on any platform.

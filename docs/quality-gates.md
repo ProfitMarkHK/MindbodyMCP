@@ -329,8 +329,8 @@ are unchanged.
   `scripts/*.ts`, three rules: a statement-level `spawnSync` (its result is
   discarded), a `spawnSync` result whose `status`, `signal`, `error` or `exitCode`
   is never read, and a PowerShell native command piped to `Out-Null` in a file with
-  no `$LASTEXITCODE`. Gaps: asynchronous `spawn` is not checked. The PowerShell rule is a
-  file-level heuristic. In `src/*.ts`, a statement-level call to
+  no `$LASTEXITCODE`. Gaps: asynchronous `spawn` is not checked. The PowerShell rule matches
+  one line at a time, quoted arguments included, and is a file-level heuristic. In `src/*.ts`, a statement-level call to
   `fetchAllPages(...)`, `mindbodyClient.<method>(...)` or `client.<method>(...)`
   with no `await`, `return`, assignment, explicit `void` or `.catch`/`.then` is a
   violation, because its rejection is unhandled. Gap: other promise-returning
