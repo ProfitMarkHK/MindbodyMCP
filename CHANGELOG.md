@@ -152,7 +152,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Corrected the authentication documentation: it claimed `src/api/auth.ts` falls back to API-key-only auth and logs `Falling back to API-key-only auth` when `POST /usertoken/issue` fails. No such fallback exists — every request obtains headers through `getAuthHeaders()`, which throws `MindbodyAuthError`, and that string appears in no code path. An empty collection from a tool therefore can never mean "token missing". Fixed in `AGENTS.md` (defect class 4), `docs/API.md` (Authentication), `docs/mindbody-spec-discrepancies.md` (F-2) and `tests/live/README.md`.
 - `bun install` no longer fails on Windows. The `prepare` script that installs the pre-commit hook used `>/dev/null 2>&1`, which Bun's Windows shell cannot parse, and under npm on Windows it never set `core.hooksPath`. It is now shell-independent and acts only when the package root has its own `.git`.
 - The release workflow starts when a release is published, including one first saved as a draft, which never started it before.
-- `bun run benchmark` counts the SDK, dotenv and axios imports it used to leave out, and says what its total does not cover.
 - The live cancel-impact test fails when a wallet read fails. It checked only timestamps, which are set before each read.
 - The live test banner and LEFTOVERS list name both sales a default run commits and the two class seats it books and cancels.
 - The SSE transport now routes message POSTs. `POST /sse?sessionId=<id>` used to answer `404` and a bare `POST /sse` hung, so no client could complete `initialize`. Each POST now reaches the session that owns the id (`202`), and is refused with `400` (no `sessionId`), `404` (unknown or closed session), `403` (DNS-rebinding check) or `401` (no bearer token). An automated SSE round trip now runs in `bun test`.
@@ -166,6 +165,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 - Dead code with no caller: unused request and response types, date helpers, the unused general cache, two unread error marker fields, an unused constant, the `rimraf` dev dependency, the root `.npmignore`, `docs/swagger-ui.html` and `tests/test-bun-compat.ts`. No tool changes behaviour.
 - `bun run test:sse` and its script `tests/test-sse-client.ts`. The automated tests `tests/sse-routing.test.ts` and `tests/sse-auth.test.ts` cover the SSE transport, against the real server too.
+- `bun run benchmark` and its script `tests/benchmark.ts`. It never loaded the server, so it did not measure its startup, and it could not compare Bun with Node.js.
 
 ### Security
 - The SSE transport authenticates inbound clients with `MCP_AUTH_TOKEN` (constant-time compare). Every request except `GET /health` and `OPTIONS` without the token gets `401`, before a session is created and before the DNS-rebinding check. Previously anyone who could reach the port could open sessions with the server's Mindbody credentials (#40).

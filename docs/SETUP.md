@@ -367,16 +367,11 @@ A server that is in the config but fails to connect contributes no tools, so it 
 
 ### Performance Issues
 
-1. **Use performance benchmark**
-   ```bash
-   bun run benchmark
-   ```
-
-2. **Check cache is working**
+1. **Check cache is working**
    - Second identical request should be faster
    - Look for cache-related output in logs
 
-3. **Make sure you are running on Bun** (not the Node.js option)
+2. **Make sure you are running on Bun** (not the Node.js option)
    ```bash
    bun install
    bun run dev:sandbox

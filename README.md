@@ -399,9 +399,6 @@ op run -- bun run test:tool
 # writes no Mindbody records and no credential file
 op run --env-file .env.op-refs -- ./scripts/beta-smoke.sh --client-id 12345
 
-# Run benchmarks
-bun run benchmark
-
 # Type checking
 bun run typecheck
 

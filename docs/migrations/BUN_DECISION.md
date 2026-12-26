@@ -76,12 +76,6 @@ That's **1.3 seconds faster per request!**
 ```bash
 # Install Bun (Windows)
 powershell -c "irm bun.sh/install.ps1 | iex"
-
-# Run benchmark comparison
-npx tsx tests/benchmark.ts  # Node.js version
-bun run benchmark           # Bun version (npm run benchmark also runs Bun)
-
-# See the difference yourself!
 ```
 
 ## Bottom Line
