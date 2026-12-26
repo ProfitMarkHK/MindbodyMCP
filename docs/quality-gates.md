@@ -820,7 +820,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     script rather than trusting the date. The script **is** run by
     `bun run check` (`scripts/check-gates.sh`), as Gate 8 and the first thing the
     runner does, and therefore on every commit — see the Gate 8 runner section
-    below. CI (`ci.yml`, `security` job) and all five jobs in
+    below. CI (`ci.yml`, `security` job) and the `preflight` job in
     `release.yml` do call it.
 
   - **In the runner: two parts, both offline and fail-closed.**
@@ -854,8 +854,8 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     commit for a check that CI already performs and that is green. The scan is
     wired; the audit is not, by choice.
   - **Coverage.** The scan runs in `.github/workflows/ci.yml` (`security` job,
-    "Check for secrets") **and** in all five jobs of `.github/workflows/release.yml`
-    (`preflight`, `publish-npm`, `publish-github`, `publish-bun`, `create-docker`) —
+    "Check for secrets") **and** in the `preflight` job of `.github/workflows/release.yml`.
+    Every publish job has `needs: preflight`, so a match stops all of them
     before anything is published, since a secret reaching a release commit reaches
     npm, a public registry and its mirrors within minutes. `ci.yml` now declares `permissions: { contents: read }`; it previously
     had no `permissions:` block at all, so `bun install` inherited the repository
