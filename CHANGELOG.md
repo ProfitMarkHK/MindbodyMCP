@@ -78,6 +78,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `bun run test:tool` now marks classes taught by a substitute.
+- `bun run test:tool` now exits when it is done: 0 on success and 1 when the tool call fails. It used to print the result and keep running, because the server's cache timer held the process open.
+- `bun run test:sse` now fails its concurrent-connections check when a client receives an empty tool list.
+- `bun run test:sse` now prints the site it read, and fails its `getSites` check when the tool answers with an error instead of a site.
+- `bun run test:sse` and the client example in `docs/SSE_DEPLOYMENT.md` now call tools with the arguments the MCP SDK expects. The script's `getSites` check used to fail against a healthy server.
+- `scripts/mcp-sidecar.sh` now asks `ps` for the full command line (`-ww`), so a narrow terminal on macOS does not stop it recognising its own sidecar.
+- `scripts/mcp-sidecar.sh --background` now refuses to start when `curl` is missing. It used to start a working server, wait 90 seconds for a health check that could not run, and kill it.
+- `scripts/mcp-sidecar.ps1 -Profile` now accepts `PROD` or `Sandbox` in any case. It used to pass the name on as typed, and the launcher refused it.
+- `bun run op-sat install` now refuses empty input before it touches the OS store. Pressing Enter at the prompt used to replace the working token with an empty one.
+- The OAuth probe's callback listener now refuses a `fragment` response, the default for a web client, and points at `--url` then `--code`. It used to wait for a callback that could not carry the code.
+- The OAuth probe's contact-log read-back now starts one day before the UTC date, so it covers a site west of UTC in the evening, when the UTC date is already the next day.
+- The OAuth probe's `--keep-token` no longer loses both tokens when the refresh response states no `expires_in`. It uses the sign-in's lifetime, or keeps the refresh token alone when neither response states one.
+- `scripts/oauth-probe.ts --forget-token` now deletes the refresh token on macOS when no access token is stored, and tries it even when deleting the access token fails.
+- The OAuth probe's refresh check (`scripts/oauth-probe.ts`) reports a newer refresh token as revoked only on `invalid_grant`. A 429 or 5xx is now "no verdict", and `--keep-token` keeps the token.
+- The OAuth probe's attribution test (`scripts/oauth-probe.ts`) now deletes its note or contact log even when the read-back request fails, and says how to remove the record by hand when the delete cannot be confirmed.
+- `scripts/mb-auth-check.ts --help` and `docs/LOCAL_DEV.md` now say that a full run issues two tokens, not one.
+- `scripts/mb-auth-check.ts` no longer asks for `--client-id` when it was given. For a client with no name, the verdict now asks for one that has a name.
+- `scripts/mb-auth-check.ts` no longer blames the source name or password for a timeout, a 429, a server error or an unreadable reply, nor the API key and site when the site check gets one. It reports those as inconclusive, and no longer calls a client missing when the record reply was cut off.
+- `scripts/mb-web-login.ts` now masks addresses and credentials in quoted page text before it cuts the text to 300 characters. A username across the cut used to be printed in part.
 - Review gate G14 now sees a PowerShell native command with a quoted argument piped to `Out-Null`. The one it had missed, `icacls` in `scripts/op-sat.ts`, now checks `$LASTEXITCODE`.
 - Review gates G1 and G3 no longer count the baseline file itself as code, so a removed name, documented name or documented flag can be baselined.
 - `scripts/seed-platform-secrets.ts azure` can seed Azure Key Vault from Linux and WSL. `az` could not open `/dev/stdin`, so it stopped at the first key. The value still travels on standard input only.

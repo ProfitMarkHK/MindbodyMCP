@@ -7,6 +7,7 @@ const SIGNED_IN_PATH = /\/ASP\/login_sel_loc\.asp$/i;
 const REQUIRED = ['MINDBODY_SITE_ID', 'MINDBODY_SOURCE_NAME', 'MINDBODY_SOURCE_PASSWORD'] as const;
 const DEFAULT_PAGE_WAIT_MS = 90_000;
 const MIN_PAGE_WAIT_MS = 5_000;
+const PAGE_EXCERPT_LENGTH = 300;
 const SEARCH_RESULT_RENDER_WAIT_MS = 15_000;
 
 export const SANDBOX_SITE_ID = '-99';
@@ -118,12 +119,13 @@ export function redact(text: string, secrets: readonly string[] = []): string {
   return safe;
 }
 
+export function redactedExcerpt(pageText: string, secrets: readonly string[] = []): string {
+  const collapsed = redact(pageText, secrets).replace(/\s+/g, ' ').trim();
+  return redact(collapsed, secrets).slice(0, PAGE_EXCERPT_LENGTH);
+}
+
 async function redactedPageText(page: Page, secrets: readonly string[] = []): Promise<string> {
-  const text = (await page.locator('body').innerText().catch(() => ''))
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 300);
-  return redact(text, secrets);
+  return redactedExcerpt(await page.locator('body').innerText().catch(() => ''), secrets);
 }
 
 async function pollUntil(done: () => Promise<boolean>, timeoutMs: number): Promise<boolean> {

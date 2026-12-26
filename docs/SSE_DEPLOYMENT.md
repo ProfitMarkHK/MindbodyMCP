@@ -212,10 +212,10 @@ const client = new Client({
 await client.connect(transport);
 
 // Use the client
-const result = await client.callTool(
-  'getClasses',
-  { startDate: '2024-01-01', endDate: '2024-01-07' }
-);
+const result = await client.callTool({
+  name: 'getClasses',
+  arguments: { startDate: '2024-01-01', endDate: '2024-01-07' }
+});
 ```
 
 ### Testing SSE Connection

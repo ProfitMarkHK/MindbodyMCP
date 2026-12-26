@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { createHash } from 'node:crypto';
+import { createServer, type AddressInfo } from 'node:net';
 import {
   configNeeds,
   contactLogCreator,
+  contactLogStartDate,
   isProductionSite,
   isAllowedWriteTarget,
   isTestClient,
@@ -12,6 +14,7 @@ import {
   parseArgs,
   pawprint,
   pkceChallenge,
+  runProbe,
   summariseApiBody,
   summariseClaims,
   tokenSiteId,
@@ -19,6 +22,26 @@ import {
 } from '../scripts/oauth-probe.ts';
 
 const BASE_ENV = { MB_OAUTH_CLIENT_ID: 'client-123', MINDBODY_API_KEY: 'key-abc' };
+
+describe('oauth-probe callback listener', () => {
+  const webClient = { ...BASE_ENV, MB_OAUTH_CLIENT_TYPE: 'web', MB_OAUTH_CLIENT_SECRET: 'x' };
+
+  it('refuses the web default of a fragment response, which a browser never sends to the listener', async () => {
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(0, '127.0.0.1', resolve));
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const cfg = { ...loadConfig(webClient), port: (taken.address() as AddressInfo).port };
+      const refusal = await runProbe(cfg, { urlOnly: false }).catch((err: unknown) => err);
+      expect(refusal).toBeInstanceOf(UsageError);
+      expect(String(refusal)).toContain('--url');
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+      taken.close();
+    }
+  });
+});
 
 describe('oauth-probe config', () => {
   it('reads only the given environment and defaults the sandbox site', () => {
@@ -152,6 +175,11 @@ describe('oauth-probe note test guards', () => {
     const out = noteAuthor({ Id: 7, Note: 'private formula', StaffDisplayName: 'A B', StaffFirstName: 'A', StaffLastName: 'B', ClientId: '42' });
     expect(out).toMatchObject({ Id: 7, StaffDisplayName: 'A B', StaffFirstName: 'A', StaffLastName: 'B' });
     expect(JSON.stringify(out)).not.toContain('private formula');
+  });
+
+  it('reads contact logs back from the day before, so a site west of UTC is covered while UTC is already tomorrow', () => {
+    expect(contactLogStartDate(new Date('2026-12-27T01:30:00Z'))).toBe('2026-12-26');
+    expect(contactLogStartDate(new Date('2027-01-01T00:00:00Z'))).toBe('2026-12-31');
   });
 
   it('keeps a contact log\'s creator and drops its text and client', () => {
