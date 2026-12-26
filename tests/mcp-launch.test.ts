@@ -48,9 +48,9 @@ function recordingRunner(results: CommandResult[] = []) {
   };
 }
 
-function context(home: string, overrides: Partial<SatContext> = {}): LaunchContext {
+function context(home: string, overrides: Partial<SatContext> = {}, shellEnv: NodeJS.ProcessEnv = {}): LaunchContext {
   const base: SatContext = { ...defaultSatContext(), platform: "darwin", home, ...overrides };
-  return { ...base, env: { HOME: home } };
+  return { ...base, env: { HOME: home, ...shellEnv } };
 }
 
 function writeRefFile(home: string, profile: "prod" | "sandbox", text: string): string {
@@ -107,7 +107,8 @@ describe("dev-run secret pointers", () => {
         { exitCode: 0, stdout: SAT, stderr: "" },
         { exitCode: 0, stdout: `${SANDBOX_VALUES}MB_OAUTH_CLIENT_ID=from-ref-file\n`, stderr: "" },
       ]);
-      await launch("sandbox", context(home, { runner: devRunner }), { script: "scripts/oauth-probe.ts", args: ["--url"] });
+      const shellEnv = { MB_OAUTH_CLIENT_ID: "from-shell" };
+      await launch("sandbox", context(home, { runner: devRunner }, shellEnv), { script: "scripts/oauth-probe.ts", args: ["--url"] });
       expect(devRunner.calls[2].env?.MB_OAUTH_CLIENT_ID).toBe("from-ref-file");
 
       const serverRunner = recordingRunner([
