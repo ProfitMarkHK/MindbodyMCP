@@ -3,10 +3,12 @@ import type { CommandResult, CommandSpec } from '../scripts/op-sat.ts';
 import {
   claimStaffIdMatch,
   clientAuthentication,
+  keepTokens,
   loadConfig,
   refreshExpiry,
   runProbe,
   runRefreshChecks,
+  tokenLifetimeSeconds,
   type Http,
 } from '../scripts/oauth-probe.ts';
 import { emailFacts, formatClaimComparison, formatEmailFacts, parseUniqueSubscriberClaim, statedLifetimes } from '../scripts/oauth-probe-checks.ts';
@@ -283,6 +285,40 @@ function fakeStore(stored: string) {
   };
   return { store, calls };
 }
+
+describe('tokenLifetimeSeconds', () => {
+  it('reads a stated lifetime and refuses a missing, zero or non-numeric one', () => {
+    expect(tokenLifetimeSeconds({ expires_in: 3600 })).toBe(3600);
+    expect(tokenLifetimeSeconds({ expires_in: '3600' })).toBe(3600);
+    for (const expires_in of [undefined, null, 0, -1, 'soon']) expect(tokenLifetimeSeconds({ expires_in })).toBeUndefined();
+  });
+});
+
+describe('oauth-probe --keep-token', () => {
+  const kept = (calls: CommandSpec[], service: string) => calls.find((c) => c.args[0] === 'store' && c.args.includes(service))?.input;
+  const outcome = (accessExpiresIn: number | undefined) => ({ code: 0, accessToken: ACCESS_1, accessExpiresIn, refreshToken: REFRESH_1, refreshBody: {} });
+
+  it('keeps both tokens with the code exchange lifetime when the refresh stated none', async () => {
+    capture();
+    const { http } = tokenServer({ [REFRESH_0]: { status: 200, body: { access_token: ACCESS_1, refresh_token: REFRESH_1 } } });
+    const refreshed = await runRefreshChecks(WEB_CFG, ACCESS_0, REFRESH_0, http, false);
+    const { store, calls } = fakeStore('');
+    await keepTokens(WEB_CFG, refreshed, STAFF_CLAIMS, 3600, store);
+    expect(kept(calls, 'mindbody-oauth-token')).toContain(ACCESS_1);
+    expect(kept(calls, 'mindbody-oauth-refresh-token')).toContain(REFRESH_1);
+    expectRedacted();
+  });
+
+  it('keeps the refresh token alone when no response stated a lifetime for the access token', async () => {
+    capture();
+    const { store, calls } = fakeStore('');
+    await keepTokens(WEB_CFG, outcome(undefined), STAFF_CLAIMS, undefined, store);
+    expect(kept(calls, 'mindbody-oauth-token')).toBeUndefined();
+    expect(kept(calls, 'mindbody-oauth-refresh-token')).toContain(REFRESH_1);
+    expect(output.join('\n')).toContain('Access token not kept: no response stated its lifetime.');
+    expectRedacted();
+  });
+});
 
 describe('oauth-probe --refresh-stored', () => {
   const kept = {

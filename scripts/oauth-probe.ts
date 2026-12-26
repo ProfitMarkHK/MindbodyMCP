@@ -749,9 +749,14 @@ function describeRefusal(res: FormResult): string {
   return refusesTheToken(res) ? `refused (${code})` : `no verdict (${code}): the server did not judge the token`;
 }
 
+export function tokenLifetimeSeconds(body: Record<string, unknown>): number | undefined {
+  const seconds = Number(body.expires_in);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
+}
+
 function outcomeFrom(res: FormResult & { body: { access_token: string } }, fallbackRefresh: string | undefined): RefreshOutcome {
   const next = isNonEmptyString(res.body.refresh_token) ? res.body.refresh_token : fallbackRefresh;
-  return { code: 0, accessToken: res.body.access_token, accessExpiresIn: Number(res.body.expires_in), refreshToken: next, refreshBody: res.body };
+  return { code: 0, accessToken: res.body.access_token, accessExpiresIn: tokenLifetimeSeconds(res.body), refreshToken: next, refreshBody: res.body };
 }
 
 export async function runRefreshChecks(
@@ -829,6 +834,38 @@ async function exerciseToken(cfg: ProbeConfig, accessToken: string, args: ProbeA
     : runNoteTest(cfg, accessToken, args.noteClientId, label, tokenSite, args.noteAppointmentId, http);
 }
 
+export async function keepTokens(
+  cfg: ProbeConfig,
+  latest: RefreshOutcome & { accessToken: string },
+  accessClaims: Record<string, unknown> | undefined,
+  signInLifetimeSeconds: number | undefined,
+  store: TokenStoreContext
+): Promise<void> {
+  const lifetimeSeconds = latest.accessExpiresIn ?? signInLifetimeSeconds;
+  if (lifetimeSeconds === undefined) console.log('\nAccess token not kept: no response stated its lifetime.');
+  else {
+    const kept = await saveToken(latest.accessToken, cfg.siteId, lifetimeSeconds, store);
+    console.log(`\nKept the access token in the OS secret store for site ${cfg.siteId} until ${kept.expiresAt}; reuse it with --stored.`);
+  }
+  if (!latest.refreshToken) {
+    console.log('No usable refresh token to keep.');
+    return;
+  }
+  const now = new Date();
+  const entry: StoredRefreshToken = {
+    refreshToken: latest.refreshToken,
+    siteId: cfg.siteId,
+    clientId: cfg.clientId,
+    issuedAt: now.toISOString(),
+    signedInAt: now.toISOString(),
+    expiresAt: refreshExpiry(latest.refreshBody, now),
+    userType: routingClaim(accessClaims, 'UserType'),
+    subscriberId: tokenSiteId(accessClaims),
+  };
+  await saveRefreshToken(entry, store);
+  console.log(`Kept the refresh token in the OS secret store for site ${cfg.siteId}; test it again after 24 h with --refresh-stored.`);
+}
+
 async function runStoredRefresh(cfg: ProbeConfig, args: ProbeArgs, store: TokenStoreContext, http: Http): Promise<number> {
   console.log(`=== Mindbody OAuth probe: kept refresh token for site ${cfg.siteId} (Q5) ===`);
   const kept = await loadRefreshToken(cfg.siteId, cfg.clientId, store);
@@ -857,8 +894,8 @@ async function runStoredRefresh(cfg: ProbeConfig, args: ProbeArgs, store: TokenS
     await saveRefreshToken({ ...kept, refreshToken: next, issuedAt: now.toISOString(), expiresAt: refreshExpiry(res.body, now) ?? kept.expiresAt }, store);
     console.log('Kept the rotated refresh token in the OS secret store.');
   }
-  const expiresIn = Number(res.body.expires_in);
-  if (Number.isFinite(expiresIn) && expiresIn > 0) await saveToken(access, cfg.siteId, expiresIn, store);
+  const expiresIn = tokenLifetimeSeconds(res.body);
+  if (expiresIn !== undefined) await saveToken(access, cfg.siteId, expiresIn, store);
   const result = await exerciseToken(cfg, access, args, 'OAuth staff', tokenSiteId(claims) ?? '(none)', http);
   console.log('\nDone. No full token or secret was printed.');
   return result;
@@ -1006,7 +1043,7 @@ export async function runProbe(
   const intro = await tokenRequest(cfg, { token: accessToken }, http, INTROSPECT_URL);
   console.log(`HTTP ${intro.status} | ${intro.status === 200 ? summariseClaims(intro.body) : tokenError(intro.body)}`);
 
-  let latest: RefreshOutcome = { code: 0, accessToken, accessExpiresIn: Number(tokenRes.body.expires_in), refreshToken: isNonEmptyString(refreshToken) ? refreshToken : undefined, refreshBody: tokenRes.body };
+  let latest: RefreshOutcome = { code: 0, accessToken, accessExpiresIn: tokenLifetimeSeconds(tokenRes.body), refreshToken: isNonEmptyString(refreshToken) ? refreshToken : undefined, refreshBody: tokenRes.body };
   if (isNonEmptyString(refreshToken)) {
     latest = await runRefreshChecks(cfg, accessToken, refreshToken, http, !args.noReuse);
     if (latest.code !== 0) return latest.code;
@@ -1019,23 +1056,7 @@ export async function runProbe(
       console.error(`Not kept: the token names site ${site}, not ${cfg.siteId}.`);
       return 1;
     }
-    const kept = await saveToken(currentAccess, cfg.siteId, latest.accessExpiresIn ?? Number(tokenRes.body.expires_in), store);
-    console.log(`\nKept the access token in the OS secret store for site ${cfg.siteId} until ${kept.expiresAt}; reuse it with --stored.`);
-    if (latest.refreshToken) {
-      const now = new Date();
-      const entry: StoredRefreshToken = {
-        refreshToken: latest.refreshToken,
-        siteId: cfg.siteId,
-        clientId: cfg.clientId,
-        issuedAt: now.toISOString(),
-        signedInAt: now.toISOString(),
-        expiresAt: refreshExpiry(latest.refreshBody, now),
-        userType: routingClaim(accessClaims, 'UserType'),
-        subscriberId: tokenSiteId(accessClaims),
-      };
-      await saveRefreshToken(entry, store);
-      console.log(`Kept the refresh token in the OS secret store for site ${cfg.siteId}; test it again after 24 h with --refresh-stored.`);
-    } else console.log('No usable refresh token to keep.');
+    await keepTokens(cfg, { ...latest, accessToken: currentAccess }, accessClaims, tokenLifetimeSeconds(tokenRes.body), store);
   }
 
   const result = await exerciseToken(cfg, currentAccess, args, 'OAuth staff', site, http);
