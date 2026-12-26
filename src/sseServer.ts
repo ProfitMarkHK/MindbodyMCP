@@ -132,11 +132,7 @@ export function createSseRequestHandler(options: SseRequestHandlerOptions): SseR
 
     stageStreamHeadersForSdkWriteHead(res);
 
-    const transport = new SSEServerTransport(SSE_PATH, res, {
-      enableDnsRebindingProtection: dnsRebinding.enableDnsRebindingProtection,
-      allowedHosts: dnsRebinding.allowedHosts,
-      allowedOrigins: dnsRebinding.allowedOrigins,
-    });
+    const transport = new SSEServerTransport(SSE_PATH, res);
     const server = createMcpServer();
     const { sessionId } = transport;
 

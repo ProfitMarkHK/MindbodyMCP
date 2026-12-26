@@ -184,7 +184,7 @@ async function startInProcess(token: string | undefined): Promise<InProcessServe
   const handler = createSseRequestHandler({
     createMcpServer,
     authToken: token,
-    dnsRebinding: resolveDnsRebindingSettings(port, {}),
+    dnsRebinding: resolveDnsRebindingSettings(port, { MCP_ALLOWED_ORIGINS: 'https://app.example' }),
     corsOrigin: '*',
     serverName: 'routing-stub',
     serverVersion: '0.0.0',
@@ -309,12 +309,15 @@ for (const token of [PER_RUN_RANDOM_TOKEN, undefined]) {
       expect(res.status).toBe(404);
     });
 
-    it('a POST failing the DNS-rebinding Host check answers 403 and is not dispatched', async () => {
+    it.each([
+      ['Host', 'evil.example'],
+      ['Origin', 'https://evil.example'],
+    ])('a POST failing the DNS-rebinding %s check answers 403 and is not dispatched', async (header, value) => {
       const stream = await openRawStream(server.port, auth);
       try {
         const before = server.toolCalls();
         const res = await post(server.port, `/sse?sessionId=${stream.sessionId}`, {
-          headers: { ...auth, Host: 'evil.example' },
+          headers: { ...auth, [header]: value },
           body: { jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'echo', arguments: { text: 'x' } } },
         });
         expect(res.status).toBe(403);
