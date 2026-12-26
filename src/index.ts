@@ -1428,9 +1428,9 @@ const clientToolHandlers: Record<string, ToolHandler> = {
     const addResult = await addContactLogTool(
       args.clientId as string,
       args.contactMethod as string,
-      typeof args.text === 'string' ? args.text : undefined,
-      typeof args.isComplete === 'boolean' ? args.isComplete : undefined,
-      typeof args.test === 'boolean' ? args.test : undefined
+      args.text as string | undefined,
+      args.isComplete as boolean | undefined,
+      args.test as boolean | undefined
     );
     return jsonResult(addResult);
   },

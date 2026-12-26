@@ -187,7 +187,7 @@ The endpoint's own defaults are `StartDate` = the current date and `EndDate` = t
 **Parameters:**
 - `clientId` (required): Client ID. An empty or blank id is refused before any request.
 
-**Returns:** `{ contactLogs: [{ id, text, contactMethod, contactName, createdDateTime, followupByDate, createdBy }], totalContactLogs }`. `createdBy` is `{ id, name }` from each log's `CreatedBy`, the staff member who created the log: `id` is the staff ID and `name` is `Name`, else `DisplayName`, else `FirstName LastName`. `createdBy` is `undefined` when the log has no `CreatedBy` (a system-generated log or a dry run's echo). `createdDateTime` and `followupByDate` are the site-local strings Mindbody returns, unchanged. The endpoint's `staffIds`, `typeIds`, `subtypeIds` and `showSystemGenerated` filters are not exposed.
+**Returns:** `{ contactLogs: [{ id, text, contactMethod, contactName, createdDateTime, followupByDate, createdBy }], totalContactLogs }`. `createdBy` is `{ id, name }` from each log's `CreatedBy`, the staff member who created the log: `id` is the staff ID and `name` is `Name`, else `DisplayName`, else `FirstName LastName`. `createdBy` is `undefined` when the log has no `CreatedBy` (a system-generated log or a dry run's echo). `createdDateTime` and `followupByDate` are the site-local strings Mindbody returns, unchanged. `AssignedTo`, `Comments` and `Types` are not mapped. The endpoint's `staffIds`, `typeIds`, `subtypeIds` and `showSystemGenerated` filters are not exposed.
 
 ### `addContactLog`
 Add one contact log to one client (`POST /client/addcontactlog`). Write tool: hidden from `tools/list` and refused on `tools/call` in read-only mode, before any request.
