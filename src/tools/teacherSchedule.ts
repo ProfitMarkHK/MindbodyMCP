@@ -7,6 +7,7 @@ import {
   TeacherSchedule,
 } from '../types/mindbody.js';
 import {
+  explicitDateRange,
   getWeekFromDate,
   getDayOfWeek,
   getDurationInMinutes,
@@ -66,8 +67,9 @@ export async function getTeacherScheduleTool(
     throw new Error(`Teacher "${teacherName}" not found. Please check the spelling and try again.`);
   }
 
-  const start = startDate || siteDateString(new Date(), await resolveReadTimeZone(client, cCache));
-  const dateRange = { start, end: endDate || getWeekFromDate(start).end };
+  const dateRange =
+    explicitDateRange(startDate, endDate) ??
+    getWeekFromDate(siteDateString(new Date(), await resolveReadTimeZone(client, cCache)));
 
   const cacheKey = `classes:${teacher.Id}:${dateRange.start}:${dateRange.end}`;
   let classes = cCache.get<Class[]>(cacheKey);

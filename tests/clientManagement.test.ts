@@ -494,6 +494,12 @@ describe("getClientAccountBalancesTool (C-17)", () => {
     expect(result.creditCard).toBeUndefined();
   });
 
+  it("B136: fails with client not found instead of a zero balance when no client comes back", async () => {
+    await expect(getClientAccountBalancesTool("c-404", makeClient({ Clients: [] }))).rejects.toThrow(
+      "Client c-404 not found: Mindbody returned no account balance for this id."
+    );
+  });
+
   it("sends a spec-valid query, and a bogus one is rejected", async () => {
     const bad = makeClient(balancesFixture);
     await expect(
@@ -672,6 +678,30 @@ describe("addClientArrivalTool (C-24)", () => {
     const [post] = recorder.posts;
     expect(post.url).toBe("/client/addarrival");
     expect(post.body).toEqual({ ClientId: "c-9", LocationId: 1 });
+  });
+
+  it("B131: reports a failure when Mindbody answers that no arrival was added", async () => {
+    const recorder = new PostBodyRecordingClient({ ArrivalAdded: false });
+
+    expect(await addClientArrivalTool("c-9", 1, recorder)).toEqual({
+      success: false,
+      arrivalAdded: false,
+      message: "Mindbody added no arrival. The client was not checked in.",
+    });
+    expect(recorder.posts).toHaveLength(1);
+  });
+
+  it("B131: reports an unknown outcome when Mindbody does not say whether the arrival was added", async () => {
+    for (const reply of [{}, { ArrivalAdded: null }, null, { ArrivalAdded: "false" }, { ArrivalAdded: "true" }, { ArrivalAdded: 1 }]) {
+      const recorder = new PostBodyRecordingClient(reply);
+      const result = await addClientArrivalTool("c-9", 1, recorder);
+
+      expect(result.success).toBe(false);
+      expect("arrivalAdded" in result).toBe(false);
+      expect(result.message).toContain("the outcome is unknown");
+      expect(result.message).toContain("before retrying");
+      expect(recorder.posts).toHaveLength(1);
+    }
   });
 });
 

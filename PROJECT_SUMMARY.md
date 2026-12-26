@@ -26,8 +26,7 @@ mindbody-mcp/
 ├── examples/               # Usage examples
 │   └── README.md          # Example queries and patterns
 ├── tests/                  # Test files
-│   ├── test-tool.ts       # Tool testing script
-│   └── benchmark.ts       # Performance benchmark
+│   └── test-tool.ts       # Tool testing script
 ├── .env.example           # Template; placeholders only, no values
 ├── .gitignore            # Git ignore rules
 ├── bunfig.toml          # Bun configuration
@@ -80,9 +79,6 @@ op run -- bun run test:tool
 
 # Run the server
 bun run dev
-
-# Benchmark performance
-bun run benchmark
 ```
 
 ## 📝 GitHub Repository Checklist
@@ -105,7 +101,6 @@ bun run benchmark
 ✅ **Developer Tools**
 - Environment example file
 - Test scripts
-- Performance benchmarks
 - Runtime switcher
 - Clear folder structure
 

@@ -74,6 +74,12 @@ describe("MindbodyApiClient.request — GET retry is unchanged", () => {
     expect(state.hits).toBe(4);
   });
 
+  it("follows a redirect", async () => {
+    const { state, url } = httpServer((hit) => (hit === 1 ? new Response(null, { status: 302, headers: { Location: "/moved" } }) : json(200, { ok: hit })));
+    expect(await client(url).get("/x")).toEqual({ ok: 2 });
+    expect(state.hits).toBe(2);
+  });
+
   it("does not retry a 4xx", async () => {
     const { state, url } = httpServer(() => json(404, { Error: { Message: "nope", Code: "NotFound" } }));
     await expect(client(url).get("/x")).rejects.toThrow("Mindbody API Error: nope (Code: NotFound)");
@@ -125,6 +131,52 @@ describe("MindbodyApiClient.request — a POST is replayed only once and only af
   });
 });
 
+describe("MindbodyApiClient.request - a DELETE is a write: never replayed after a 5xx, replayed once after a 401", () => {
+  it("does not replay a DELETE the server applied before it returned 500", async () => {
+    const { state, url } = httpServer(() =>
+      json(500, { Error: { Message: "boom after delete", Code: "ServerError" } })
+    );
+    const error = await client(url)
+      .delete("/client/deletecontactlog", { params: { ClientId: "c-1", ContactLogId: 7 } })
+      .catch((e: Error) => e);
+    expect(state.hits).toBe(1);
+    expect((error as Error).message).toMatch(
+      /^Mindbody API Error: boom after delete \(Code: ServerError\)\. The DELETE \/client\/deletecontactlog was NOT retried/
+    );
+  });
+
+  it("re-authenticates and replays a DELETE once on a 401 (nothing was applied)", async () => {
+    const { state, url } = httpServer((hit) => (hit === 1 ? json(401, {}) : json(200, {})));
+    expect(await client(url).delete("/client/deletecontactlog", { params: { ClientId: "c-1", ContactLogId: 7 } })).toEqual({});
+    expect(state.hits).toBe(2);
+  });
+
+  it("accepts the documented empty 200 for a contact log deletion", async () => {
+    const { state, url } = httpServer(() => new Response(null, { status: 200 }));
+    expect(await client(url).delete("/client/deletecontactlog")).toBeUndefined();
+    expect(state.hits).toBe(1);
+  });
+
+  it("sends the query parameters: ClientId and ContactLogId", async () => {
+    let seenUrl = "";
+    const server = Bun.serve({
+      port: 0,
+      fetch: (req) => {
+        seenUrl = req.url;
+        return json(200, {});
+      },
+    });
+    servers.push(server);
+    await client(`http://127.0.0.1:${server.port}`).delete("/client/deletecontactlog", {
+      params: { ClientId: "c-1", ContactLogId: 7 },
+    });
+    const parsed = new URL(seenUrl);
+    expect(parsed.pathname).toBe("/client/deletecontactlog");
+    expect(parsed.searchParams.get("ClientId")).toBe("c-1");
+    expect(parsed.searchParams.get("ContactLogId")).toBe("7");
+  });
+});
+
 describe("nextStep — one policy decides reauth and backoff", () => {
   const fresh = { reauthUsed: false, backoffs: 0 };
   const rows: Array<[RequestFailure, { reauthUsed: boolean; backoffs: number }, string, RetryStep]> = [
@@ -137,6 +189,7 @@ describe("nextStep — one policy decides reauth and backoff", () => {
     ["transient", fresh, "OPTIONS", "backoff"],
     ["transient", { reauthUsed: false, backoffs: MAX_BACKOFFS }, "GET", "fail"],
     ["transient", fresh, "POST", "fail-unreconciled"],
+    ["transient", fresh, "DELETE", "fail-unreconciled"],
     ["transient", { reauthUsed: true, backoffs: 0 }, "PUT", "fail-unreconciled"],
     ["final", fresh, "GET", "fail"],
     ["final", fresh, "POST", "fail"],

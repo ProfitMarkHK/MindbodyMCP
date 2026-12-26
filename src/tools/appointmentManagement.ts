@@ -155,6 +155,15 @@ function dryRunOptionRefusal(test?: boolean, sendEmail?: boolean, applyPayment?:
   return null;
 }
 
+function hasAppointmentDetails(appointment: any): boolean {
+  return Number.isInteger(appointment?.Id) && appointment.Id > 0;
+}
+
+const BOOKED_WITHOUT_DETAILS_MESSAGE =
+  'Mindbody accepted the booking request but sent no appointment details. ' +
+  'Do not repeat the booking yet: that could book the client twice. ' +
+  'First look the appointment up with getStaffAppointments, using the clientId and the booking date as startDate and endDate.';
+
 function bookedAppointmentSummary(appointment: any): {
   id: number;
   status: string;
@@ -174,6 +183,22 @@ function bookedAppointmentSummary(appointment: any): {
     staffName: appointmentStaffName(appointment.Staff),
     sessionTypeId: appointment.SessionTypeId,
     locationId: appointment.LocationId,
+  };
+}
+
+function bookingResult(response: any): {
+  success: true;
+  appointment?: ReturnType<typeof bookedAppointmentSummary>;
+  message: string;
+} {
+  const appointment = response?.Appointment;
+  if (!hasAppointmentDetails(appointment)) {
+    return { success: true, message: BOOKED_WITHOUT_DETAILS_MESSAGE };
+  }
+  return {
+    success: true,
+    appointment: bookedAppointmentSummary(appointment),
+    message: response.Message || 'Appointment booked successfully',
   };
 }
 
@@ -231,11 +256,7 @@ export async function addAppointmentTool(
       };
     }
 
-    return {
-      success: true,
-      appointment: bookedAppointmentSummary(response.Appointment),
-      message: response.Message || 'Appointment booked successfully',
-    };
+    return bookingResult(response);
   } catch (error: unknown) {
     return {
       success: false,
@@ -472,6 +493,25 @@ function updatedAppointmentSummary(appointment: any): NonNullable<UpdateAppointm
   };
 }
 
+const UPDATED_WITHOUT_DETAILS_MESSAGE =
+  'Mindbody accepted the update request but sent no appointment details. ' +
+  'Do not repeat the update yet: it may already be applied. ' +
+  'First look the appointment up with getStaffAppointments, using the clientId, the appointmentId in appointmentIds, ' +
+  'and a startDate and endDate that cover its date before and after the update.';
+
+function updateResult(response: any): UpdateAppointmentResult {
+  const appointment = response?.Appointment;
+  if (!hasAppointmentDetails(appointment)) {
+    return { success: true, rejected: [], message: UPDATED_WITHOUT_DETAILS_MESSAGE };
+  }
+  return {
+    success: true,
+    appointment: updatedAppointmentSummary(appointment),
+    rejected: [],
+    message: 'Appointment updated successfully',
+  };
+}
+
 export async function updateAppointmentTool(
   clientId: string,
   appointmentId: number,
@@ -531,12 +571,7 @@ export async function updateAppointmentTool(
       };
     }
 
-    return {
-      success: true,
-      appointment: updatedAppointmentSummary(response.Appointment),
-      rejected: [],
-      message: 'Appointment updated successfully',
-    };
+    return updateResult(response);
   } catch (error: unknown) {
     return {
       success: false,

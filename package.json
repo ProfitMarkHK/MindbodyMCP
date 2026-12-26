@@ -71,8 +71,6 @@
     "test": "bun test ./tests --parallel=8 --timeout 30000",
     "check": "bun scripts/check.ts",
     "test:tool": "bun run tests/test-tool.ts",
-    "test:sse": "bun run tests/test-sse-client.ts",
-    "benchmark": "bun run tests/benchmark.ts",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings src tests scripts",
     "node:build": "tsc",

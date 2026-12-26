@@ -2,6 +2,22 @@ import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/clie
 import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
 import { errorMessage } from '../utils/errors.js';
 
+interface PaymentProcessingFailure {
+  type: string;
+  message: string;
+  authenticationRedirectUrl?: string;
+}
+
+function paymentFailureMessage(clientContractId: number | null, failures: PaymentProcessingFailure[]): string {
+  const created =
+    clientContractId === null ? 'Mindbody returned no contract id' : `Mindbody returned ClientContract ${clientContractId}`;
+  const reasons = failures.map((failure) => failure.message || failure.type).join('; ');
+  return (
+    `DO NOT RETRY YET: the contract may already exist (${created}). Payment processing failed: ${reasons}. ` +
+    'Check getClientContracts for this client before purchasing again, or the client may be sold the contract twice.'
+  );
+}
+
 export async function purchaseContractTool(
   clientId: string,
   contractId: number,
@@ -19,7 +35,7 @@ export async function purchaseContractTool(
   contractId?: number;
   locationId?: number;
   totals?: { subTotal: number; discount: number; tax: number; total: number };
-  paymentProcessingFailures?: Array<{ type: string; message: string; authenticationRedirectUrl?: string }>;
+  paymentProcessingFailures?: PaymentProcessingFailure[];
   message: string;
 }> {
   const flagRefusal = nonBooleanFlagRefusal({ useAccountCredit });
@@ -37,9 +53,19 @@ export async function purchaseContractTool(
       UseAccountCredit: useAccountCredit,
     });
 
+    const clientContractId: number | null = response.ClientContractId ?? null;
+    const paymentProcessingFailures: PaymentProcessingFailure[] | undefined = response.PaymentProcessingFailures?.map(
+      (failure: any) => ({
+        type: failure.Type,
+        message: failure.Message,
+        authenticationRedirectUrl: failure.AuthenticationRedirectUrl,
+      })
+    );
+    const paymentFailed = paymentProcessingFailures?.length > 0;
+
     return {
-      success: true,
-      clientContractId: response.ClientContractId ?? null,
+      success: !paymentFailed,
+      clientContractId,
       clientId: response.ClientId,
       contractId: response.ContractId,
       locationId: response.LocationId,
@@ -51,12 +77,10 @@ export async function purchaseContractTool(
             total: response.Totals.Total,
           }
         : undefined,
-      paymentProcessingFailures: response.PaymentProcessingFailures?.map((failure: any) => ({
-        type: failure.Type,
-        message: failure.Message,
-        authenticationRedirectUrl: failure.AuthenticationRedirectUrl,
-      })),
-      message: 'Contract purchased successfully',
+      paymentProcessingFailures,
+      message: paymentFailed
+        ? paymentFailureMessage(clientContractId, paymentProcessingFailures)
+        : 'Contract purchased successfully',
     };
   } catch (error: unknown) {
     return {

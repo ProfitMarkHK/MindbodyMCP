@@ -1,5 +1,6 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
+import { explicitDateRange } from './dates.js';
 import { errorMessage } from './errors.js';
 import { SITE_RESTRICT_ENV } from './siteEnv.js';
 
@@ -239,9 +240,7 @@ export async function withDefaultDates(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
 ): Promise<{ start: string; end: string }> {
-  if (startDate && endDate) return { start: startDate, end: endDate };
-  const defaults = await defaultDateRange(days, client, cache);
-  return { start: startDate || defaults.start, end: endDate || defaults.end };
+  return explicitDateRange(startDate, endDate) ?? (await defaultDateRange(days, client, cache));
 }
 
 interface WallTime {
