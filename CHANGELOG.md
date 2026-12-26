@@ -166,6 +166,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dead code with no caller: unused request and response types, date helpers, the unused general cache, two unread error marker fields, an unused constant, the `rimraf` dev dependency, the root `.npmignore`, `docs/swagger-ui.html` and `tests/test-bun-compat.ts`. No tool changes behaviour.
 - `bun run test:sse` and its script `tests/test-sse-client.ts`. The automated tests `tests/sse-routing.test.ts` and `tests/sse-auth.test.ts` cover the SSE transport, against the real server too.
 - `bun run benchmark` and its script `tests/benchmark.ts`. It never loaded the server, so it did not measure its startup, and it could not compare Bun with Node.js.
+- The special error for `--save` and `--no-load` in `scripts/live-e2e.sh`. Both are still refused with exit `2`, now with the same message as any unknown option; the usage text printed with it says they are gone.
 
 ### Security
 - The SSE transport authenticates inbound clients with `MCP_AUTH_TOKEN` (constant-time compare). Every request except `GET /health` and `OPTIONS` without the token gets `401`, before a session is created and before the DNS-rebinding check. Previously anyone who could reach the port could open sessions with the server's Mindbody credentials (#40).

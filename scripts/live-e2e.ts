@@ -174,9 +174,6 @@ export function livePlan(
 export function parseArgs(argv: string[]): boolean {
   let help = false;
   for (const arg of argv) {
-    if (arg === "--save" || arg === "--no-load") {
-      throw new UsageError(`unknown option: ${arg} (saved credential files were removed; see issue #95)`);
-    }
     if (arg === "-h" || arg === "--help") {
       help = true;
       continue;
