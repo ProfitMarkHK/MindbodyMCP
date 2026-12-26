@@ -143,7 +143,8 @@ Mindbody token stays on the volume until it is removed. Two steps, in this order
    token or refresh token. The email form removes that person's record, or just
    their entry when they share one staff login with someone else, and prints
    whether a record was removed. An email with no record prints
-   `no record found …` and exits 0. The script reads `MINDBODY_TOKEN_STORE_DIR`
+   `no record found …` and exits 0. A record file that cannot be deleted exits
+   non-zero and names the error: that person is still signed in. The script reads `MINDBODY_TOKEN_STORE_DIR`
    and `MINDBODY_TOKEN_STORE_KEY` from the service environment exactly as the
    server does; a wrong key exits non-zero without changing any file.
 

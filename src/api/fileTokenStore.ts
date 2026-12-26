@@ -134,7 +134,7 @@ function fileErrorCode(error: unknown): string {
 }
 
 export class TokenFileError extends Error {
-  constructor(path: string, failed: 'read', error: unknown) {
+  constructor(path: string, failed: 'read' | 'deleted', error: unknown) {
     super(
       `The token store entry ${basename(path)} could not be ${failed} (${fileErrorCode(error)}); it was kept, and any sign-in in it still stands`
     );
@@ -147,6 +147,14 @@ function removeFile(file: string): void {
     fs.unlinkSync(file);
   } catch {
     return;
+  }
+}
+
+function deleteRecordFile(file: string): void {
+  try {
+    fs.unlinkSync(file);
+  } catch (error) {
+    if (fileErrorCode(error) !== 'ENOENT') throw new TokenFileError(file, 'deleted', error);
   }
 }
 
@@ -370,6 +378,15 @@ export class EncryptedFileTokenStore implements TokenStore {
 
   private remove(file: string): void {
     removeFile(file);
+    this.forget(file);
+  }
+
+  private signOutEveryCaller(file: string): void {
+    deleteRecordFile(file);
+    this.forget(file);
+  }
+
+  private forget(file: string): void {
     for (const [caller, indexed] of this.byCaller) {
       if (indexed === file) this.byCaller.delete(caller);
     }
@@ -379,12 +396,12 @@ export class EncryptedFileTokenStore implements TokenStore {
     this.byCaller.delete(caller);
     const record = this.readRecord(file);
     if (!record) {
-      this.remove(file);
+      this.signOutEveryCaller(file);
       return;
     }
     const callers = record.callers.filter((entry) => entry !== caller);
     if (callers.length === 0) {
-      this.remove(file);
+      this.signOutEveryCaller(file);
       return;
     }
     this.writeRecord(file, { ...storedTokenOf(record), callers });
@@ -461,7 +478,7 @@ export function removeStoredCaller(settings: FileTokenStoreSettings, caller: str
     if (!record.callers.includes(caller)) continue;
     removed += 1;
     const callers = record.callers.filter((entry) => entry !== caller);
-    if (callers.length === 0) removeFile(file);
+    if (callers.length === 0) deleteRecordFile(file);
     else writeRecordFile(file, { ...storedTokenOf(record), callers }, settings.key);
   }
   return removed;

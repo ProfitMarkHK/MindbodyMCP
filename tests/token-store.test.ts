@@ -382,6 +382,26 @@ describe('encrypted file token store', () => {
     });
   });
 
+  it('B097: a sign-out whose file cannot be deleted fails, and works once the file is released', () => {
+    const directory = tempDirectory();
+    const store = new EncryptedFileTokenStore(settingsFor(directory));
+    store.set(CALLER, storedToken('alice-access'));
+
+    const locked = spyOn(fs, 'unlinkSync').mockImplementation(() => {
+      throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    });
+    try {
+      expect(() => store.delete(CALLER)).toThrow('could not be deleted (EBUSY)');
+    } finally {
+      locked.mockRestore();
+    }
+
+    expect(tokenFiles(directory)).toHaveLength(1);
+    expect(store.delete(CALLER)).toBe(true);
+    expect(tokenFiles(directory)).toEqual([]);
+    expect(store.get(CALLER)).toBeUndefined();
+  });
+
   it('ignores a record for another site without removing it', () => {
     const directory = tempDirectory();
     const key = newKey();
