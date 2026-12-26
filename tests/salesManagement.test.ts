@@ -23,6 +23,23 @@ function makeClient(fixture: unknown) {
   return new SpecValidatingClient(spec, fixture);
 }
 
+class QueryRecordingClient extends SpecValidatingClient {
+  readonly queries: Array<{ url: string; params: Record<string, unknown> }> = [];
+
+  async get<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
+    this.queries.push({ url, params: config?.params ?? {} });
+    return super.get<T>(url, config);
+  }
+
+  expectEveryPageToSend(url: string, filters: Record<string, unknown>): void {
+    expect(this.queries.length).toBeGreaterThan(0);
+    for (const query of this.queries) {
+      const { Limit: _limit, Offset: _offset, ...sent } = query.params;
+      expect({ url: query.url, sent }).toEqual({ url, sent: filters });
+    }
+  }
+}
+
 class PostBodyRecordingClient implements IMindbodyClient {
   bodies: Array<{ url: string; data: any }> = [];
 
@@ -116,10 +133,10 @@ describe("getServicesTool (C-19)", () => {
   });
 
   it("D-7: sends the documented plural SessionTypeIds, which the spec-validating client accepts", async () => {
-    const result = await getServicesTool(
-      undefined, [23], 1, undefined, false, makeClient(specShapedServiceFixture)
-    );
+    const client = new QueryRecordingClient(spec, specShapedServiceFixture);
+    const result = await getServicesTool([9], [23], 1, 501, true, client);
     expect(result.services).toHaveLength(1);
+    client.expectEveryPageToSend("/sale/services", { ProgramIds: [9], SessionTypeIds: [23], LocationId: 1, ClassId: 501, HideRelatedPrograms: true });
   });
 });
 
@@ -170,6 +187,14 @@ describe("getPackagesTool (C-20)", () => {
     const pkg = result.packages[0];
     expect(pkg.classCount).toBe(8);
     expect(pkg.price).toBe(150);
+  });
+
+  it("B196: sums classCount and price over every included service", async () => {
+    const [bundle] = specShapedPackageFixture.Packages;
+    const twoServices = { ...bundle, Services: [...bundle.Services, { Id: "1404", Name: "10 Class Pack", Count: 10, Price: 50, OnlinePrice: 45 }] };
+    const result = await getPackagesTool(1, undefined, undefined, makeClient({ Packages: [twoServices] }));
+    expect(result.packages[0].classCount).toBe(18);
+    expect(result.packages[0].price).toBe(200);
   });
 
   it("leaves classCount and price undefined when Services[] is empty", async () => {
@@ -257,11 +282,11 @@ describe("getProductsTool (C-21)", () => {
     expect(product.taxIncludedAmount, "the spec's TaxIncluded is the tax amount, not a flag").toBe(0);
   });
 
-  it("accepts numeric categoryIds and subCategoryIds (integer arrays in the spec)", async () => {
-    const result = await getProductsTool(
-      undefined, undefined, [32], [4], undefined, makeClient(specShapedProductFixture)
-    );
+  it("B005: sends every product filter, with numeric categoryIds and subCategoryIds (integer arrays in the spec)", async () => {
+    const client = new QueryRecordingClient(spec, specShapedProductFixture);
+    const result = await getProductsTool([9001], "mat", [32], [4], true, client);
     expect(result.products).toHaveLength(1);
+    client.expectEveryPageToSend("/sale/products", { ProductIds: [9001], SearchText: "mat", CategoryIds: [32], SubCategoryIds: [4], SellOnline: true });
   });
 });
 
@@ -617,9 +642,11 @@ describe("getContractsTool (C-24)", () => {
     ).rejects.toThrow('Missing required query parameter "request.locationId"');
   });
 
-  it("accepts contractIds and soldOnline alongside locationId", async () => {
-    const result = await getContractsTool(1, [5, 6], true, makeClient(specShapedContractFixture));
+  it("B005: sends contractIds and soldOnline alongside locationId", async () => {
+    const client = new QueryRecordingClient(spec, specShapedContractFixture);
+    const result = await getContractsTool(1, [5, 6], true, client);
     expect(result.contracts).toHaveLength(2);
+    client.expectEveryPageToSend("/sale/contracts", { LocationId: 1, ContractIds: [5, 6], SoldOnline: true });
   });
 });
 
