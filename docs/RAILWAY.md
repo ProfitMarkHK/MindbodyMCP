@@ -183,8 +183,8 @@ Cloudflare does the Google Workspace sign-in and the MCP OAuth flow; the server 
 3. Create a self-hosted Access application for that hostname. Policy: allow emails
    ending in `@yourdomain`. Enable **Managed OAuth** under Advanced settings, so
    MCP clients get a standard OAuth flow instead of a browser redirect. A
-   remote server needs an Access JWT that carries an email, so it refuses Access
-   service tokens and other headless callers with a 403.
+   remote server needs an Access JWT that carries an email: it answers `403` to an
+   otherwise valid JWT with no email, which includes service-token JWTs.
 4. Copy the application's AUD tag. Set on Railway:
    `CF_ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com`, `CF_ACCESS_AUD=<tag>`,
    `MCP_ALLOWED_HOSTS=<your hostname>`.

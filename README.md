@@ -384,8 +384,8 @@ For managed hosting, `--transport http` serves the SDK's stateless Streamable HT
 MCP_ALLOW_UNAUTHENTICATED=true bun run src/index.ts --transport http
 
 # Local, checks a Cloudflare Access JWT; Mindbody credentials (production) come from 1Password.
-# Exits at startup unless MCP_HOST is loopback and both CF_ACCESS_* variables are set
-MCP_HOST=127.0.0.1 CF_ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com CF_ACCESS_AUD=<tag> bun run dev:http
+# For local HTTP with Cloudflare Access, bind to loopback and set both Access variables.
+MCP_HOST=127.0.0.1 CF_ACCESS_TEAM_DOMAIN='<team>.cloudflareaccess.com' CF_ACCESS_AUD='<tag>' bun run dev:http
 ```
 
 Deploying to Railway — including the cost model, the Access setup and the parts that were not verified — is documented in [docs/RAILWAY.md](docs/RAILWAY.md).
