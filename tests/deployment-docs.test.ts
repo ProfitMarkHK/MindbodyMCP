@@ -57,3 +57,24 @@ describe('B019: an SSE endpoint the deployment files name is one the server answ
     for (const path of paths) expect(await get(path), path).toBe(200);
   });
 });
+
+describe('B017: the proxies in front of the server leave CORS to it', () => {
+  const directives = (file: string): string => read(file).replace(/#.*$/gm, '');
+
+  it('nginx neither adds nor hides an Access-Control header', () => {
+    expect(directives('deploy/nginx.conf').match(/^.*Access-Control-.*$/gim) ?? []).toEqual([]);
+  });
+
+  it('nginx does not answer OPTIONS itself', () => {
+    expect(directives('deploy/nginx.conf').match(/^.*(?:\$request_method|\bOPTIONS\b).*$/gm) ?? []).toEqual([]);
+  });
+
+  it('nginx still proxies /sse to the server', () => {
+    expect(directives('deploy/nginx.conf')).toMatch(/location \/sse \{[^}]*proxy_pass http:\/\/mindbody_mcp_sse\/sse;/);
+  });
+
+  it('the Kubernetes ingress sets no CORS annotation', () => {
+    const ingressCors = /^.*(?:ingress\.kubernetes\.io\/[\w-]*cors|Access-Control-).*$/gim;
+    expect(directives('deploy/k8s-deployment.yaml').match(ingressCors) ?? []).toEqual([]);
+  });
+});
