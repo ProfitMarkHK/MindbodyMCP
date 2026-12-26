@@ -94,6 +94,36 @@ function freeLoopbackPort(): Promise<number> {
 const answersHealth = (port: number): Promise<boolean> =>
   fetch(`http://127.0.0.1:${port}/health`).then((reply) => reply.ok, () => false);
 
+describe.skipIf(process.platform !== "win32")("mcp-sidecar.ps1 -Profile", () => {
+  it("passes the launcher its lower-case profile name whatever case was typed", async () => {
+    const home = mkdtempSync(join(tmpdir(), "sidecar-profile-"));
+    try {
+      const refs = join(home, "refs.env");
+      const argsSeenByBun = join(home, "bun-args.txt");
+      writeFileSync(refs, "");
+      writeFileSync(join(home, "op.cmd"), "@exit /b 0\r\n");
+      writeFileSync(join(home, "bun.cmd"), `@echo %* > "${argsSeenByBun}"\r\n`);
+      const inheritedPath = Object.entries(process.env).find(([name]) => name.toLowerCase() === "path")?.[1] ?? "";
+      const env: Record<string, string | undefined> = Object.fromEntries(
+        Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "path")
+      );
+      Object.assign(env, { PATH: `${home}${delimiter}${inheritedPath}`, LOCALAPPDATA: home, MINDBODY_OP_REF_FILE: refs });
+      const port = String(await freeLoopbackPort());
+      const result = Bun.spawnSync(["pwsh", "-NoProfile", "-File", POWERSHELL_SIDECAR, "-Profile", "SandBox", "-Port", port], {
+        env,
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: CALL_LIMIT_MS,
+      });
+      expect(result.exitCode, `${result.stdout}${result.stderr}`).toBe(0);
+      expect(readFileSync(argsSeenByBun, "utf8")).toContain(`mcp-launch.ts sandbox --transport http --port ${port}`);
+      expect(`${result.stdout}`).toContain(`-Profile sandbox -Port ${port} -Stop`);
+    } finally {
+      rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  }, CALL_LIMIT_MS);
+});
+
 describe.skipIf(process.platform !== "win32")("mcp-sidecar.ps1 -Background", () => {
   it("returns to a caller that pipes its output while the server keeps running, and -Stop ends that server", async () => {
     const home = mkdtempSync(join(tmpdir(), "sidecar home-"));
