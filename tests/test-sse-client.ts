@@ -192,10 +192,9 @@ async function testCallTool(): Promise<TestResult> {
     
     if (response.content && response.content.length > 0) {
       const result = JSON.parse(response.content[0].text);
+      if (!result.site) throw new Error(result.error ?? 'getSites answered without a site');
       logSuccess(`Tool call successful: Retrieved site info`);
-      if (result.Site) {
-        logInfo(`Site ID: ${result.Site.Id}, Name: ${result.Site.Name}`);
-      }
+      logInfo(`Site ID: ${result.site.id}, Name: ${result.site.name}`);
     } else {
       throw new Error('Empty response from tool');
     }

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { buildStubEnv, MindbodyStub } from './support/mindbody-stub.js';
+import { buildStubEnv, MindbodyStub, STUB_FIXTURES } from './support/mindbody-stub.js';
 
 setDefaultTimeout(60_000);
 
@@ -66,7 +66,16 @@ describe('test:sse against a healthy server', () => {
   it('passes every check, including the getSites tool call', async () => {
     const { code, output } = await withSseServer((sseUrl) => runScript(SSE_SMOKE_SCRIPT, { SSE_URL: sseUrl }));
     expect(output).toContain('✓ PASS Call Tool (getSites)');
+    expect(output).toContain(`Site ID: ${STUB_FIXTURES.site.Id}, Name: ${STUB_FIXTURES.site.Name}`);
     expect(output).toContain('Failed: 0');
     expect(code).toBe(0);
+  });
+
+  it('fails the tool check when getSites answers with an error instead of a site', async () => {
+    stub.sites = [];
+    const { code, output } = await withSseServer((sseUrl) => runScript(SSE_SMOKE_SCRIPT, { SSE_URL: sseUrl }));
+    expect(output).toContain('✗ FAIL Call Tool (getSites)');
+    expect(output).toContain('Failed: 1');
+    expect(code).toBe(1);
   });
 });
