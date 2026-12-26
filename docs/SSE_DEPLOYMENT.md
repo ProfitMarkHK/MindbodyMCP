@@ -13,11 +13,11 @@ The Mindbody MCP Server supports two transport mechanisms:
 The SSE transport runs every tool with the server's own Mindbody credentials, so it authenticates inbound clients with a shared bearer token, `MCP_AUTH_TOKEN`.
 
 - Every request except `GET /health` and CORS preflight (`OPTIONS`) must send `Authorization: Bearer <MCP_AUTH_TOKEN>`. Anything else gets `401` with `WWW-Authenticate: Bearer`, before a session is created and before the DNS-rebinding check.
-- **Required off loopback.** If the server binds to anything other than `127.0.0.1`, `::1` or `localhost`, and `MCP_AUTH_TOKEN` is unset or empty, it exits non-zero before listening. There is no opt-out. For an open endpoint, bind to loopback behind your own proxy.
-- On loopback, an unset token is allowed for local development, and the server prints one warning.
+- **Required off loopback.** If the server binds to anything other than `127.0.0.1`, `::1` or `localhost`, and `MCP_AUTH_TOKEN` is unset or empty, it exits non-zero before listening. There is no opt-out.
+- On loopback, an unset token is allowed for local development only, and the server prints one warning. Do not forward remote traffic to a server started that way: a proxy in front of it would expose every tool with no authentication.
 - The token is compared in constant time and never logged or returned.
 
-Generate a token and store it in a 1Password item, never in a file. Launch with an `op://` reference to it ([Start the SSE server](#2-start-the-sse-server)):
+Generate a token and store it in a 1Password item, never in a file. Launch with an `op://` reference to it ([Local SSE with a client token](#local-sse-with-a-client-token)):
 
 ```bash
 openssl rand -hex 32
@@ -47,6 +47,20 @@ MCP_TRANSPORT=sse MCP_PORT=3000 bun run start
 # Loopback only, no token (local development; prints a warning)
 bun run src/index.ts --transport sse --host 127.0.0.1
 ```
+
+### Local SSE with a client token
+
+To run SSE on your own machine with a client token, start it yourself through the 1Password CLI. `op run` resolves the references at launch, so no value is written to a file. This is an interactive, local launch, not a hosting procedure: the repository has no supported way to start SSE unattended, at boot or after a crash.
+
+1. Create the gitignored references file `.env.op-refs` with the four `MINDBODY_*` references ([SETUP.md, Step 3](SETUP.md#step-3-configure-credentials)).
+2. Add a reference to the client token: `MCP_AUTH_TOKEN=op://<vault>/<item>/<field>`.
+3. From the repository root, start the server on loopback and keep the terminal open:
+
+```bash
+op run --env-file .env.op-refs -- bun run src/index.ts --transport sse --host 127.0.0.1 --port 3000
+```
+
+The server connects to the site the references name and is read-only unless you [opt in to writes](CONFIGURATION.md).
 
 ### Docker Deployment: not supported with real credentials
 
@@ -98,24 +112,12 @@ them to a plain-text file, and that is not allowed (see
 [Railway](RAILWAY.md), which has built-in secrets management. It serves
 Streamable HTTP at `/mcp`, not SSE, so the rest of this guide does not apply to it.
 
-### 2. Start the SSE server
+### 2. Nginx Reverse Proxy
 
-The supported way to run SSE with real credentials is for a person to start it through the 1Password CLI. `op run` resolves the references at launch, so no value is written to a file. The repository has no supported way to start SSE unattended, at boot or after a crash.
+To host the server, use [Railway](RAILWAY.md) (Streamable HTTP at `/mcp`). This repository has no supported way to run an SSE backend unattended with real credentials, and `deploy/nginx.conf` does not provide one: it only forwards to an SSE backend that is already listening on `127.0.0.1:3000`, and requests fail while no backend is available. The backend behind it must:
 
-1. Create the gitignored references file `.env.op-refs` with the four `MINDBODY_*` references ([SETUP.md, Step 3](SETUP.md#step-3-configure-credentials)).
-2. Add a reference to the client token: `MCP_AUTH_TOKEN=op://<vault>/<item>/<field>`. Do not skip it: on loopback the server starts without a token and only prints a warning, and nginx would then expose it unauthenticated.
-3. From the repository root, start the server on the loopback port that `deploy/nginx.conf` proxies to, and keep the terminal open:
-
-```bash
-MCP_ALLOWED_HOSTS=mcp.yourdomain.com \
-  op run --env-file .env.op-refs -- bun run src/index.ts --transport sse --host 127.0.0.1 --port 3000
-```
-
-Set `MCP_ALLOWED_HOSTS` to the `server_name` in the nginx configuration, or every proxied SSE request gets `403`. The server connects to the site the references name and is read-only unless you [opt in to writes](CONFIGURATION.md).
-
-### 3. Nginx Reverse Proxy
-
-Nginx only forwards to the server started in the previous step; it does not start one. Until that server is running, every proxied request gets `502`.
+- have `MCP_AUTH_TOKEN` set. On loopback the server starts without a token and only prints a warning, and nginx would then expose it with no authentication.
+- have `MCP_ALLOWED_HOSTS` set to the `server_name` in the nginx configuration, or every proxied SSE request gets `403`.
 
 ```bash
 # Copy nginx configuration
@@ -350,7 +352,7 @@ sudo sysctl -w net.ipv4.tcp_tw_reuse=1
 
 ### Load Balancing
 
-The nginx configuration includes upstream load balancing with health checks and automatic failover.
+The nginx configuration defines an upstream with a second, backup server on `127.0.0.1:3001`. Nginx stops sending to a server after repeated failed requests; it does not probe health, and this guide starts nothing on port 3001.
 
 ## Backup and Recovery
 
