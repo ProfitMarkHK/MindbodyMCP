@@ -486,7 +486,9 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'addClientArrival',
-        description: 'Check in a client (mark arrival)',
+        description:
+          'Check in a client (mark arrival). If Mindbody answers without adding an arrival, the result is success: false and the message says the client was not checked in. ' +
+          'success: false with no arrivalAdded means the outcome is unknown, because Mindbody did not say whether the arrival was added, answered with a server error (5xx), a redirect or an unreadable reply, or sent no response (timeout or lost connection): check in Mindbody before retrying',
         inputSchema: {
           type: 'object',
           properties: {
@@ -978,7 +980,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       {
         name: 'addAppointment',
         description:
-          'Book an appointment. test: true is a dry run: Mindbody validates the booking, saves nothing, and the result has dryRun: true with no appointment',
+          'Book an appointment. test: true is a dry run: Mindbody validates the booking, saves nothing, and the result has dryRun: true with no appointment. ' +
+          'success: true with no appointment and no dryRun means Mindbody sent no appointment details: look it up with getStaffAppointments before booking again, or the client may be booked twice',
         inputSchema: {
           type: 'object',
           properties: {
@@ -1014,7 +1017,9 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           `are still fine); booked, confirmed, requested and arrived ones accept every update; ` +
           `execute complete needs the appointment to have started, in the site's timezone. applyPayment may not be ` +
           `combined with a reschedule. test: true is a dry run: the same guards run, Mindbody validates the ` +
-          `update and nothing is saved (result has dryRun: true). Does not cancel: use cancelAppointments.`,
+          `update and nothing is saved (result has dryRun: true). success: true with no appointment and no dryRun ` +
+          `means Mindbody sent no appointment details: look it up with getStaffAppointments before repeating the ` +
+          `update, which may already be applied. Does not cancel: use cancelAppointments.`,
         inputSchema: {
           type: 'object',
           properties: {

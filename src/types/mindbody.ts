@@ -289,7 +289,7 @@ export interface UpdateClientResponse {
 }
 
 export interface AddArrivalResponse {
-  ArrivalAdded: boolean;
+  ArrivalAdded?: boolean | null;
   ClientService?: unknown;
 }
 
