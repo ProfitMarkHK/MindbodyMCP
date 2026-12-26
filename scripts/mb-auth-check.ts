@@ -67,8 +67,7 @@ function tokenRefusalHint(issuedStatus: number, siteStatus: number): string | un
   if (siteStatus !== 200) return undefined;
   if (issuedStatus === 403) {
     return 'the API key and site are valid, so the source user most likely needs a web sign-in: ' +
-      'run scripts/mb-web-login.ts through the same 1Password environment as this probe ' +
-      '(`op run --env-file <refs> -- bun run scripts/mb-web-login.ts`), then re-run this probe. ' +
+      'run `bun run mb:web-login` (scripts/mb-web-login.ts) at a screen, then re-run this probe. ' +
       'If a DeniedAccess survives it, rotate the source credentials or report it to Mindbody.';
   }
   return 'the API key is fine, so this is MINDBODY_SOURCE_NAME or MINDBODY_SOURCE_PASSWORD. ' +
@@ -94,7 +93,7 @@ function checkVariableNamesPresent(env: ProbeOptions['env'], report: Report): bo
   if (missing.length > 0) {
     report.fail(
       `missing environment variables: ${missing.join(' ')}`,
-      'run through 1Password: op run --env-file .env.op-refs -- ./scripts/mb-auth-check.sh'
+      'for the sandbox run: bun run mb:auth-check --client-id <numeric client ID>'
     );
     return false;
   }

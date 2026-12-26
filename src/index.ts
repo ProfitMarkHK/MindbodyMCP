@@ -103,6 +103,7 @@ import {
 import { getSignedInStaffTool } from './tools/staffIdentity.js';
 import {
   getStaffAppointmentsTool,
+  getStaffAppointmentCountsTool,
   addAppointmentTool,
   updateAppointmentTool,
   cancelAppointmentsTool,
@@ -438,7 +439,10 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'getClientVisits',
-        description: 'Get client\'s visit/attendance history',
+        description:
+          'Get one client\'s visit/attendance history. For everyone\'s visits on a date use getStaffAppointments. ' +
+          'serviceId is the purchased service that paid for the visit, often a package bought earlier: to value the visit, find that service in ' +
+          'getClientCompleteInfo (with a past startDate) and its price with getClientPurchases on its payment date, then divide by its count',
         inputSchema: {
           type: 'object',
           properties: {
@@ -510,12 +514,15 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'getClientFormulaNotes',
-        description: 'Get a client\'s formula notes (read-only). Give clientId, appointmentId, or both',
+        description:
+          'Get a client\'s formula notes (read-only). Give clientId, appointmentId, or both. Many notes are saved without an ' +
+          'appointment, and an appointmentId lookup misses them: to tell whether a visit has a note, read by clientId alone ' +
+          'and compare each note\'s date with the visit',
         inputSchema: {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
-            appointmentId: { type: 'number', description: 'Only notes tied to this appointment' },
+            appointmentId: { type: 'number', description: 'Only notes linked to this appointment. An empty result does not mean the visit has no note' },
           },
         },
       },
@@ -684,7 +691,12 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'getSales',
-        description: 'Read-only sales history (GET /sale/sales) with a per-sales-rep summary of retail product sales. Optionally matches product sales to staff on same-day appointments (best effort). saleDateTime is site-local (no UTC offset); do not convert it.',
+        description: 'Read-only sales history (GET /sale/sales) with a per-sales-rep summary of retail product sales. Optionally matches product sales to staff on same-day appointments (best effort). ' +
+          'Sales do not show what a visit was worth: a visit is often paid from an earlier package, so start from getStaffAppointments and its clientServiceId. ' +
+          'Every sale is listed, so a busy site\'s month is too large for one result: for totals pass summaryOnly, for one client use getClientPurchases, otherwise read a few days at a time. ' +
+          'Two kinds of line are not what they look like. isAccountTopUp marks money added to a client\'s account (Mindbody flags it isService): leave it out of revenue and spend, or it counts twice when used. ' +
+          'A line with contractId is one contract instalment, so never divide it by the package\'s session count. ' +
+          'A null salesRepId means no rep was recorded. saleDateTime is site-local (no UTC offset); do not convert it.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -694,12 +706,13 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
             salesRepIds: { type: 'array', items: { type: 'number' }, description: 'Only sales credited to these sales rep (staff) IDs' },
             clientIds: { type: 'array', items: { type: 'string' }, description: 'Only sales to these client IDs' },
             matchAppointments: { type: 'boolean', description: 'Also attribute product sales to staff on any appointment the same client had that site-local day (default false)' },
+            summaryOnly: { type: 'boolean', description: 'Return byClient totals (services, products and account top-ups apart, returns excluded, highest serviceTotal first) and bySalesRep instead of the sales (default false)' },
           },
         },
       },
       {
         name: 'getSale',
-        description: 'Read the one sale with this id on this site-local day (GET /sale/sales). SaleId is always sent with the day\'s StartSaleDateTime/EndSaleDateTime, because SaleId alone only searches the API\'s recent window and returns an empty 200 for an older sale (D-15). A wrong id or day is a not-found error, not an empty result. saleDateTime is site-local (no UTC offset); do not convert it.',
+        description: 'Read the one sale with this id on this site-local day (GET /sale/sales). SaleId is always sent with the day\'s StartSaleDateTime/EndSaleDateTime, because SaleId alone only searches the API\'s recent window and returns an empty 200 for an older sale (D-15). A wrong id or day is a not-found error, not an empty result. If the day is unknown, find the sale with getSales or getClientPurchases first. A null salesRepId means Mindbody recorded no rep: do not infer one from the appointment. saleDateTime is site-local (no UTC offset); do not convert it.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -891,7 +904,10 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       
       {
         name: 'getStaffAppointments',
-        description: "Get staff appointments. clientServiceId is the purchased service paying for the appointment: a service id in getClientCompleteInfo",
+        description:
+          "Get staff appointments. For counts, or any range over about a week across all staff, pass summaryOnly: the full list for a busy site's month is too large for one result. " +
+          "clientServiceId is the purchased service paying for the appointment: a service id in getClientCompleteInfo (pass startDate there to include used-up services). " +
+          "To value a visit paid from a package, take that service's payment date and count, find its price with getClientPurchases on that date, and divide by the count. Do not match visits to same-day sales by name",
         inputSchema: {
           type: 'object',
           properties: {
@@ -901,6 +917,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
             endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
             appointmentIds: { type: 'array', items: { type: 'number' }, description: 'Appointment IDs' },
             clientId: { type: 'string', description: 'Client ID (a single client)' },
+            summaryOnly: { type: 'boolean', description: 'Return counts per staff member and status instead of the appointments (default false)' },
           },
           required: [],
         },
@@ -1437,6 +1454,7 @@ const salesToolHandlers: Record<string, ToolHandler> = {
       salesRepIds: args.salesRepIds as number[] | undefined,
       clientIds: args.clientIds as string[] | undefined,
       matchAppointments: args.matchAppointments as boolean | undefined,
+      summaryOnly: args.summaryOnly as boolean | undefined,
     });
     return { content: [{ type: 'text', text: JSON.stringify(salesResult, null, 2) }] };
   },
@@ -1526,7 +1544,8 @@ const siteToolHandlers: Record<string, ToolHandler> = {
     return { content: [{ type: 'text', text: JSON.stringify(activationResult, null, 2) }] };
   },
   getStaffAppointments: async (args) => {
-    const appointmentsResult = await getStaffAppointmentsTool(
+    const read = args.summaryOnly === true ? getStaffAppointmentCountsTool : getStaffAppointmentsTool;
+    const appointmentsResult = await read(
       args.staffIds as number[],
       args.locationIds as number[] | undefined,
       args.startDate as string | undefined,

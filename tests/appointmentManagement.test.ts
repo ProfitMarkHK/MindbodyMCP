@@ -10,6 +10,7 @@ import {
   getActiveSessionTimesTool,
   getScheduleItemsTool,
   getStaffAppointmentsTool,
+  getStaffAppointmentCountsTool,
   updateAppointmentTool,
 } from "../src/tools/appointmentManagement.js";
 import { checkoutShoppingCartTool } from "../src/tools/salesManagement.js";
@@ -1149,6 +1150,23 @@ describe("addAppointmentTool", () => {
     expect(result.success).toBe(false);
     expect(result.dryRun).toBeUndefined();
     expect(result.message).toContain("Test mode is not allowed");
+  });
+});
+
+describe("getStaffAppointmentCountsTool", () => {
+  it("counts by staff member and status, busiest first", async () => {
+    const rows = [
+      { ...row(1), StaffId: 7, Status: "Completed" },
+      { ...row(2), StaffId: 8, Status: "Completed" },
+      { ...row(3), StaffId: 8, Status: "Cancelled" },
+    ];
+    const client = new RecordingClient(rows);
+    const result = await getStaffAppointmentCountsTool([], undefined, "2030-01-01", "2030-01-31", undefined, undefined, client, client.cache);
+    expect(result.totalAppointments).toBe(3);
+    expect(result.byStaff.map((s) => [s.staffId, s.total, s.byStatus])).toEqual([
+      [8, 2, { Completed: 1, Cancelled: 1 }],
+      [7, 1, { Completed: 1 }],
+    ]);
   });
 });
 

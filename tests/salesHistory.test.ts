@@ -112,6 +112,29 @@ describe("getSalesTool", () => {
     expect(result.startDate).toBe("2026-11-01");
   });
 
+  it("summaryOnly replaces the sales with client totals that keep account top-ups apart", async () => {
+    const topUp = { ...service(90, 5000), Description: "Account Balance Adjustment" };
+    const sales = page("Sales", [
+      { Id: 1, SaleDateTime: "2026-10-05T04:00:00", ClientId: "A", PurchasedItems: [topUp, service(1, 500)], Payments: [] },
+      { Id: 2, SaleDateTime: "2026-10-06T04:00:00", ClientId: "B", PurchasedItems: [service(2, 900), product(3, 40), product(4, 70, { Returned: true })], Payments: [] },
+    ]);
+    const result: any = await run(salesClient({ "/sale/sales": sales }), { summaryOnly: true });
+    expect(result.sales).toBeUndefined();
+    expect(result.totalSales).toBe(2);
+    expect(result.byClient).toEqual([
+      { clientId: "B", saleCount: 1, serviceTotal: 900, productTotal: 40, accountTopUpTotal: 0 },
+      { clientId: "A", saleCount: 1, serviceTotal: 500, productTotal: 0, accountTopUpTotal: 5000 },
+    ]);
+  });
+
+  it("marks a contract instalment and an account top-up on the item", async () => {
+    const instalment = { ...service(5, 400), ContractId: 77 };
+    const topUp = { ...service(6, 100), Description: "Account Balance Adjustment" };
+    const sales = page("Sales", [{ Id: 1, SaleDateTime: "2026-10-05T04:00:00", ClientId: "A", PurchasedItems: [instalment, topUp], Payments: [] }]);
+    const result: any = await run(salesClient({ "/sale/sales": sales }));
+    expect(result.sales[0].items.map((i: any) => [i.contractId, i.isAccountTopUp])).toEqual([[77, undefined], [undefined, true]]);
+  });
+
   it("productsOnly keeps only IsService false items and drops sales left empty", async () => {
     const result = await run(salesClient(), { productsOnly: true });
 
