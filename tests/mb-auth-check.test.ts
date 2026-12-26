@@ -134,7 +134,7 @@ describe('mb-auth-check probe', () => {
     expect(code).toBe(1);
     expect(text).toContain('FAIL  POST /usertoken/issue -> 403 StaffMemberNotFound: Staff user was not found for this site.');
     expect(text).toContain('scripts/mb-web-login.ts');
-    expect(text).toContain('op run --env-file');
+    expect(text).toContain('bun run mb:web-login');
     expect(text).not.toContain('this is MINDBODY_SOURCE_NAME or MINDBODY_SOURCE_PASSWORD');
     expect(calls).not.toContain('GET /client/clientcompleteinfo');
   });

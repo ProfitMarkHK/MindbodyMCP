@@ -106,6 +106,7 @@ import {
 import { getSignedInStaffTool } from './tools/staffIdentity.js';
 import {
   getStaffAppointmentsTool,
+  getStaffAppointmentCountsTool,
   addAppointmentTool,
   updateAppointmentTool,
   cancelAppointmentsTool,
@@ -441,7 +442,10 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'getClientVisits',
-        description: 'Get client\'s visit/attendance history',
+        description:
+          'Get one client\'s visit/attendance history. For everyone\'s visits on a date use getStaffAppointments. ' +
+          'serviceId is the purchased service that paid for the visit, often a package bought earlier: to value the visit, find that service in ' +
+          'getClientCompleteInfo (with a past startDate) and its price with getClientPurchases on its payment date, then divide by its count',
         inputSchema: {
           type: 'object',
           properties: {
@@ -513,12 +517,15 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'getClientFormulaNotes',
-        description: 'Get a client\'s formula notes (read-only). Give clientId, appointmentId, or both',
+        description:
+          'Get a client\'s formula notes (read-only). Give clientId, appointmentId, or both. Many notes are saved without an ' +
+          'appointment, and an appointmentId lookup misses them: to tell whether a visit has a note, read by clientId alone ' +
+          'and compare each note\'s date with the visit',
         inputSchema: {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
-            appointmentId: { type: 'number', description: 'Only notes tied to this appointment' },
+            appointmentId: { type: 'number', description: 'Only notes linked to this appointment. An empty result does not mean the visit has no note' },
           },
         },
       },
@@ -732,7 +739,12 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'getSales',
-        description: 'Read-only sales history (GET /sale/sales) with a per-sales-rep summary of retail product sales. Optionally matches product sales to staff on same-day appointments (best effort). saleDateTime is site-local (no UTC offset); do not convert it.',
+        description: 'Read-only sales history (GET /sale/sales) with a per-sales-rep summary of retail product sales. Optionally matches product sales to staff on same-day appointments (best effort). ' +
+          'Sales do not show what a visit was worth: a visit is often paid from an earlier package, so start from getStaffAppointments and its clientServiceId. ' +
+          'Every sale is listed, so a busy site\'s month is too large for one result: for totals pass summaryOnly, for one client use getClientPurchases, otherwise read a few days at a time. ' +
+          'Two kinds of line are not what they look like. isAccountTopUp marks money added to a client\'s account (Mindbody flags it isService): leave it out of revenue and spend, or it counts twice when used. ' +
+          'A line with contractId is one contract instalment, so never divide it by the package\'s session count. ' +
+          'A null salesRepId means no rep was recorded. saleDateTime is site-local (no UTC offset); do not convert it.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -742,12 +754,13 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
             salesRepIds: { type: 'array', items: { type: 'number' }, description: 'Only sales credited to these sales rep (staff) IDs' },
             clientIds: { type: 'array', items: { type: 'string' }, description: 'Only sales to these client IDs' },
             matchAppointments: { type: 'boolean', description: 'Also attribute product sales to staff on any appointment the same client had that site-local day (default false)' },
+            summaryOnly: { type: 'boolean', description: 'Return byClient totals (services, products and account top-ups apart, returns excluded, highest serviceTotal first) and bySalesRep instead of the sales (default false)' },
           },
         },
       },
       {
         name: 'getSale',
-        description: 'Read the one sale with this id on this site-local day (GET /sale/sales). SaleId is always sent with the day\'s StartSaleDateTime/EndSaleDateTime, because SaleId alone only searches the API\'s recent window and returns an empty 200 for an older sale (D-15). A wrong id or day is a not-found error, not an empty result. saleDateTime is site-local (no UTC offset); do not convert it.',
+        description: 'Read the one sale with this id on this site-local day (GET /sale/sales). SaleId is always sent with the day\'s StartSaleDateTime/EndSaleDateTime, because SaleId alone only searches the API\'s recent window and returns an empty 200 for an older sale (D-15). A wrong id or day is a not-found error, not an empty result. If the day is unknown, find the sale with getSales or getClientPurchases first. A null salesRepId means Mindbody recorded no rep: do not infer one from the appointment. saleDateTime is site-local (no UTC offset); do not convert it.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -939,7 +952,10 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       
       {
         name: 'getStaffAppointments',
-        description: "Get staff appointments. clientServiceId is the purchased service paying for the appointment: a service id in getClientCompleteInfo",
+        description:
+          "Get staff appointments. For counts, or any range over about a week across all staff, pass summaryOnly: the full list for a busy site's month is too large for one result. " +
+          "clientServiceId is the purchased service paying for the appointment: a service id in getClientCompleteInfo (pass startDate there to include used-up services). " +
+          "To value a visit paid from a package, take that service's payment date and count, find its price with getClientPurchases on that date, and divide by the count. Do not match visits to same-day sales by name",
         inputSchema: {
           type: 'object',
           properties: {
@@ -949,6 +965,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
             endDate: { type: 'string', description: 'End date in YYYY-MM-DD format' },
             appointmentIds: { type: 'array', items: { type: 'number' }, description: 'Appointment IDs' },
             clientId: { type: 'string', description: 'Client ID (a single client)' },
+            summaryOnly: { type: 'boolean', description: 'Return counts per staff member and status instead of the appointments (default false)' },
           },
           required: [],
         },
@@ -1218,6 +1235,10 @@ function unknownToolResult(name: string): CallToolResult {
   return { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true };
 }
 
+function jsonResult(value: unknown): CallToolResult {
+  return { content: [{ type: 'text', text: JSON.stringify(value) }] };
+}
+
 function toolErrorResult(error: unknown): CallToolResult {
   return { content: [{ type: 'text', text: `Error: ${errorMessage(error)}` }], isError: true };
 }
@@ -1229,7 +1250,7 @@ const classToolHandlers: Record<string, ToolHandler> = {
       args.startDate as string | undefined,
       args.endDate as string | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(teacherResult, null, 2) }] };
+    return jsonResult(teacherResult);
   },
   getClasses: async (args) => {
     const classesResult = await getClassesTool(
@@ -1239,11 +1260,11 @@ const classToolHandlers: Record<string, ToolHandler> = {
       args.classDescriptionIds as number[] | undefined,
       args.staffIds as number[] | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(classesResult, null, 2) }] };
+    return jsonResult(classesResult);
   },
   getClassDescriptions: async () => {
     const descriptionsResult = await getClassDescriptionsTool();
-    return { content: [{ type: 'text', text: JSON.stringify(descriptionsResult, null, 2) }] };
+    return jsonResult(descriptionsResult);
   },
   getClassSchedules: async (args) => {
     const schedulesResult = await getClassSchedulesTool(
@@ -1252,7 +1273,7 @@ const classToolHandlers: Record<string, ToolHandler> = {
       args.staffIds as number[] | undefined,
       args.programIds as number[] | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(schedulesResult, null, 2) }] };
+    return jsonResult(schedulesResult);
   },
   addClientToClass: async (args) => {
     const addClassResult = await addClientToClassTool(
@@ -1262,7 +1283,7 @@ const classToolHandlers: Record<string, ToolHandler> = {
       args.waitlist as boolean | undefined,
       args.test as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(addClassResult, null, 2) }] };
+    return jsonResult(addClassResult);
   },
   removeClientFromClass: async (args) => {
     const removeClassResult = await removeClientFromClassTool(
@@ -1273,7 +1294,7 @@ const classToolHandlers: Record<string, ToolHandler> = {
       undefined,
       args.sendEmail as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(removeClassResult, null, 2) }] };
+    return jsonResult(removeClassResult);
   },
   getWaitlistEntries: async (args) => {
     const waitlistResult = await getWaitlistEntriesTool(
@@ -1281,21 +1302,21 @@ const classToolHandlers: Record<string, ToolHandler> = {
       args.classIds as number[] | undefined,
       args.clientIds as string[] | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(waitlistResult, null, 2) }] };
+    return jsonResult(waitlistResult);
   },
   substituteClassTeacher: async (args) => {
     const subResult = await substituteClassTeacherTool(
       args.classId as number,
       args.substituteTeacherId as number
     );
-    return { content: [{ type: 'text', text: JSON.stringify(subResult, null, 2) }] };
+    return jsonResult(subResult);
   },
   getClassVisits: async (args) => {
     const classVisitsResult = await getClassVisitsTool(
       args.classId as number,
       args.lastModifiedDate as string | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(classVisitsResult, null, 2) }] };
+    return jsonResult(classVisitsResult);
   },
 };
 
@@ -1307,7 +1328,7 @@ const clientToolHandlers: Record<string, ToolHandler> = {
       args.lastModifiedDate as string | undefined,
       args.isProspect as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(clientsResult, null, 2) }] };
+    return jsonResult(clientsResult);
   },
   addClient: async (args) => {
     const addClientResult = await addClientTool(
@@ -1327,14 +1348,14 @@ const clientToolHandlers: Record<string, ToolHandler> = {
       args.sendAccountEmails as boolean | undefined,
       args.referredBy as string | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(addClientResult, null, 2) }] };
+    return jsonResult(addClientResult);
   },
   updateClient: async (args) => {
     const updateClientResult = await updateClientTool(
       args.clientId as string,
       args.updates as any
     );
-    return { content: [{ type: 'text', text: JSON.stringify(updateClientResult, null, 2) }] };
+    return jsonResult(updateClientResult);
   },
   getClientVisits: async (args) => {
     const visitsResult = await getClientVisitsTool(
@@ -1342,7 +1363,7 @@ const clientToolHandlers: Record<string, ToolHandler> = {
       args.startDate as string | undefined,
       args.endDate as string | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(visitsResult, null, 2) }] };
+    return jsonResult(visitsResult);
   },
   getClientSchedule: async (args) => {
     const clientScheduleResult = await getClientScheduleTool(
@@ -1350,36 +1371,36 @@ const clientToolHandlers: Record<string, ToolHandler> = {
       args.startDate as string | undefined,
       args.endDate as string | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(clientScheduleResult, null, 2) }] };
+    return jsonResult(clientScheduleResult);
   },
   getClientMemberships: async (args) => {
     const membershipsResult = await getClientMembershipsTool(
       args.clientId as string,
       args.locationId as number | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(membershipsResult, null, 2) }] };
+    return jsonResult(membershipsResult);
   },
   addClientArrival: async (args) => {
     const arrivalResult = await addClientArrivalTool(
       args.clientId as string,
       args.locationId as number
     );
-    return { content: [{ type: 'text', text: JSON.stringify(arrivalResult, null, 2) }] };
+    return jsonResult(arrivalResult);
   },
   getClientAccountBalances: async (args) => {
     const balancesResult = await getClientAccountBalancesTool(args.clientId as string);
-    return { content: [{ type: 'text', text: JSON.stringify(balancesResult, null, 2) }] };
+    return jsonResult(balancesResult);
   },
   getClientContracts: async (args) => {
     const contractsResult = await getClientContractsTool(args.clientId as string);
-    return { content: [{ type: 'text', text: JSON.stringify(contractsResult, null, 2) }] };
+    return jsonResult(contractsResult);
   },
   getClientFormulaNotes: async (args) => {
     const formulaNotesResult = await getClientFormulaNotesTool(
       args.clientId as string | undefined,
       args.appointmentId as number | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(formulaNotesResult, null, 2) }] };
+    return jsonResult(formulaNotesResult);
   },
   getClientPurchases: async (args) => {
     const purchasesResult = await getClientPurchasesTool(args.clientId as string, {
@@ -1387,7 +1408,7 @@ const clientToolHandlers: Record<string, ToolHandler> = {
       endDate: typeof args.endDate === 'string' ? args.endDate : undefined,
       saleId: typeof args.saleId === 'number' ? args.saleId : undefined,
     });
-    return { content: [{ type: 'text', text: JSON.stringify(purchasesResult, null, 2) }] };
+    return jsonResult(purchasesResult);
   },
   getClientCompleteInfo: async (args) => {
     const completeInfoResult = await getClientCompleteInfoTool(args.clientId as string, {
@@ -1397,11 +1418,11 @@ const clientToolHandlers: Record<string, ToolHandler> = {
       showActiveOnly: args.showActiveOnly === true ? true : undefined,
       startDate: typeof args.startDate === 'string' ? args.startDate : undefined,
     });
-    return { content: [{ type: 'text', text: JSON.stringify(completeInfoResult, null, 2) }] };
+    return jsonResult(completeInfoResult);
   },
   getClientContactLogs: async (args) => {
     const contactLogsResult = await getClientContactLogsTool(args.clientId as string);
-    return { content: [{ type: 'text', text: JSON.stringify(contactLogsResult, null, 2) }] };
+    return jsonResult(contactLogsResult);
   },
   addContactLog: async (args) => {
     const addResult = await addContactLogTool(
@@ -1411,14 +1432,14 @@ const clientToolHandlers: Record<string, ToolHandler> = {
       typeof args.isComplete === 'boolean' ? args.isComplete : undefined,
       typeof args.test === 'boolean' ? args.test : undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(addResult, null, 2) }] };
+    return jsonResult(addResult);
   },
   deleteContactLog: async (args) => {
     const deleteResult = await deleteContactLogTool(
       args.clientId as string,
       args.contactLogId as number
     );
-    return { content: [{ type: 'text', text: JSON.stringify(deleteResult, null, 2) }] };
+    return jsonResult(deleteResult);
   },
 };
 
@@ -1431,7 +1452,7 @@ const salesToolHandlers: Record<string, ToolHandler> = {
       args.classId as number | undefined,
       args.hideRelatedPrograms as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(servicesResult, null, 2) }] };
+    return jsonResult(servicesResult);
   },
   resolveCheckoutService: async (args) => {
     const resolved = await resolveCheckoutServiceTool(
@@ -1439,25 +1460,25 @@ const salesToolHandlers: Record<string, ToolHandler> = {
       args.sessionTypeId as number,
       args.locationId as number | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(resolved, null, 2) }] };
+    return jsonResult(resolved);
   },
   getPricingMap: async () => {
     const pricingMap = await getPricingMapTool();
-    return { content: [{ type: 'text', text: JSON.stringify(pricingMap, null, 2) }] };
+    return jsonResult(pricingMap);
   },
   setStylistTier: async (args) => {
     const updatedTier = await setStylistTierTool(
       args.staffId as number,
       args.tier as StylistTier | null
     );
-    return { content: [{ type: 'text', text: JSON.stringify(updatedTier, null, 2) }] };
+    return jsonResult(updatedTier);
   },
   getSessionTypePricingOptions: async (args) => {
     const options = await getSessionTypePricingOptionsTool(
       args.sessionTypeId as number,
       args.locationId as number | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(options, null, 2) }] };
+    return jsonResult(options);
   },
   setSessionTypeService: async (args) => {
     const updatedService = await setSessionTypeServiceTool(
@@ -1466,7 +1487,7 @@ const salesToolHandlers: Record<string, ToolHandler> = {
       args.serviceId as number | null,
       args.locationId as number | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(updatedService, null, 2) }] };
+    return jsonResult(updatedService);
   },
   getPackages: async (args) => {
     const packagesResult = await getPackagesTool(
@@ -1474,7 +1495,7 @@ const salesToolHandlers: Record<string, ToolHandler> = {
       args.packageIds as number[] | undefined,
       args.sellOnline as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(packagesResult, null, 2) }] };
+    return jsonResult(packagesResult);
   },
   getProducts: async (args) => {
     const productsResult = await getProductsTool(
@@ -1484,7 +1505,7 @@ const salesToolHandlers: Record<string, ToolHandler> = {
       args.subCategoryIds as number[] | undefined,
       args.sellOnline as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(productsResult, null, 2) }] };
+    return jsonResult(productsResult);
   },
   getContracts: async (args) => {
     const getContractsResult = await getContractsTool(
@@ -1492,11 +1513,11 @@ const salesToolHandlers: Record<string, ToolHandler> = {
       args.contractIds as number[] | undefined,
       args.soldOnline as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(getContractsResult, null, 2) }] };
+    return jsonResult(getContractsResult);
   },
   getCustomPaymentMethods: async () => {
     const customPaymentMethodsResult = await getCustomPaymentMethodsTool();
-    return { content: [{ type: 'text', text: JSON.stringify(customPaymentMethodsResult, null, 2) }] };
+    return jsonResult(customPaymentMethodsResult);
   },
   getSales: async (args) => {
     const salesResult = await getSalesTool({
@@ -1506,12 +1527,13 @@ const salesToolHandlers: Record<string, ToolHandler> = {
       salesRepIds: args.salesRepIds as number[] | undefined,
       clientIds: args.clientIds as string[] | undefined,
       matchAppointments: args.matchAppointments as boolean | undefined,
+      summaryOnly: args.summaryOnly as boolean | undefined,
     });
-    return { content: [{ type: 'text', text: JSON.stringify(salesResult, null, 2) }] };
+    return jsonResult(salesResult);
   },
   getSale: async (args) => {
     const saleResult = await getSaleTool(args.saleId as number, args.date as string);
-    return { content: [{ type: 'text', text: JSON.stringify(saleResult, null, 2) }] };
+    return jsonResult(saleResult);
   },
   checkoutShoppingCart: async (args) => {
     const checkoutResult = await checkoutShoppingCartTool(
@@ -1526,7 +1548,7 @@ const salesToolHandlers: Record<string, ToolHandler> = {
       undefined,
       args.test === true
     );
-    return { content: [{ type: 'text', text: JSON.stringify(checkoutResult, null, 2) }] };
+    return jsonResult(checkoutResult);
   },
   purchaseContract: async (args) => {
     const purchaseResult = await purchaseContractTool(
@@ -1539,7 +1561,7 @@ const salesToolHandlers: Record<string, ToolHandler> = {
       args.locationId as number | undefined,
       args.useAccountCredit as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(purchaseResult, null, 2) }] };
+    return jsonResult(purchaseResult);
   },
 };
 
@@ -1552,26 +1574,26 @@ const siteToolHandlers: Record<string, ToolHandler> = {
       args.locationId as number | undefined,
       args.startDateTime as string | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(staffResult, null, 2) }] };
+    return jsonResult(staffResult);
   },
   getSignedInStaff: async () => {
     const identityResult = await getSignedInStaffTool();
-    return { content: [{ type: 'text', text: JSON.stringify(identityResult, null, 2) }] };
+    return jsonResult(identityResult);
   },
   getSites: async (args) => {
     const sitesResult = await getSitesTool(args.siteId as string | undefined);
-    return { content: [{ type: 'text', text: JSON.stringify(sitesResult, null, 2) }] };
+    return jsonResult(sitesResult);
   },
   getLocations: async () => {
     const locationsResult = await getLocationsTool();
-    return { content: [{ type: 'text', text: JSON.stringify(locationsResult, null, 2) }] };
+    return jsonResult(locationsResult);
   },
   getPrograms: async (args) => {
     const programsResult = await getProgramsTool(
       args.scheduleType as any,
       args.onlineOnly as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(programsResult, null, 2) }] };
+    return jsonResult(programsResult);
   },
   getResources: async (args) => {
     const resourcesResult = await getResourcesTool(
@@ -1581,21 +1603,22 @@ const siteToolHandlers: Record<string, ToolHandler> = {
       args.scheduleTypes as string[] | undefined,
       args.includeInactive as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(resourcesResult, null, 2) }] };
+    return jsonResult(resourcesResult);
   },
   getSessionTypes: async (args) => {
     const sessionTypesResult = await getSessionTypesTool(
       args.programIds as number[] | undefined,
       args.onlineOnly as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(sessionTypesResult, null, 2) }] };
+    return jsonResult(sessionTypesResult);
   },
   getActivationCode: async () => {
     const activationResult = await getActivationCodeTool();
-    return { content: [{ type: 'text', text: JSON.stringify(activationResult, null, 2) }] };
+    return jsonResult(activationResult);
   },
   getStaffAppointments: async (args) => {
-    const appointmentsResult = await getStaffAppointmentsTool(
+    const read = args.summaryOnly === true ? getStaffAppointmentCountsTool : getStaffAppointmentsTool;
+    const appointmentsResult = await read(
       args.staffIds as number[],
       args.locationIds as number[] | undefined,
       args.startDate as string | undefined,
@@ -1603,7 +1626,7 @@ const siteToolHandlers: Record<string, ToolHandler> = {
       args.appointmentIds as number[] | undefined,
       args.clientId as string | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(appointmentsResult, null, 2) }] };
+    return jsonResult(appointmentsResult);
   },
   addAppointment: async (args) => {
     const addAppointmentResult = await addAppointmentTool(
@@ -1620,7 +1643,7 @@ const siteToolHandlers: Record<string, ToolHandler> = {
       args.applyPayment as boolean | undefined,
       args.test as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(addAppointmentResult, null, 2) }] };
+    return jsonResult(addAppointmentResult);
   },
   updateAppointment: async (args) => {
     const updateAppointmentResult = await updateAppointmentTool(
@@ -1638,7 +1661,7 @@ const siteToolHandlers: Record<string, ToolHandler> = {
       args.sessionTypeId as number | undefined,
       args.test as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(updateAppointmentResult, null, 2) }] };
+    return jsonResult(updateAppointmentResult);
   },
   cancelAppointments: async (args) => {
     const cancelAppointmentsResult = await cancelAppointmentsTool(
@@ -1648,7 +1671,7 @@ const siteToolHandlers: Record<string, ToolHandler> = {
       args.sendEmail as boolean | undefined,
       args.test as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(cancelAppointmentsResult, null, 2) }] };
+    return jsonResult(cancelAppointmentsResult);
   },
   cancelClientBooking: async (args) => {
     const cancelBookingResult = await cancelClientBookingTool({
@@ -1662,7 +1685,7 @@ const siteToolHandlers: Record<string, ToolHandler> = {
       sendEmail: args.sendEmail as boolean | undefined,
       observeBalance: args.observeBalance as boolean | undefined,
     });
-    return { content: [{ type: 'text', text: JSON.stringify(cancelBookingResult, null, 2) }] };
+    return jsonResult(cancelBookingResult);
   },
   getBookableItems: async (args) => {
     const bookableResult = await getBookableItemsTool(
@@ -1673,7 +1696,7 @@ const siteToolHandlers: Record<string, ToolHandler> = {
       args.endDate as string | undefined,
       args.appointmentId as number | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(bookableResult, null, 2) }] };
+    return jsonResult(bookableResult);
   },
   getActiveSessionTimes: async (args) => {
     const activeTimesResult = await getActiveSessionTimesTool(
@@ -1682,7 +1705,7 @@ const siteToolHandlers: Record<string, ToolHandler> = {
       args.startTime as string | undefined,
       args.endTime as string | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(activeTimesResult, null, 2) }] };
+    return jsonResult(activeTimesResult);
   },
   getScheduleItems: async (args) => {
     const scheduleItemsResult = await getScheduleItemsTool(
@@ -1692,7 +1715,7 @@ const siteToolHandlers: Record<string, ToolHandler> = {
       args.endDate as string | undefined,
       args.ignorePrepFinishTimes as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(scheduleItemsResult, null, 2) }] };
+    return jsonResult(scheduleItemsResult);
   },
 };
 
@@ -1707,7 +1730,7 @@ const enrollmentToolHandlers: Record<string, ToolHandler> = {
       args.startDate as string | undefined,
       args.endDate as string | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(enrollmentsResult, null, 2) }] };
+    return jsonResult(enrollmentsResult);
   },
   addClientToEnrollment: async (args) => {
     const addEnrollmentResult = await addClientToEnrollmentTool(
@@ -1720,7 +1743,7 @@ const enrollmentToolHandlers: Record<string, ToolHandler> = {
       args.test as boolean | undefined,
       args.waitlistEntryId as number | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(addEnrollmentResult, null, 2) }] };
+    return jsonResult(addEnrollmentResult);
   },
   getClientEnrollments: async (args) => {
     const clientEnrollmentsResult = await getClientEnrollmentsTool(
@@ -1728,7 +1751,7 @@ const enrollmentToolHandlers: Record<string, ToolHandler> = {
       args.startDate as string | undefined,
       args.endDate as string | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(clientEnrollmentsResult, null, 2) }] };
+    return jsonResult(clientEnrollmentsResult);
   },
   cancelEnrollmentVisits: async (args) => {
     const cancelEnrollmentResult = await cancelEnrollmentVisitsTool(
@@ -1737,7 +1760,7 @@ const enrollmentToolHandlers: Record<string, ToolHandler> = {
       args.lateCancel as boolean | undefined,
       args.sendEmail as boolean | undefined
     );
-    return { content: [{ type: 'text', text: JSON.stringify(cancelEnrollmentResult, null, 2) }] };
+    return jsonResult(cancelEnrollmentResult);
   },
 };
 

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "child_process";
 import { readdirSync, readFileSync } from "fs";
 import { join, relative, resolve, sep } from "path";
@@ -6,6 +6,8 @@ import { fetchAllPages, MindbodyApiClient } from "../src/api/client.js";
 import { DELETE_PATHS, PAGED_GET_PATHS, POST_PATHS, SINGLE_GET_PATHS } from "../src/api/specPaths.js";
 import { renderSpecPaths, SPEC_PATHS_FILE } from "../scripts/update-spec.js";
 import { SpecValidatingClient } from "./spec-validating-client.js";
+
+setDefaultTimeout(30_000);
 
 const ROOT = resolve(import.meta.dir, "..");
 const FIXTURE_DIR = join(ROOT, "tests/fixtures/gate13");

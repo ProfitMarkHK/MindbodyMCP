@@ -1,4 +1,4 @@
-import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
+import { DEFAULT_PAGE_SIZE, LONG_READ_PAGES_AHEAD, fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { errorMessage } from '../utils/errors.js';
 import { locationNames, sessionTypeNames } from './lookups.js';
@@ -85,7 +85,9 @@ export async function getStaffAppointmentsTool(
       AppointmentIds: appointmentIds,
       ClientId: clientId,
     },
-    'Appointments'
+    'Appointments',
+    DEFAULT_PAGE_SIZE,
+    { pagesAhead: LONG_READ_PAGES_AHEAD }
   );
 
   const [sessionTypes, locations] = await Promise.all([
@@ -118,6 +120,30 @@ export async function getStaffAppointmentsTool(
   return {
     appointments,
     totalAppointments: totalResults || appointments.length,
+  };
+}
+
+export interface StaffAppointmentCount {
+  staffId: number;
+  staffName?: string;
+  total: number;
+  byStatus: Record<string, number>;
+}
+
+export async function getStaffAppointmentCountsTool(
+  ...args: Parameters<typeof getStaffAppointmentsTool>
+): Promise<{ totalAppointments: number; byStaff: StaffAppointmentCount[] }> {
+  const { appointments } = await getStaffAppointmentsTool(...args);
+  const byStaff = new Map<number, StaffAppointmentCount>();
+  for (const { staffId, staffName, status } of appointments) {
+    const row = byStaff.get(staffId) ?? { staffId, staffName, total: 0, byStatus: {} };
+    row.total += 1;
+    row.byStatus[status] = (row.byStatus[status] ?? 0) + 1;
+    byStaff.set(staffId, row);
+  }
+  return {
+    totalAppointments: appointments.length,
+    byStaff: [...byStaff.values()].sort((a, b) => b.total - a.total || a.staffId - b.staffId),
   };
 }
 

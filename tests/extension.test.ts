@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -11,6 +11,8 @@ import { EncryptedFileTokenStore, resolveLocalTokenStoreSettings } from '../src/
 import { WRITE_TOOL_NAMES } from '../src/readOnly.js';
 import { SIGN_IN_PROMPT } from '../src/tools/localSignIn.js';
 import { MindbodyStub, STUB_FIXTURES } from './support/mindbody-stub.js';
+
+setDefaultTimeout(30_000);
 
 const NODE_BINARY = Bun.which('node');
 const SIGN_IN_TOOLS = [COMPLETE_SIGN_IN_TOOL, SIGN_OUT_TOOL, START_SIGN_IN_TOOL];

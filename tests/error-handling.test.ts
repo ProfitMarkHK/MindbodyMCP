@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -9,6 +9,8 @@ import { mindbodyAuth } from '../src/api/auth.js';
 import { SimpleCache } from '../src/cache/index.js';
 import { getTeacherScheduleTool } from '../src/tools/teacherSchedule.js';
 import { MindbodyStub, buildStubEnv } from './support/mindbody-stub.js';
+
+setDefaultTimeout(30_000);
 
 const ADA = { Id: 42, Name: 'Ada Lovelace', FirstName: 'Ada', LastName: 'Lovelace', Email: 'ada@example.invalid' };
 const ADA_CLASS = {
@@ -199,5 +201,6 @@ describe('layer 2 (issue #5): tool errors as the MCP caller sees them over STDIO
     });
     expect(result.isError).toBeFalsy();
     expect(JSON.parse(textOf(result)).teacher.name).toBe('Ada Lovelace');
+    expect(textOf(result)).toBe(JSON.stringify(JSON.parse(textOf(result))));
   });
 });

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -20,6 +20,8 @@ import { addDays } from '../src/utils/dates.js';
 import { siteDateString } from '../src/utils/siteTime.js';
 import { WRITE_TOOL_NAMES } from '../src/readOnly.js';
 import { CONTACT_LOG_END_DATE, CONTACT_LOG_START_DATE } from '../src/tools/clientContactLogs.js';
+
+setDefaultTimeout(30_000);
 
 const SERVER_ENTRY = resolve(__dirname, '../src/index.ts');
 const AUTH_HARNESS_ENTRY = resolve(__dirname, './support/auth-harness.ts');

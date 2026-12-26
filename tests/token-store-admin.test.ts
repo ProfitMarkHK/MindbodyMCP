@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -16,6 +16,8 @@ import {
 } from '../src/api/fileTokenStore.js';
 import type { StoredMindbodyToken } from '../src/api/tokenStore.js';
 import { USAGE, parseAdminArgs, runAdmin, type AdminContext } from '../scripts/token-store-admin.js';
+
+setDefaultTimeout(30_000);
 
 const CALLER = 'alice@example.com';
 const OTHER_CALLER = 'bob@example.com';

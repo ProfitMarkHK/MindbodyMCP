@@ -1,4 +1,4 @@
-import { DEFAULT_PAGE_SIZE, fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
+import { DEFAULT_PAGE_SIZE, LONG_READ_PAGES_AHEAD, fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { Sale } from '../types/mindbody.js';
 import { getStaffNames, nameFor } from '../utils/referenceData.js';
@@ -11,6 +11,15 @@ export interface GetSalesOptions {
   salesRepIds?: number[];
   clientIds?: string[];
   matchAppointments?: boolean;
+  summaryOnly?: boolean;
+}
+
+export interface ClientSpendSummary {
+  clientId: string;
+  saleCount: number;
+  serviceTotal: number;
+  productTotal: number;
+  accountTopUpTotal: number;
 }
 
 export interface StaffSalesSummary {
@@ -46,6 +55,9 @@ function soldProductLines(sale: ReturnType<typeof mapSale>) {
 const isTipLineMatchedByDescription = (i: NonNullable<Sale['PurchasedItems']>[number]) =>
   i.IsService === false && i.Description?.trim().toLowerCase() === 'tip';
 
+const isAccountTopUp = (description: string | undefined) =>
+  description?.trim().toLowerCase() === 'account balance adjustment';
+
 function mapSale(s: Sale, saleTime: (stamp: string | undefined) => string | undefined) {
   return {
     id: s.Id,
@@ -58,6 +70,8 @@ function mapSale(s: Sale, saleTime: (stamp: string | undefined) => string | unde
       description: i.Description,
       isService: i.IsService,
       categoryId: i.CategoryId,
+      contractId: i.ContractId || undefined,
+      isAccountTopUp: isAccountTopUp(i.Description) || undefined,
       unitPrice: i.UnitPrice,
       quantity: i.Quantity,
       totalAmount: i.TotalAmount,
@@ -115,6 +129,25 @@ function summarise(
     }
   }
   return [...byStaff.values()].sort((a, b) => b.productTotal - a.productTotal || a.staffId - b.staffId);
+}
+
+function lineTotal(items: MappedSale['items'], keep: (item: MappedSale['items'][number]) => boolean): number {
+  return items.filter((i) => !i.returned && keep(i)).reduce((sum, i) => sum + (i.totalAmount ?? 0), 0);
+}
+
+function summariseClients(sales: MappedSale[]): ClientSpendSummary[] {
+  const byClient = new Map<string, ClientSpendSummary>();
+  for (const { clientId, items } of sales) {
+    if (clientId === undefined || clientId === null) continue;
+    const key = String(clientId);
+    const row = byClient.get(key) ?? { clientId: key, saleCount: 0, serviceTotal: 0, productTotal: 0, accountTopUpTotal: 0 };
+    row.saleCount += 1;
+    row.serviceTotal = roundToCents(row.serviceTotal + lineTotal(items, (i) => i.isService === true && !i.isAccountTopUp));
+    row.productTotal = roundToCents(row.productTotal + lineTotal(items, (i) => i.isService === false && !i.isAccountTopUp));
+    row.accountTopUpTotal = roundToCents(row.accountTopUpTotal + lineTotal(items, (i) => i.isAccountTopUp === true));
+    byClient.set(key, row);
+  }
+  return [...byClient.values()].sort((a, b) => b.serviceTotal - a.serviceTotal || b.productTotal - a.productTotal);
 }
 
 function repFilterSet(ids?: number[]): Set<number> | undefined {
@@ -191,7 +224,7 @@ export async function getSalesTool(
     { StartSaleDateTime: `${start}T00:00:00`, EndSaleDateTime: `${end}T23:59:59` },
     'Sales',
     DEFAULT_PAGE_SIZE,
-    { ignoreTotalResults: true }
+    { ignoreTotalResults: true, pagesAhead: LONG_READ_PAGES_AHEAD }
   );
 
   const saleTime = await saleStampConverter(rows.map((s) => s.SaleDateTime), client, cache);
@@ -204,14 +237,17 @@ export async function getSalesTool(
     names
   ).map(({ staffId, ...rest }) => ({ salesRepId: staffId, ...rest }));
 
-  const result = { startDate: start, endDate: end, sales, totalSales: sales.length, bySalesRep };
+  const detail = options.summaryOnly ? { byClient: summariseClients(sales) } : { sales };
+  const result = { startDate: start, endDate: end, ...detail, totalSales: sales.length, bySalesRep };
   if (!options.matchAppointments) return result;
 
   const { items: appointments } = await fetchAllPages<any>(
     client,
     '/appointment/staffappointments',
     { StartDate: start, EndDate: end },
-    'Appointments'
+    'Appointments',
+    DEFAULT_PAGE_SIZE,
+    { pagesAhead: LONG_READ_PAGES_AHEAD }
   );
   const staffDays = staffByClientDay(appointments);
   const productSales = sales.filter((s) => soldProductLines(s).length > 0);

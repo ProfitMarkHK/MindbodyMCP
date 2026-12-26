@@ -429,6 +429,7 @@ export interface PurchasedItem {
   IsService?: boolean;
   Description?: string;
   CategoryId?: number;
+  ContractId?: number;
   UnitPrice?: number;
   Quantity?: number;
   TotalAmount?: number;
@@ -453,7 +454,6 @@ export interface Sale {
 }
 
 export interface ClientPurchaseItem extends PurchasedItem {
-  ContractId?: number;
   ExpDate?: string;
   ActiveDate?: string;
 }
