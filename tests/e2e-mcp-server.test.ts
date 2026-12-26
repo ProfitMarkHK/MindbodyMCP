@@ -987,6 +987,65 @@ describe('domain — clients (read and write)', () => {
     expect(posts).toHaveLength(1);
     expect(posts[0].body).toEqual({ ClientId: STUB_FIXTURES.clientId, LocationId: 1 });
   });
+
+  itE2E('B131: addClientArrival reports a failure when Mindbody adds no arrival', async () => {
+    stub.setFault('POST', '/public/v6/client/addarrival', { status: 200, body: { ArrivalAdded: false } });
+    try {
+      const result = await client.callTool({
+        name: 'addClientArrival',
+        arguments: { clientId: STUB_FIXTURES.clientId, locationId: 1 },
+      });
+      expect(resultJson(result)).toEqual({
+        success: false,
+        arrivalAdded: false,
+        message: 'Mindbody added no arrival. The client was not checked in.',
+      });
+    } finally {
+      stub.clearFaults();
+    }
+  });
+
+  itE2E('B131: addClientArrival reports an unknown outcome when Mindbody does not say whether the arrival was added', async () => {
+    stub.resetLog();
+    stub.setFault('POST', '/public/v6/client/addarrival', { status: 200, body: {} });
+    try {
+      const result = await client.callTool({
+        name: 'addClientArrival',
+        arguments: { clientId: STUB_FIXTURES.clientId, locationId: 1 },
+      });
+      expect(resultJson(result)).toEqual({
+        success: false,
+        message:
+          'Mindbody did not say whether the arrival was added, so the outcome is unknown. ' +
+          'Check in Mindbody whether the client was checked in before retrying.',
+      });
+      expect(stub.requestsTo('/public/v6/client/addarrival', 'POST')).toHaveLength(1);
+    } finally {
+      stub.clearFaults();
+    }
+  });
+
+  itE2E('B131: addClientArrival reports an unknown outcome when Mindbody answers 500, and posts once', async () => {
+    stub.resetLog();
+    stub.setFault('POST', '/public/v6/client/addarrival', {
+      status: 500,
+      body: { Error: { Message: 'boom', Code: 'ServerError' } },
+    });
+    try {
+      const result = await client.callTool({
+        name: 'addClientArrival',
+        arguments: { clientId: STUB_FIXTURES.clientId, locationId: 1 },
+      });
+      const reported = resultJson(result) as Record<string, unknown>;
+      expect(Object.keys(reported).sort()).toEqual(['message', 'success']);
+      expect(reported.success).toBe(false);
+      expect(reported.message).toContain('the outcome is unknown');
+      expect(reported.message).toContain('Mindbody API Error: boom (Code: ServerError)');
+      expect(stub.requestsTo('/public/v6/client/addarrival', 'POST')).toHaveLength(1);
+    } finally {
+      stub.clearFaults();
+    }
+  });
 });
 
 describe('domain — contact logs (read and write)', () => {
@@ -1781,6 +1840,33 @@ describe('domain — appointments (read and write)', () => {
     });
   });
 
+  itE2E('B152: addAppointment reports success and asks for a lookup when Mindbody sends no appointment details', async () => {
+    stub.resetLog();
+    stub.setFault('POST', '/public/v6/appointment/addappointment', { status: 200, body: {} });
+    try {
+      const result = await client.callTool({
+        name: 'addAppointment',
+        arguments: {
+          clientId: STUB_FIXTURES.clientId,
+          staffId: 42,
+          locationId: 1,
+          sessionTypeId: 9,
+          startDateTime: '2026-03-06T09:00:00',
+        },
+      });
+      expect(resultJson(result)).toEqual({
+        success: true,
+        message:
+          'Mindbody accepted the booking request but sent no appointment details. ' +
+          'Do not repeat the booking yet: that could book the client twice. ' +
+          'First look the appointment up with getStaffAppointments, using the clientId and the booking date as startDate and endDate.',
+      });
+      expect(stub.requestsTo('/public/v6/appointment/addappointment', 'POST')).toHaveLength(1);
+    } finally {
+      stub.clearFaults();
+    }
+  });
+
   itE2E('addAppointment sends Test and returns no appointment on a dry run', async () => {
     stub.resetLog();
 
@@ -1843,6 +1929,33 @@ describe('domain — appointments (read and write)', () => {
       StartDateTime: '2026-03-07T14:00:00',
       Notes: 'Moved to afternoon',
     });
+  });
+
+  itE2E('B152: updateAppointment reports success and asks for a lookup when Mindbody sends no appointment details', async () => {
+    stub.resetLog();
+    stub.setFault('POST', UPDATE_APPOINTMENT_PATH, { status: 200, body: {} });
+    try {
+      const result = await client.callTool({
+        name: 'updateAppointment',
+        arguments: {
+          clientId: CANCELLATION_FIXTURES.clientId,
+          appointmentId: CANCELLATION_FIXTURES.futureBookedA,
+          notes: 'Moved to afternoon',
+        },
+      });
+      expect(resultJson(result)).toEqual({
+        success: true,
+        rejected: [],
+        message:
+          'Mindbody accepted the update request but sent no appointment details. ' +
+          'Do not repeat the update yet: it may already be applied. ' +
+          'First look the appointment up with getStaffAppointments, using the clientId, the appointmentId in appointmentIds, ' +
+          'and a startDate and endDate that cover its date before and after the update.',
+      });
+      expect(stub.requestsTo(UPDATE_APPOINTMENT_PATH, 'POST')).toHaveLength(1);
+    } finally {
+      stub.clearFaults();
+    }
   });
 
   itE2E("updateAppointment refuses another client's appointment and makes no write", async () => {

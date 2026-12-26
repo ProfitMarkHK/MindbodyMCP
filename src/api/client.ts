@@ -4,6 +4,8 @@ import { usesCallerTokens } from './authMode.js';
 import { errorMessage } from '../utils/errors.js';
 import { assertMethodAllowed, isReadOnlyMode } from '../readOnly.js';
 import { PageReadAhead } from './pageReadAhead.js';
+import { UnknownWriteOutcomeError } from './unknownWriteOutcomeError.js';
+import { mayHaveReachedMindbodyUnanswered } from './writeOutcome.js';
 import { classifyFailure, isReplayableMethod, nextStep, type RetryState } from './retryPolicy.js';
 import { PAGED_GET_PATHS, type DeletePath, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
 
@@ -60,7 +62,7 @@ function unreadableReplyError(config: AxiosRequestConfig, status: number): Error
   if (isReplayableMethod(method)) {
     return new Error(`${base}; refusing to return an empty or partial result`);
   }
-  return new Error(
+  return new UnknownWriteOutcomeError(
     `${base}. The ${method} ${path} was NOT retried: the write may already have been applied by the server, ` +
       `and Mindbody's public API v6 documents no idempotency key that would make a replay safe. ` +
       `Reconcile before retrying: read the record back (appointments, visits, sales, client) and repeat the write only if it did not land.`
@@ -77,6 +79,10 @@ function headerValue(headers: Record<string, unknown> | undefined, name: string)
 function bearerToken(headers: Record<string, unknown> | undefined): string {
   const header = headerValue(headers, 'authorization');
   return header.toLowerCase().startsWith('bearer ') ? header.slice('bearer '.length) : '';
+}
+
+function withoutWriteRedirects(config: AxiosRequestConfig): AxiosRequestConfig {
+  return isReplayableMethod(config.method) ? config : { ...config, maxRedirects: 0 };
 }
 
 async function attachAuthHeaders<C extends AxiosRequestConfig>(config: C): Promise<C> {
@@ -113,7 +119,7 @@ export class MindbodyApiClient implements IMindbodyClient {
     for (;;) {
       let response: AxiosResponse<T>;
       try {
-        response = await this.client.request<T>(config);
+        response = await this.client.request<T>(withoutWriteRedirects(config));
       } catch (error: unknown) {
         const step = nextStep(classifyFailure(error), state, config.method);
         if (step === 'reauth') {
@@ -122,10 +128,8 @@ export class MindbodyApiClient implements IMindbodyClient {
         } else if (step === 'backoff') {
           await this.delay(this.retryDelay * Math.pow(2, state.backoffs));
           state.backoffs += 1;
-        } else if (step === 'fail-unreconciled') {
-          throw this.unreconciledError(config, error);
         } else {
-          throw this.formatError(error);
+          throw this.terminalError(config, error);
         }
         continue;
       }
@@ -148,8 +152,13 @@ export class MindbodyApiClient implements IMindbodyClient {
     await mindbodyAuth.renewCallerToken(bearerToken(failedHeaders as Record<string, unknown> | undefined));
   }
 
-  private unreconciledError(config: AxiosRequestConfig, error: unknown): Error {
-    return new Error(
+  private terminalError(config: AxiosRequestConfig, error: unknown): Error {
+    const outcomeUnknown = !isReplayableMethod(config.method) && mayHaveReachedMindbodyUnanswered(error);
+    return outcomeUnknown ? this.unreconciledError(config, error) : this.formatError(error);
+  }
+
+  private unreconciledError(config: AxiosRequestConfig, error: unknown): UnknownWriteOutcomeError {
+    return new UnknownWriteOutcomeError(
       `${this.formatError(error).message}. The ${requestMethod(config)} ${requestPath(config)} was NOT retried: ` +
       `the server may already have applied it, and Mindbody's public API v6 documents no idempotency key ` +
       `that would make a replay safe. Reconcile before retrying: read the record back ` +
