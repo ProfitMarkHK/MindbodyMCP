@@ -17,6 +17,9 @@ import {
 } from "../src/tools/clientManagement.js";
 import { SimpleCache } from "../src/cache/index.js";
 import type { IMindbodyClient } from "../src/api/client.js";
+import { epochMsToSiteLocal } from "../src/utils/siteTime.js";
+
+const HOUR_MS = 3_600_000;
 
 const spec = JSON.parse(
   readFileSync(resolve(__dirname, "../docs/openapi.json"), "utf-8")
@@ -329,6 +332,24 @@ describe("getClientVisitsTool (C-15)", () => {
     expect(result.summary.byClassType).toEqual({ "Vinyasa Flow": 1 });
   });
 
+  it("B133: counts an unattended visit as a no-show only once it has started, in the site's zone", async () => {
+    const siteZone = "Asia/Hong_Kong";
+    const unattended = (Id: number, offsetMs: number) => ({
+      Id,
+      StartDateTime: epochMsToSiteLocal(Date.now() + offsetMs, siteZone),
+      EndDateTime: epochMsToSiteLocal(Date.now() + offsetMs + HOUR_MS, siteZone),
+      SignedIn: false,
+      LateCancelled: false,
+    });
+    const result = await runVisits({
+      Visits: [unattended(1, -2 * HOUR_MS), unattended(2, 2 * HOUR_MS), unattended(3, 48 * HOUR_MS)],
+      Sites: [{ Id: -99, TimeZone: siteZone }],
+    });
+
+    expect(result.summary.totalNoShows).toBe(1);
+    expect(result.totalVisits).toBe(3);
+  });
+
   it("groups by the raw id as a string when the catalogue has no name", async () => {
     const result = await runVisits(catalogueHoldingNeitherVisitIdFixture);
 
@@ -624,6 +645,14 @@ describe("updateClientTool", () => {
     expect(post.body.CrossRegionalUpdate).toBe(false);
     expect(post.body.Client, "UpdateClientRequest nests the fields under Client").toEqual({ Id: "c-9", FirstName: "Grace B" });
     expect(Object.keys(post.body).sort()).toEqual(["Client", "CrossRegionalUpdate"]);
+  });
+
+  it("B108: sends an empty string as given and leaves omitted fields out", async () => {
+    const recorder = new PostBodyRecordingClient(createdClientResponse);
+
+    await updateClientTool("c-9", { firstName: "Grace B", email: "", mobilePhone: "", emergencyContactName: undefined }, recorder);
+
+    expect(recorder.posts[0].body.Client).toEqual({ Id: "c-9", FirstName: "Grace B", Email: "", MobilePhone: "" });
   });
 });
 

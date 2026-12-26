@@ -78,6 +78,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- Write tools also refuse a non-boolean `requirePayment`, `waitlist`, `inStore`, `staffRequested` or `useAccountCredit` before any request. `addClientToEnrollment` read `waitlist: "false"` as true, which skipped its duplicate-booking guard.
+- An invalid `MINDBODY_LATE_CANCEL_WINDOW_HOURS` (`24h`, `0`) was treated as unset, so `cancelClientBooking` with `lateCancel` omitted sent a normal cancel inside the intended window. It is now refused before any request, as invalid rules are; `lateCancel: false` still works.
+- The duplicate-booking guard of `addClientToEnrollment` missed a session the client already held when `enrollOpenDates` was not in the exact `YYYY-MM-DDTHH:mm:ss` text form. Seconds may now be left out, and a date with an offset, `Z` or fractional seconds is refused before any request.
+- `updateClient` dropped a field given as an empty string and still reported success. It now sends every field given.
+- `getClientVisits` no longer counts a visit that has not started yet as a no-show in `summary.totalNoShows`.
 - `resolveCheckoutService` returned `resolved` for a mapped service that is a multi-visit pack, after a hand edit of the pricing map or a catalogue change. It now returns `service_not_single_visit` with the pack's `count`.
 - The `checkoutShoppingCart` schema now says that `sendEmail` defaults to true. Behaviour is unchanged.
 - `checkoutShoppingCart` committed a real sale when `test` arrived as a non-boolean such as `"true"` or `1`. It now refuses before any request, as `addClientToClass` does, and every write tool applies the same rule to each `test`, `sendEmail`, `sendAccountEmails`, `lateCancel` and `applyPayment` it takes.

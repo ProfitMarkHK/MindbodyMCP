@@ -1048,7 +1048,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           'visitId, or startDateTime (site-local, optionally narrowed by classScheduleId). The client\'s schedule is read ' +
           '(the locator\'s day for startDateTime, otherwise today through 30 days) and only booked, non-waitlisted, ' +
           'non-signed-in, future rows are kept (an appointment must be Booked, Confirmed or Requested; any other status is refused before further reads); zero or several matches refuse with the candidates and write nothing. ' +
-          'lateCancel omitted: late when the start is inside the booking\'s window (first matching MINDBODY_LATE_CANCEL_WINDOW_RULES entry, else MINDBODY_LATE_CANCEL_WINDOW_HOURS), normal otherwise (normal when no window applies; refused when a rule cannot be decided or the rules are invalid). ' +
+          'lateCancel omitted: late when the start is inside the booking\'s window (first matching MINDBODY_LATE_CANCEL_WINDOW_RULES entry, else MINDBODY_LATE_CANCEL_WINDOW_HOURS), normal otherwise (normal when no window applies; refused when a rule cannot be decided or either setting is invalid). ' +
           'lateCancel true: refused outside the window or when none applies. The write goes through cancelAppointments, ' +
           'cancelEnrollmentVisits or removeClientFromClass by kind, so all their guards apply; waitlist entries are refused. ' +
           'Never retried: if the POST fails the schedule is re-read once and outcome is cancelled, still-booked or unknown. ' +
@@ -1142,8 +1142,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
             classScheduleId: { type: 'number', description: 'Enrollment ID (the `id` from getEnrollments)' },
-            enrollDateForward: { type: 'string', description: 'Enroll from this date on (YYYY-MM-DDTHH:mm:ss, site-local). Takes priority over enrollOpenDates' },
-            enrollOpenDates: { type: 'array', items: { type: 'string' }, description: 'Enroll only for these session date-times (YYYY-MM-DDTHH:mm:ss, site-local)' },
+            enrollDateForward: { type: 'string', description: 'Enroll from this date on (YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS], site-local, no offset). Takes priority over enrollOpenDates' },
+            enrollOpenDates: { type: 'array', items: { type: 'string' }, description: 'Enroll only for these session date-times (YYYY-MM-DDTHH:MM[:SS], site-local, no offset)' },
             waitlist: { type: 'boolean', description: 'Add to the enrollment waitlist instead (default false)' },
             waitlistEntryId: { type: 'number', description: 'Move this waitlist entry into the enrollment' },
             sendEmail: { type: 'boolean', description: 'Email the client (default false)' },
