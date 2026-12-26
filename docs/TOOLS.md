@@ -125,7 +125,7 @@ Get client's attendance history.
 
 Default window: the last 30 days through today in the site's zone.
 
-**Returns:** Visit history with attendance stats, no-shows, late cancels. A visit carries ids only (C-15), so `location` and `instructor` come from the cached location and staff catalogues and are `undefined` when the catalogue does not hold the id; `locationId` and `staffId` are always on the row. The `byLocation` and `byInstructor` roll-ups count signed-in visits under the resolved name, else the raw id, and skip a visit with neither.
+**Returns:** Visit history with attendance stats, no-shows, late cancels. `totalNoShows` counts visits that have started (site-local time) with neither a sign-in nor a late cancel; a visit still to come is listed and counted in `totalVisits`, but is not a no-show. A visit carries ids only (C-15), so `location` and `instructor` come from the cached location and staff catalogues and are `undefined` when the catalogue does not hold the id; `locationId` and `staffId` are always on the row. The `byLocation` and `byInstructor` roll-ups count signed-in visits under the resolved name, else the raw id, and skip a visit with neither.
 
 ### `getClientSchedule`
 A client's bookings in a window, one flat row per booking, for working out which booking to cancel. Read-only. Reads `GET /client/clientschedule` (every page, `IncludeWaitlistEntries: true`). When some rows have a `ClassId`, it also reads `GET /class/classes` for those classes, to learn their program. It does not decide whether a cancellation would be late: that is the cancel path's job. This tool reports timestamps only.
