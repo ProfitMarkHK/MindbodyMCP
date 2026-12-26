@@ -234,6 +234,30 @@ describe("cancelClientBookingTool: decision and routing", () => {
   });
 });
 
+describe("cancelClientBookingTool: invalid default window", () => {
+  for (const value of ["24h", "0", "-5", "Infinity"]) {
+    it(`B148: refuses an omitted lateCancel before any read when the window is ${JSON.stringify(value)}`, async () => {
+      process.env[LATE_CANCEL_WINDOW_ENV] = value;
+      const client = new StubClient();
+      dropIn(client, 1);
+      const result = await run(client, { classId: 201 });
+      expect(client.posts).toEqual([]);
+      expect(client.gets).toEqual([]);
+      expect(result).toMatchObject({ success: false, outcome: "refused" });
+      expect(result.message).toContain(`${LATE_CANCEL_WINDOW_ENV} is invalid: ${JSON.stringify(value)}`);
+    });
+  }
+
+  it("B148: still cancels normally when lateCancel is false", async () => {
+    process.env[LATE_CANCEL_WINDOW_ENV] = "24h";
+    const client = new StubClient();
+    dropIn(client, 1);
+    const result = await run(client, { classId: 201, lateCancel: false });
+    expect(result).toMatchObject({ success: true, mode: "normal" });
+    expect(client.posts[0].body.LateCancel).toBe(false);
+  });
+});
+
 describe("cancelClientBookingTool: resolution refusals", () => {
   it("refuses a waitlisted row with no POST and says it is a waitlist entry", async () => {
     const client = new StubClient();
