@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- The OAuth probe's callback listener now refuses a `fragment` response, the default for a web client, and points at `--url` then `--code`. It used to wait for a callback that could not carry the code.
 - The OAuth probe's contact-log read-back now starts one day before the UTC date, so it covers a site west of UTC in the evening, when the UTC date is already the next day.
 - The OAuth probe's `--keep-token` no longer loses both tokens when the refresh response states no `expires_in`. It uses the sign-in's lifetime, or keeps the refresh token alone when neither response states one.
 - `scripts/oauth-probe.ts --forget-token` now deletes the refresh token on macOS when no access token is stored, and tries it even when deleting the access token fails.

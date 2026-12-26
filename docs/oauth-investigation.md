@@ -245,6 +245,9 @@ list, and on prod also needs `--confirm-prod`. The launcher resolves `MINDBODY_*
 ([`docs/SECRETS.md`](SECRETS.md)). Unlike `op run`, the launcher does not mask
 secret values in output, so the probe's own redaction is the only guard.
 
+- With no mode flag the probe listens for the callback on plain HTTP. A Web client cannot use that with
+  its defaults: the portal refuses an HTTP redirect URI, and a browser never sends a `fragment`
+  response to a server, so the probe refuses that mode. Use `--url`, then `--code`.
 - `--url` saves the PKCE verifier and state to a mode-0600 temp file; `--code` reuses it and deletes
   it after the exchange. The sign-in code is single use (RFC 6749 §4.1.2); the access token is not:
   it lasts `expires_in` (3600 s) and serves any number of calls.

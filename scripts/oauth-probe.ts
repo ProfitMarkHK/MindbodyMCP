@@ -88,6 +88,8 @@ export const HELP = [
   '  --discovery        print the OIDC discovery facts: endpoints, auth methods, grants (Q8)',
   '  (none of these)    listen on 127.0.0.1:MB_OAUTH_PORT for the callback. The developer portal',
   '                     accepts only HTTPS redirect URIs (it refused a loopback one, 2026-11-18)',
+  '                     and this listener is plain HTTP, so use --url then --code. A fragment',
+  '                     response, the web client default, is refused here: no browser sends it',
   '',
   'Variables:',
   '  MB_OAUTH_CLIENT_ID      (required) public client ID from the developer portal',
@@ -966,6 +968,11 @@ export async function runProbe(
     return args.contactLog
       ? runContactLogTest(cfg, token, args.noteClientId!, 'source user', undefined, Boolean(args.commit), undefined, http)
       : runNoteTest(cfg, token, args.noteClientId!, 'source user', undefined, args.noteAppointmentId, http);
+  }
+  if (!args.code && !args.urlOnly && cfg.responseMode === 'fragment') {
+    throw new UsageError(
+      'The callback listener cannot receive a fragment response: the browser never sends it. Run with --url, then --code <code>.'
+    );
   }
   let saved: SavedState;
   if (args.code) {
