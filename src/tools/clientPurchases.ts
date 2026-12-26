@@ -113,7 +113,7 @@ function inferredEnd(startDate: string, startDay: string, today: string): string
   return dayStart(nextDay);
 }
 
-const OFFSET_FREE_TIME = /T((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(?:\.(?=\d)(\d*?)0*)?$/;
+const OFFSET_FREE_TIME = /^[^T]*T((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(?:\.(?=\d)(\d*?)0*)?$/;
 
 function sortableTimeOf(value: string): string | undefined {
   const match = OFFSET_FREE_TIME.exec(value);
