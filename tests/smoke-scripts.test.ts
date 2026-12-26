@@ -4,7 +4,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { requireToolsForEveryClient } from './support/smoke-checks.js';
-import { buildStubEnv, MindbodyStub, STUB_FIXTURES } from './support/mindbody-stub.js';
+import { buildStubEnv, MindbodyStub, STUB_CLASSES, STUB_FIXTURES } from './support/mindbody-stub.js';
 
 setDefaultTimeout(60_000);
 
@@ -70,6 +70,21 @@ describe('test:tool', () => {
     const { code, output } = await runScript(TOOL_SMOKE_SCRIPT);
     expect(output).toContain('Test failed: Teacher "Alexia Bauer" not found');
     expect(code).toBe(1);
+  });
+
+  it('marks a class taught by a substitute, and only that class', async () => {
+    const teacher = { Id: 7, Name: 'Alexia Bauer', FirstName: 'Alexia', LastName: 'Bauer' };
+    const classes = [true, false].map((Substitute, i) => ({ ...STUB_CLASSES[i], Staff: teacher, Substitute }));
+    const onePage = (key: string, rows: unknown[]) => ({
+      status: 200,
+      body: { [key]: rows, PaginationResponse: { RequestedLimit: 200, RequestedOffset: 0, PageSize: rows.length, TotalResults: rows.length } },
+    });
+    stub.setFault('GET', '/public/v6/staff/staff', onePage('StaffMembers', [teacher]));
+    stub.setFault('GET', '/public/v6/class/classes', onePage('Classes', classes));
+    const { code, output } = await runScript(TOOL_SMOKE_SCRIPT);
+    expect(output).toContain('Total Classes: 2');
+    expect(output.match(/SUBSTITUTE/g)).toHaveLength(1);
+    expect(code).toBe(0);
   });
 });
 

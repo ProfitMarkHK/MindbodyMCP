@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `bun run test:tool` now marks classes taught by a substitute.
 - `bun run test:tool` now exits when it is done: 0 on success and 1 when the tool call fails. It used to print the result and keep running, because the server's cache timer held the process open.
 - `bun run test:sse` now fails its concurrent-connections check when a client receives an empty tool list.
 - `bun run test:sse` now prints the site it read, and fails its `getSites` check when the tool answers with an error instead of a site.

@@ -21,7 +21,7 @@ async function printTeacherScheduleForAlexiaBauer(): Promise<boolean> {
       console.log(`  ${cls.startTime} (${cls.duration} min)`);
       console.log(`  Spots: ${cls.spotsAvailable}/${cls.totalSpots}`);
       if (cls.isCanceled) console.log('  ⚠️ CANCELED');
-      if (cls.isSubstitute) console.log('  👤 SUBSTITUTE');
+      if (cls.substitute) console.log('  👤 SUBSTITUTE');
       console.log();
     });
 
