@@ -891,8 +891,15 @@ export async function runProbe(
   if (args.discovery) return runDiscovery(http);
   if (args.keyOnly) return runKeyOnly(cfg, args, store, http);
   if (args.forgetToken) {
-    await forgetToken(cfg.siteId, store);
-    await forgetRefreshToken(cfg.siteId, store);
+    const failures: string[] = [];
+    for (const forget of [forgetToken, forgetRefreshToken]) {
+      try {
+        await forget(cfg.siteId, store);
+      } catch (err) {
+        failures.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (failures.length > 0) throw new Error(failures.join('; '));
     console.log(`Deleted any kept OAuth access and refresh tokens for site ${cfg.siteId}.`);
     return 0;
   }
