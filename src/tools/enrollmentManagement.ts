@@ -3,6 +3,7 @@ import { classCache, SimpleCache } from '../cache/index.js';
 import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
 import { errorMessage } from '../utils/errors.js';
 import { classLateCancelContext, lateCancelConfig, lateCancelConfigRefusal, lateCancelRefusalFor, type LateCancelConfig } from '../utils/lateCancel.js';
+import { isSiteLocalDate, isSiteLocalDateTime, padToSeconds } from '../utils/siteLocalDateTime.js';
 import {
   getSiteTimeZone,
   siteDateString,
@@ -274,6 +275,9 @@ export async function addClientToEnrollmentTool(
   const flagRefusal = nonBooleanFlagRefusal({ test, sendEmail });
   if (flagRefusal) return { success: false, classScheduleId, sessions: [], message: flagRefusal };
 
+  const dateRefusal = enrollmentDatesRefusal(enrollDateForward, enrollOpenDates);
+  if (dateRefusal) return { success: false, classScheduleId, sessions: [], message: dateRefusal };
+
   const heldRefusal = await existingSessionsRefusal(
     waitlist,
     client,
@@ -306,6 +310,18 @@ function enrollmentShapeRefusal(classScheduleId: number): AddClientToEnrollmentR
     sessions: [],
     message: 'classScheduleId must be a positive integer (the enrollment id from getEnrollments)',
   };
+}
+
+function enrollmentDatesRefusal(enrollDateForward: unknown, enrollOpenDates: unknown): string | null {
+  const forward = enrollDateForward ?? undefined;
+  if (forward !== undefined && !isSiteLocalDate(forward) && !isSiteLocalDateTime(forward)) {
+    return `enrollDateForward ${JSON.stringify(forward)} must be site-local YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS] with no offset; nothing was booked`;
+  }
+  const open = enrollOpenDates ?? [];
+  if (!Array.isArray(open)) return 'enrollOpenDates must be an array of session date-times; nothing was booked';
+  const invalid = open.filter((date) => !isSiteLocalDateTime(date));
+  if (invalid.length === 0) return null;
+  return `enrollOpenDates ${invalid.map((date) => JSON.stringify(date)).join(', ')} must be site-local YYYY-MM-DDTHH:MM[:SS] with no offset; nothing was booked`;
 }
 
 async function existingSessionsRefusal(
@@ -381,9 +397,10 @@ async function sessionsAlreadyHeld(
   const mine = enrollments.find((entry) => entry.classScheduleId === classScheduleId);
   if (!mine) return [];
 
+  const openStarts = new Set((enrollOpenDates ?? []).map(padToSeconds));
   const wanted = (session: ClientEnrollmentSession): boolean => {
     if (enrollDateForward) return session.startDateTime >= enrollDateForward;
-    if (enrollOpenDates && enrollOpenDates.length > 0) return enrollOpenDates.includes(session.startDateTime);
+    if (openStarts.size > 0) return openStarts.has(padToSeconds(session.startDateTime));
     return true;
   };
   return mine.sessions.filter((session) => !session.lateCancelled && !session.isWaitlisted && wanted(session));

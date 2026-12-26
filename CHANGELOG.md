@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- The duplicate-booking guard of `addClientToEnrollment` missed a session the client already held when `enrollOpenDates` was not in the exact `YYYY-MM-DDTHH:mm:ss` text form. Seconds may now be left out, and a date with an offset, `Z` or fractional seconds is refused before any request.
 - `updateClient` dropped a field given as an empty string and still reported success. It now sends every field given.
 - `getClientVisits` no longer counts a visit that has not started yet as a no-show in `summary.totalNoShows`.
 - `resolveCheckoutService` returned `resolved` for a mapped service that is a multi-visit pack, after a hand edit of the pricing map or a catalogue change. It now returns `service_not_single_visit` with the pack's `count`.

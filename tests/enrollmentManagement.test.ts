@@ -324,6 +324,37 @@ describe("addClientToEnrollmentTool", () => {
       expect(client.posts).toHaveLength(1);
     });
 
+    it("B139: finds a held session when an open date omits the seconds", async () => {
+      const { client, b } = enrolledClient();
+      client.visits = [visitRow(100003, 25203, `${b.slice(0, 16)}:00`)];
+      const result = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, undefined, [b.slice(0, 16)], false, false, false, undefined, client, client.cache);
+      expect(client.posts).toEqual([]);
+      expect(result.success).toBe(false);
+      expect(result.message).toContain("100003");
+    });
+
+    it("B139: refuses a date the guard cannot compare, before any request", async () => {
+      const { client, b } = enrolledClient();
+      const incomparable = [`${b}Z`, `${b}+08:00`, `${b}.000`, b.replace("T", " "), ""];
+      const requests: Array<[string | undefined, string[] | undefined]> = [
+        ...incomparable.map((date): [string, undefined] => [date, undefined]),
+        ...[...incomparable, b.slice(0, 10)].map((date): [undefined, string[]] => [undefined, [b, date]]),
+        [undefined, b as unknown as string[]],
+      ];
+      for (const [forward, open] of requests) {
+        const result = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, forward, open, false, false, false, undefined, client, client.cache);
+        expect(result.success, JSON.stringify([forward, open])).toBe(false);
+        expect(result.message).toContain("nothing was booked");
+        expect(client.callCount).toBe(0);
+      }
+    });
+
+    it("B139: accepts a date alone for enrollDateForward", async () => {
+      const { client, b } = enrolledClient();
+      const result = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, b.slice(0, 10), undefined, false, false, false, undefined, client, client.cache);
+      expect(result.message).toContain("already holds 1 of the requested session(s)");
+    });
+
     it("skips the check for waitlist requests and books when the client holds nothing", async () => {
       const { client } = enrolledClient();
       const waitlisted = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, undefined, undefined, true, false, false, undefined, client, client.cache);
