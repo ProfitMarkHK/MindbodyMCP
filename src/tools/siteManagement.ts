@@ -1,6 +1,19 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
-import { getSelectedSite, SiteSelectionError, type SiteSummary } from '../utils/siteTime.js';
+import { configuredSiteId, getSelectedSite, SiteSelectionError, type SiteSummary } from '../utils/siteTime.js';
+
+function locationsAreReadFrom(site: any): boolean {
+  const configured = configuredSiteId();
+  return configured === undefined || String(site.Id) === configured;
+}
+
+async function locationCount(client: IMindbodyClient, cache: SimpleCache): Promise<number | undefined> {
+  try {
+    return (await getLocationsTool(client, cache)).totalLocations;
+  } catch {
+    return undefined;
+  }
+}
 
 export async function getSitesTool(
   siteId?: string | number,
@@ -40,12 +53,7 @@ export async function getSitesTool(
     throw error;
   }
 
-  let totalLocations: number | undefined;
-  try {
-    totalLocations = (await getLocationsTool(client, cache)).totalLocations;
-  } catch {
-    totalLocations = undefined;
-  }
+  const totalLocations = locationsAreReadFrom(site) ? await locationCount(client, cache) : undefined;
 
   return {
     site: {
