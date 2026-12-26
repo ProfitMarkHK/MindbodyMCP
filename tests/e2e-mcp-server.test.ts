@@ -2496,6 +2496,15 @@ describe('tools/call — error handling', () => {
     expect(tools, 'the connection survives an unknown tool').toHaveLength(EXPECTED_TOOL_NAMES.length);
   });
 
+  itE2E('B112: answers a tool call that omits arguments exactly as one that sends an empty object', async () => {
+    const omitted = await client.callTool({ name: 'getClients' });
+    const empty = await client.callTool({ name: 'getClients', arguments: {} });
+    expect(resultText(omitted)).not.toContain('undefined');
+    expect(omitted.isError).toBeFalsy();
+    expect(resultJson(omitted).totalClients).toBeGreaterThan(0);
+    expect(resultJson(omitted)).toEqual(resultJson(empty));
+  });
+
   itE2E('returns a clean error result when a required argument is missing', async () => {
     const result = await client.callTool({
       name: 'getClientVisits',

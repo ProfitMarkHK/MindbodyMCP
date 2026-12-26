@@ -1715,7 +1715,7 @@ export const callToolHandler = async (request: CallToolRequest): Promise<CallToo
     assertToolAllowed(name);
     const handler = toolHandlers[name];
     if (!handler) return unknownToolResult(name);
-    return await handler(args as ToolArguments);
+    return await handler((args ?? {}) as ToolArguments);
   } catch (error: unknown) {
     return toolErrorResult(error);
   }
