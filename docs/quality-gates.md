@@ -887,7 +887,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   **How it is enforced: by the type checker.** `scripts/update-spec.ts`
   generates [`src/api/specPaths.ts`](../src/api/specPaths.ts) from the spec:
   `PAGED_GET_PATHS` (GETs with `request.limit` and `request.offset`),
-  `SINGLE_GET_PATHS` and `POST_PATHS`, lowercased without `/public/v{version}`,
+  `SINGLE_GET_PATHS`, `POST_PATHS` and `DELETE_PATHS`, lowercased without `/public/v{version}`,
   plus their union types (a `{param}` segment accepts any string). `bun run
   spec:paths` rewrites it offline; `bun run spec:update` rewrites it with the spec.
   `IMindbodyClient` takes those types:
@@ -898,6 +898,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   - `fetchAllPages(client, url: PagedGetPath, …)`, so paging a non-paged path
     does not compile;
   - `post(url: PostPath, …)`;
+  - `delete(url: DeletePath, config?)`;
   - `request` is private to `MindbodyApiClient`, so nothing outside the
     transport can send a raw config.
 

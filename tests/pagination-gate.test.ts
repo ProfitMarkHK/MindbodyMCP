@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "fs";
 import { join, relative, resolve, sep } from "path";
 import { mindbodyAuth, MindbodyAuthError } from "../src/api/auth.js";
 import { fetchAllPages, MindbodyApiClient } from "../src/api/client.js";
-import { PAGED_GET_PATHS, POST_PATHS, SINGLE_GET_PATHS } from "../src/api/specPaths.js";
+import { DELETE_PATHS, PAGED_GET_PATHS, POST_PATHS, SINGLE_GET_PATHS } from "../src/api/specPaths.js";
 import { renderSpecPaths, SPEC_PATHS_FILE } from "../scripts/update-spec.js";
 import { SpecValidatingClient } from "./spec-validating-client.js";
 import { AUTH_SETUP_ENV, useSharedLogin } from "./support/auth-setup.js";
@@ -98,8 +98,9 @@ describe("Gate 13: spec paths are generated", () => {
     expect(SINGLE_GET_PATHS).toContain("/class/classvisits");
     expect(SINGLE_GET_PATHS).toContain("/site/activationcode");
     expect(POST_PATHS, "spelled /crossSite/ in the spec").toContain("/crosssite/copycreditcard");
+    expect(DELETE_PATHS).toContain("/client/deletecontactlog");
     expect(PAGED_GET_PATHS.length).toBeGreaterThan(40);
-    for (const p of [...PAGED_GET_PATHS, ...SINGLE_GET_PATHS, ...POST_PATHS]) expect(p).toBe(p.toLowerCase());
+    for (const p of [...PAGED_GET_PATHS, ...SINGLE_GET_PATHS, ...POST_PATHS, ...DELETE_PATHS]) expect(p).toBe(p.toLowerCase());
   });
 });
 
