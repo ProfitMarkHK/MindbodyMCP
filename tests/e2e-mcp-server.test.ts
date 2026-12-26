@@ -337,6 +337,14 @@ describe('tools/list', () => {
     }
   });
 
+  itE2E('B107: updateAppointment names the statuses that refuse applyPayment, not the clock', async () => {
+    const { tools } = await client.listTools();
+    const tool = tools.find((entry) => entry.name === 'updateAppointment');
+    const properties = tool!.inputSchema.properties as Record<string, { description: string }>;
+    expect(properties.applyPayment.description).toContain('Completed or NoShow');
+    expect(properties.applyPayment.description).not.toContain('already taken place');
+  });
+
   itE2E('tells callers that sale times are site-local, not UTC (#132)', async () => {
     const { tools } = await client.listTools();
     for (const name of ['getSales', 'getSale', 'getClientPurchases']) {

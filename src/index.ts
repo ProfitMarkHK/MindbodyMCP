@@ -996,7 +996,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
               type: 'boolean',
               description:
                 "Apply a current applicable client service from the client's account. Refused alongside a " +
-                'reschedule, and on an appointment that has already taken place.',
+                'reschedule, and on a Completed or NoShow appointment.',
             },
             test: {
               type: 'boolean',
