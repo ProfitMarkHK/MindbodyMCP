@@ -1,7 +1,7 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { errorMessage } from '../utils/errors.js';
-import { withDefaultDates } from '../utils/siteTime.js';
+import { resolveReadTimeZone, siteLocalToEpochMs, withDefaultDates } from '../utils/siteTime.js';
 import { AddArrivalResponse, Visit } from '../types/mindbody.js';
 import { locationNames, staffNames } from './lookups.js';
 
@@ -15,6 +15,15 @@ export function nameFor(index: Map<number, string>, id: unknown): string | undef
 function rollupKeyOrSkip(name: string | undefined, id: unknown): string | undefined {
   if (name !== undefined) return name;
   return typeof id === 'number' && Number.isFinite(id) ? String(id) : undefined;
+}
+
+async function countNoShows(visits: Visit[], client: IMindbodyClient, cache: SimpleCache): Promise<number> {
+  const unattended = visits.filter((visit) => !visit.SignedIn && !visit.LateCancelled);
+  if (unattended.length === 0) return 0;
+  const timeZone = await resolveReadTimeZone(client, cache);
+  const nowMs = Date.now();
+  const notYetStarted = unattended.filter((visit) => siteLocalToEpochMs(visit.StartDateTime, timeZone) > nowMs);
+  return unattended.length - notYetStarted.length;
 }
 
 export async function getClientVisitsTool(
@@ -88,7 +97,7 @@ export async function getClientVisitsTool(
 
   const summary = {
     totalAttended: visits.filter(v => v.signedIn).length,
-    totalNoShows: visits.filter(v => !v.signedIn && !v.lateCancel).length,
+    totalNoShows: await countNoShows(visitsRaw, client, cache),
     totalLateCancels: visits.filter(v => v.lateCancel).length,
     byLocation: {} as Record<string, number>,
     byClassType: {} as Record<string, number>,

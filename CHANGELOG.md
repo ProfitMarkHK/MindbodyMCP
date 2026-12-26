@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `getClientVisits` no longer counts a visit that has not started yet as a no-show in `summary.totalNoShows`.
 - `resolveCheckoutService` returned `resolved` for a mapped service that is a multi-visit pack, after a hand edit of the pricing map or a catalogue change. It now returns `service_not_single_visit` with the pack's `count`.
 - The `checkoutShoppingCart` schema now says that `sendEmail` defaults to true. Behaviour is unchanged.
 - `checkoutShoppingCart` committed a real sale when `test` arrived as a non-boolean such as `"true"` or `1`. It now refuses before any request, as `addClientToClass` does, and every write tool applies the same rule to each `test`, `sendEmail`, `sendAccountEmails`, `lateCancel` and `applyPayment` it takes.
