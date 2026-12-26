@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- The SSE server now sends `Access-Control-Allow-Origin` on its `401`, `403` and `404` answers too, as `docs/SSE_DEPLOYMENT.md` says, so a browser client can read why it was refused. The value is still `MCP_CORS_ORIGIN`, and nothing that was refused is now allowed.
 - An option written as `--flag=value` (`--ssl-cert=cert.pem`, `--transport=sse`, `--read-only=true`) now refuses to start and names the option. It used to be ignored, so TLS asked for that way was served as plain HTTP.
 - A `--port`, `MCP_PORT` or `PORT` that is not a whole number from 1 to 65535 now refuses to start and names the setting. It used to be replaced by 3000 without a message.
 - The server reports the version in `package.json` in `initialize`, `/health` and `/info`. It used to report 2.0.0 whatever version was installed. The example files no longer pin `MCP_SERVER_VERSION`; it still overrides the version when set.
