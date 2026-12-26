@@ -352,6 +352,50 @@ for (const token of [PER_RUN_RANDOM_TOKEN, undefined]) {
   });
 }
 
+interface RealServer {
+  port: number;
+  stderr: () => string;
+}
+
+async function withRealSseServer(
+  env: Record<string, string>,
+  cwd: string,
+  run: (server: RealServer) => Promise<void>,
+): Promise<void> {
+  const port = await freePort();
+  const proc = Bun.spawn(
+    [BUN_BINARY, 'run', SERVER_ENTRY, '--transport', 'sse', '--host', '127.0.0.1', '--port', String(port)],
+    { cwd, env, stdout: 'ignore', stderr: 'pipe' },
+  );
+  let stderr = '';
+  void (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of proc.stderr as ReadableStream<Uint8Array>) stderr += decoder.decode(chunk, { stream: true });
+  })();
+  try {
+    const deadline = Date.now() + 10_000;
+    while (!stderr.includes('listening on')) {
+      if (Date.now() > deadline || proc.exitCode !== null) throw new Error(`server did not start; stderr:\n${stderr}`);
+      await Bun.sleep(25);
+    }
+    await run({ port, stderr: () => stderr });
+  } finally {
+    proc.kill();
+    await proc.exited;
+  }
+}
+
+async function callGetSites(port: number) {
+  const { client, transport } = sseClient(port, undefined);
+  await client.connect(transport);
+  try {
+    const result = await client.callTool({ name: 'getSites', arguments: {} });
+    return JSON.parse((result.content as Array<{ type: string; text: string }>)[0].text);
+  } finally {
+    await client.close();
+  }
+}
+
 describe('SSE round trip (issue #42) against the real server and the Mindbody stub', () => {
   let stub: MindbodyStub;
   let scratchDir: string;
@@ -380,23 +424,7 @@ describe('SSE round trip (issue #42) against the real server and the Mindbody st
 
   for (const token of [PER_RUN_RANDOM_TOKEN, undefined]) {
     it(`${token ? 'with' : 'without'} MCP_AUTH_TOKEN: initialize, tools/list matching STDIO, and getLocations`, async () => {
-      const port = await freePort();
-      const proc = Bun.spawn(
-        [BUN_BINARY, 'run', SERVER_ENTRY, '--transport', 'sse', '--host', '127.0.0.1', '--port', String(port)],
-        { cwd: scratchDir, env: token ? { ...env, MCP_AUTH_TOKEN: token } : env, stdout: 'ignore', stderr: 'pipe' },
-      );
-      let stderr = '';
-      void (async () => {
-        const decoder = new TextDecoder();
-        for await (const chunk of proc.stderr as ReadableStream<Uint8Array>) stderr += decoder.decode(chunk, { stream: true });
-      })();
-      try {
-        const deadline = Date.now() + 10_000;
-        while (!stderr.includes('listening on')) {
-          if (Date.now() > deadline || proc.exitCode !== null) throw new Error(`server did not start; stderr:\n${stderr}`);
-          await Bun.sleep(25);
-        }
-
+      await withRealSseServer(token ? { ...env, MCP_AUTH_TOKEN: token } : env, scratchDir, async ({ port, stderr }) => {
         if (token) {
           const anonymous = sseClient(port, undefined);
           await expect(anonymous.client.connect(anonymous.transport)).rejects.toThrow(/401/);
@@ -417,31 +445,13 @@ describe('SSE round trip (issue #42) against the real server and the Mindbody st
         } finally {
           await client.close();
         }
-        expect(stderr).not.toContain(PER_RUN_RANDOM_TOKEN);
-      } finally {
-        proc.kill();
-        await proc.exited;
-      }
+        expect(stderr()).not.toContain(PER_RUN_RANDOM_TOKEN);
+      });
     }, 30_000);
   }
 
   it('read-only mode keeps SSE message POSTs working: reads answer, write tools are absent and refused', async () => {
-    const port = await freePort();
-    const proc = Bun.spawn(
-      [BUN_BINARY, 'run', SERVER_ENTRY, '--transport', 'sse', '--host', '127.0.0.1', '--port', String(port)],
-      { cwd: scratchDir, env: { ...env, MCP_READ_ONLY: 'true' }, stdout: 'ignore', stderr: 'pipe' },
-    );
-    let stderr = '';
-    void (async () => {
-      const decoder = new TextDecoder();
-      for await (const chunk of proc.stderr as ReadableStream<Uint8Array>) stderr += decoder.decode(chunk, { stream: true });
-    })();
-    try {
-      const deadline = Date.now() + 10_000;
-      while (!stderr.includes('listening on')) {
-        if (Date.now() > deadline || proc.exitCode !== null) throw new Error(`server did not start; stderr:\n${stderr}`);
-        await Bun.sleep(25);
-      }
+    await withRealSseServer({ ...env, MCP_READ_ONLY: 'true' }, scratchDir, async ({ port }) => {
       const { client, transport } = sseClient(port, undefined);
       await client.connect(transport);
       try {
@@ -455,9 +465,45 @@ describe('SSE round trip (issue #42) against the real server and the Mindbody st
       } finally {
         await client.close();
       }
+    });
+  }, 30_000);
+
+  it('three concurrent SDK clients each receive a non-empty tool list', async () => {
+    await withRealSseServer(env, scratchDir, async ({ port }) => {
+      const connections = Array.from({ length: 3 }, () => sseClient(port, undefined));
+      try {
+        await Promise.all(connections.map(({ client, transport }) => client.connect(transport)));
+        const lists = await Promise.all(connections.map(({ client }) => client.listTools()));
+        expect(lists).toHaveLength(3);
+        for (const { tools } of lists) {
+          expect(tools.length).toBeGreaterThan(0);
+          expect(tools.map((tool) => tool.name)).toEqual(stdioToolNames);
+        }
+      } finally {
+        await Promise.all(connections.map(({ client }) => client.close()));
+      }
+    });
+  }, 30_000);
+
+  it('getSites over SSE returns the configured site', async () => {
+    await withRealSseServer(env, scratchDir, async ({ port }) => {
+      const payload = await callGetSites(port);
+      expect(payload.error).toBeUndefined();
+      expect(payload.site).toMatchObject({ id: -99, name: 'E2E Stub Studio' });
+    });
+  }, 30_000);
+
+  it('getSites over SSE returns an error and no site when Mindbody lists no sites', async () => {
+    const configuredSites = stub.sites;
+    stub.sites = [];
+    try {
+      await withRealSseServer(env, scratchDir, async ({ port }) => {
+        const payload = await callGetSites(port);
+        expect(payload.site).toBeUndefined();
+        expect(payload.error).toMatch(/returned no site/);
+      });
     } finally {
-      proc.kill();
-      await proc.exited;
+      stub.sites = configuredSites;
     }
   }, 30_000);
 });

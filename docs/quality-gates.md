@@ -598,9 +598,9 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     outside Gate 2, still inside Gate 1's `bun test`: `tests/sse-routing.test.ts`
     runs the routing in-process and the real `src/index.ts` with
     `--transport sse` against this stub (`initialize`, `tools/list` compared
-    with STDIO, one tool call, with and without `MCP_AUTH_TOKEN`), and
-    `tests/sse-auth.test.ts` covers the bearer check. `bun run test:sse` remains
-    a manual script for a server that is already listening.
+    with STDIO, `getLocations`, with and without `MCP_AUTH_TOKEN`; three
+    concurrent clients; `getSites` with a site and with none), and
+    `tests/sse-auth.test.ts` covers the bearer check and the `/info` transport type.
   - **Streamable HTTP transport.** `tests/http-server.test.ts` covers the server
     in-process: the `/health` and `/mcp` routes, the Cloudflare Access JWT check
     (issuer, audience, expiry, RS256), the loopback-only rule for
