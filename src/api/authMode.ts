@@ -4,7 +4,6 @@ export const REMOVED_AUTH_MODE_ENV = 'MINDBODY_AUTH_MODE';
 export const SIGN_IN_PATH = '/oauth/start';
 export const SIGN_IN_CALLBACK_PATH = '/oauth/callback';
 export const LOCAL_SIGN_IN_COMMAND = 'bun run signin';
-export const LOCAL_SIGN_OUT_COMMAND = 'bun run signout';
 export const START_SIGN_IN_TOOL = 'startMindbodySignIn';
 export const COMPLETE_SIGN_IN_TOOL = 'completeMindbodySignIn';
 export const SIGN_OUT_TOOL = 'signOutOfMindbody';
