@@ -201,5 +201,6 @@ describe('layer 2 (issue #5): tool errors as the MCP caller sees them over STDIO
     });
     expect(result.isError).toBeFalsy();
     expect(JSON.parse(textOf(result)).teacher.name).toBe('Ada Lovelace');
+    expect(textOf(result)).toBe(JSON.stringify(JSON.parse(textOf(result))));
   });
 });
