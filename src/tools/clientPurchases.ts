@@ -7,6 +7,10 @@ import { defaultDateRange, saleStampConverter } from '../utils/siteTime.js';
 
 export const CLIENT_PURCHASES_DEFAULT_DAYS = 365;
 
+const FIRST_SUPPORTED_YEAR = 1900;
+const LAST_SUPPORTED_YEAR = 2100;
+const SUPPORTED_YEARS = `${FIRST_SUPPORTED_YEAR} to ${LAST_SUPPORTED_YEAR}`;
+
 export interface GetClientPurchasesOptions {
   startDate?: string;
   endDate?: string;
@@ -54,7 +58,19 @@ function toPurchase(r: ClientPurchaseRecord, saleTime: (stamp: string | undefine
   };
 }
 
-function calendarDayOf(field: 'startDate' | 'endDate', value: string): string {
+type DateField = 'startDate' | 'endDate';
+
+function suppliedDate(field: DateField, value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new Error(
+      `getClientPurchases ${field} must be YYYY-MM-DD or a timestamp that starts with one; got ${JSON.stringify(value)}. Leave it out to use the default`
+    );
+  }
+  return value;
+}
+
+function calendarDayOf(field: DateField, value: string): string {
   const day = getDateOnly(value);
   if (!isCalendarDate(day)) {
     throw new Error(
@@ -64,8 +80,37 @@ function calendarDayOf(field: 'startDate' | 'endDate', value: string): string {
   return day;
 }
 
+function isSupportedYear(day: string): boolean {
+  const year = Number(day.slice(0, 4));
+  return year >= FIRST_SUPPORTED_YEAR && year <= LAST_SUPPORTED_YEAR;
+}
+
+function loneDayOf(field: DateField, value: string): string {
+  const day = calendarDayOf(field, value);
+  if (!isSupportedYear(day)) {
+    throw new Error(`getClientPurchases ${field} given alone must be in the years ${SUPPORTED_YEARS}; got "${value}"`);
+  }
+  return day;
+}
+
 function defaultStartBefore(endDate: string): string {
-  return addDays(calendarDayOf('endDate', endDate), -CLIENT_PURCHASES_DEFAULT_DAYS);
+  const start = addDays(loneDayOf('endDate', endDate), -CLIENT_PURCHASES_DEFAULT_DAYS);
+  if (!isSupportedYear(start)) {
+    throw new Error(
+      `getClientPurchases endDate "${endDate}" gives a default start of ${start}, outside the years ${SUPPORTED_YEARS}; give startDate too`
+    );
+  }
+  return start;
+}
+
+function inferredEnd(startDate: string, startDay: string, today: string): string {
+  if (startDay < today) return today;
+  if (startDate === startDay) return startDay;
+  const nextDay = addDays(startDay, 1);
+  if (startDate.startsWith(`${startDay}T24`)) {
+    throw new Error(`getClientPurchases startDate "${startDate}" is the end of its day; give ${nextDay} instead`);
+  }
+  return dayStart(nextDay);
 }
 
 function explicitPurchaseRange(startDate: string, endDate: string): { start: string; end: string } {
@@ -83,12 +128,14 @@ async function purchaseDateRange(
   cache: SimpleCache,
   now: Date
 ): Promise<{ start: string; end: string }> {
-  if (options.startDate && options.endDate) return explicitPurchaseRange(options.startDate, options.endDate);
-  if (options.endDate) return { start: defaultStartBefore(options.endDate), end: options.endDate };
-  const startDay = options.startDate ? calendarDayOf('startDate', options.startDate) : undefined;
+  const startDate = suppliedDate('startDate', options.startDate);
+  const endDate = suppliedDate('endDate', options.endDate);
+  if (startDate !== undefined && endDate !== undefined) return explicitPurchaseRange(startDate, endDate);
+  if (endDate !== undefined) return { start: defaultStartBefore(endDate), end: endDate };
+  const startDay = startDate === undefined ? undefined : loneDayOf('startDate', startDate);
   const defaults = await defaultDateRange(-CLIENT_PURCHASES_DEFAULT_DAYS, client, cache, now);
-  if (!startDay) return defaults;
-  return { start: options.startDate, end: startDay > defaults.end ? startDay : defaults.end };
+  if (startDay === undefined) return defaults;
+  return { start: startDate, end: inferredEnd(startDate, startDay, defaults.end) };
 }
 
 export async function getClientPurchasesTool(

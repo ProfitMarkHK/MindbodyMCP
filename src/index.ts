@@ -540,8 +540,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
-            startDate: { type: 'string', description: 'Purchases on or after this site-local date (YYYY-MM-DD). Must be a valid calendar date, not after endDate; given alone, the date part of a timestamp is used to choose the end. Default: 365 days before endDate, or before today when endDate is not given either' },
-            endDate: { type: 'string', description: 'Purchases up to the end of this site-local date (YYYY-MM-DD). Must be a valid calendar date; given alone, the date part of a timestamp is used to choose the start. Default: today at the site, or the day of startDate if later' },
+            startDate: { type: 'string', description: 'Purchases on or after this site-local date (YYYY-MM-DD, sent as T00:00:00). A timestamp with a T keeps its own time. The date part must be a valid calendar date, and in the years 1900 to 2100 when given alone; the time part is not validated. Must not be after endDate. Leave out for the default; an empty string is refused. Default: 365 days before endDate, or before today when endDate is not given either' },
+            endDate: { type: 'string', description: 'Purchases up to this site-local date (YYYY-MM-DD, sent as T23:59:59). A timestamp with a T keeps its own time, so 2026-10-31T12:00:00 stops at noon: pass only the date for the whole day. The date part must be a valid calendar date; given alone, it and the start 365 days before it must be in the years 1900 to 2100; the time part is not validated. Leave out for the default; an empty string is refused. Default: today at the site, or the day of startDate if later' },
             saleId: { type: 'number', description: 'Only the record for this sale ID' },
           },
           required: ['clientId'],
@@ -1361,8 +1361,8 @@ const clientToolHandlers: Record<string, ToolHandler> = {
   },
   getClientPurchases: async (args) => {
     const purchasesResult = await getClientPurchasesTool(args.clientId as string, {
-      startDate: typeof args.startDate === 'string' ? args.startDate : undefined,
-      endDate: typeof args.endDate === 'string' ? args.endDate : undefined,
+      startDate: args.startDate as string | undefined,
+      endDate: args.endDate as string | undefined,
       saleId: typeof args.saleId === 'number' ? args.saleId : undefined,
     });
     return jsonResult(purchasesResult);

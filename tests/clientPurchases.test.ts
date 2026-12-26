@@ -183,16 +183,22 @@ describe("getClientPurchasesTool (issue #25)", () => {
 
   it.each([
     ["a future date ends on its own day", "2026-12-25", "2026-12-25T00:00:00", "2026-12-25T23:59:59"],
-    ["a future timestamp ends on its own day", "2026-12-25T10:30:00", "2026-12-25T10:30:00", "2026-12-25T23:59:59"],
+    ["a future timestamp ends at the following midnight", "2026-12-25T10:30:00", "2026-12-25T10:30:00", "2026-12-26T00:00:00"],
+    ["a fractional second late today", "2026-10-31T23:59:59.500", "2026-10-31T23:59:59.500", "2026-11-01T00:00:00"],
+    ["a fractional second late on a future day", "2026-12-31T23:59:59.500", "2026-12-31T23:59:59.500", "2027-01-01T00:00:00"],
+    ["exactly 23:59:59 today", "2026-10-31T23:59:59", "2026-10-31T23:59:59", "2026-11-01T00:00:00"],
+    ["exactly 23:59:59 on a future day", "2026-12-25T23:59:59", "2026-12-25T23:59:59", "2026-12-26T00:00:00"],
+    ["a past timestamp still runs through today", "2026-10-30T23:59:59.500", "2026-10-30T23:59:59.500", "2026-10-31T23:59:59"],
+    ["the last supported day", "2100-12-31T23:59:59", "2100-12-31T23:59:59", "2101-01-01T00:00:00"],
     ["tomorrow at the site, already today in UTC, ends on its own day", "2026-11-01", "2026-11-01T00:00:00", "2026-11-01T23:59:59"],
     ["today at the site ends today", "2026-10-31", "2026-10-31T00:00:00", "2026-10-31T23:59:59"],
     ["a past date still runs through today", "2024-06-15", "2024-06-15T00:00:00", "2026-10-31T23:59:59"],
-  ])("a lone startDate never sends an inverted range: %s", async (_case, startDate, StartDate, EndDate) => {
+  ])("a lone startDate never sends an inverted or empty range: %s", async (_case, startDate, StartDate, EndDate) => {
     const client = purchasesClient([]);
     await getClientPurchasesTool("c-1", { startDate }, client, client.cache, new Date("2026-11-01T05:00:00Z"));
     const { params } = client.purchaseCalls()[0];
     expect(params).toMatchObject({ StartDate, EndDate });
-    expect(String(params.StartDate) <= String(params.EndDate)).toBe(true);
+    expect(String(params.StartDate) < String(params.EndDate)).toBe(true);
   });
 
   it.each(["2025-02-29", "2026-13-01", "yesterday"])("refuses a lone startDate that is not a real calendar day: %s", async (startDate) => {
@@ -223,6 +229,57 @@ describe("getClientPurchasesTool (issue #25)", () => {
     const client = purchasesClient([]);
     await getClientPurchasesTool("c-1", { startDate, endDate }, client, client.cache);
     expect(client.purchaseCalls()[0].params).toMatchObject({ StartDate, EndDate });
+  });
+
+  it.each([
+    ["startDate", "0000-01-01"],
+    ["startDate", "1899-12-31"],
+    ["startDate", "2101-01-01"],
+    ["startDate", "9999-12-31T10:00:00"],
+    ["endDate", "0000-01-01"],
+    ["endDate", "1899-12-31"],
+    ["endDate", "2101-01-01"],
+  ])("refuses a lone %s outside the supported years: %s", async (field, value) => {
+    const client = purchasesClient([]);
+    await expect(getClientPurchasesTool("c-1", { [field]: value }, client, client.cache)).rejects.toThrow("given alone must be in the years 1900 to 2100");
+    expect(client.calls.length).toBe(0);
+  });
+
+  it("refuses a lone endDate whose default start falls before the supported years", async () => {
+    const client = purchasesClient([]);
+    await expect(getClientPurchasesTool("c-1", { endDate: "1900-12-31" }, client, client.cache)).rejects.toThrow("default start of 1899-12-31");
+    expect(client.calls.length).toBe(0);
+  });
+
+  it("accepts the earliest lone endDate whose default start is supported", async () => {
+    const client = purchasesClient([]);
+    await getClientPurchasesTool("c-1", { endDate: "1901-01-01" }, client, client.cache);
+    expect(client.purchaseCalls()[0].params).toMatchObject({ StartDate: "1900-01-01T00:00:00", EndDate: "1901-01-01T23:59:59" });
+  });
+
+  it.each([
+    ["undefined", undefined],
+    ["null", null],
+  ])("a date passed as %s is omitted", async (_case, omitted) => {
+    const client = purchasesClient([]);
+    await getClientPurchasesTool("c-1", { startDate: omitted, endDate: omitted }, client, client.cache, new Date("2026-10-31T12:00:00Z"));
+    expect(client.purchaseCalls()[0].params).toMatchObject({ StartDate: "2025-10-31T00:00:00", EndDate: "2026-10-31T23:59:59" });
+  });
+
+  it.each([
+    ["an end at noon", "2026-10-31T09:00:00", "2026-10-31T12:00:00", "2026-10-31T09:00:00", "2026-10-31T12:00:00"],
+    ["years a lone date may not use", "1800-01-01", "9999-12-31", "1800-01-01T00:00:00", "9999-12-31T23:59:59"],
+  ])("sends a supplied pair unchanged: %s", async (_case, startDate, endDate, StartDate, EndDate) => {
+    const client = purchasesClient([]);
+    await getClientPurchasesTool("c-1", { startDate, endDate }, client, client.cache);
+    expect(client.purchaseCalls()[0].params).toMatchObject({ StartDate, EndDate });
+  });
+
+  it("refuses a lone startDate at T24:00:00 today, which would leave an empty range", async () => {
+    const client = purchasesClient([]);
+    const call = getClientPurchasesTool("c-1", { startDate: "2026-10-31T24:00:00" }, client, client.cache, new Date("2026-11-01T05:00:00Z"));
+    await expect(call).rejects.toThrow("give 2026-11-01 instead");
+    expect(client.purchaseCalls().length).toBe(0);
   });
 
   it("maps every listed field, including the nested sale items and payments", async () => {
