@@ -60,6 +60,11 @@ export class SpecValidatingClient implements IMindbodyClient {
     return this.fixture as T;
   }
 
+  async delete<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
+    this.validate("delete", url, config?.params);
+    return this.fixture as T;
+  }
+
   private validate(method: string, toolPath: string, params?: Record<string, unknown>): void {
     const specPath = this.resolveSpecPath(toolPath);
     if (!specPath) {
@@ -79,7 +84,7 @@ export class SpecValidatingClient implements IMindbodyClient {
       );
     }
 
-    if (method === "get" && params) {
+    if ((method === "get" || method === "delete") && params) {
       this.validateQueryParams(toolPath, operation, params);
     }
 

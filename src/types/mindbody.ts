@@ -15,6 +15,7 @@ export interface Staff {
   FirstName: string;
   LastName: string;
   Name: string;
+  DisplayName?: string;
   Email?: string;
   MobilePhone?: string;
   ImageUrl?: string;
@@ -344,6 +345,38 @@ export interface ClientFormulaNote {
   StaffFirstName?: string;
   StaffLastName?: string;
   StaffDisplayName?: string;
+}
+
+export interface ContactLog {
+  Id: number;
+  Text?: string;
+  CreatedDateTime?: string;
+  FollowupByDate?: string;
+  ContactMethod?: string;
+  ContactName?: string;
+  CreatedBy?: Staff;
+  AssignedTo?: Staff;
+  Comments?: unknown[];
+  Types?: unknown[];
+  Client?: Client;
+}
+
+export interface AddContactLogRequest {
+  ClientId: string;
+  ContactMethod: string;
+  Text?: string;
+  FollowupByDate?: string;
+  ContactName?: string;
+  IsComplete?: boolean;
+  AssignedToStaffId?: number;
+  Comments?: string[];
+  Types?: AddContactLogType[];
+  Test?: boolean;
+}
+
+export interface AddContactLogType {
+  Id?: number;
+  SubTypes?: number[];
 }
 
 export interface ClientServiceWithActivationType {

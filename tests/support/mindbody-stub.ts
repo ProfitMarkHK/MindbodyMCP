@@ -66,6 +66,7 @@ function listResponse<T>(
 export const STUB_PAGE_CAPS = {
   classes: 3,
   staff: 1,
+  contactLogs: 2,
 } as const;
 
 export type TokenResponder = (attempt: number) => StubResponse;
@@ -792,6 +793,47 @@ export const ENROLLMENT_FIXTURES = {
   ] as ReadonlyArray<UntypedFixture>,
 } as const;
 
+const CONTACT_LOG_STAFF = {
+  42: { Id: 42, Name: 'Ada Lovelace', FirstName: 'Ada', LastName: 'Lovelace', DisplayName: 'Ada Lovelace' },
+  43: { Id: 43, Name: 'Charles Babbage', FirstName: 'Charles', LastName: 'Babbage', DisplayName: 'Charles Babbage' },
+} as const;
+
+function contactLogFixture(
+  id: number,
+  clientId: string,
+  clientName: { FirstName: string; LastName: string },
+  staffId: 42 | 43,
+  overrides: Record<string, unknown> = {}
+): UntypedFixture {
+  return {
+    Id: id,
+    Text: `Contact log ${id}`,
+    ContactMethod: 'Email',
+    ContactName: `${clientName.FirstName} ${clientName.LastName}`,
+    CreatedDateTime: `2026-03-0${id - 6100}T09:00:00`,
+    FollowupByDate: `2026-03-1${id - 6100}T09:00:00`,
+    Client: { Id: clientId, ...clientName },
+    CreatedBy: CONTACT_LOG_STAFF[staffId],
+    AssignedTo: CONTACT_LOG_STAFF[42],
+    Comments: [],
+    Types: [],
+    ...overrides,
+  };
+}
+
+export const CONTACT_LOG_FIXTURES = {
+  clientId: STUB_FIXTURES.clientId,
+  otherClientId: STUB_FIXTURES.prospectId,
+  ids: [6101, 6102, 6103] as const,
+  otherClientLogId: 6104,
+  logs: [
+    contactLogFixture(6101, STUB_FIXTURES.clientId, STUB_FIXTURES.client, 42),
+    contactLogFixture(6102, STUB_FIXTURES.clientId, STUB_FIXTURES.client, 43),
+    contactLogFixture(6103, STUB_FIXTURES.clientId, STUB_FIXTURES.client, 42),
+    contactLogFixture(6104, STUB_FIXTURES.prospectId, STUB_FIXTURES.prospect, 42),
+  ] as ReadonlyArray<UntypedFixture>,
+} as const;
+
 const OS_CHOSEN_FREE_PORT = 0;
 
 export class MindbodyStub {
@@ -808,6 +850,8 @@ export class MindbodyStub {
   private tokenResponder: TokenResponder;
   private listening = false;
   sites: Array<Record<string, unknown>> = [STUB_FIXTURES.site];
+  private readonly contactLogs: Array<Record<string, unknown>> = CONTACT_LOG_FIXTURES.logs.map((log) => ({ ...log }));
+  private nextContactLogId: number = Math.max(...CONTACT_LOG_FIXTURES.logs.map((log) => Number(log.Id))) + 1;
 
   private constructor() {
     this.server = createServer();
@@ -965,6 +1009,86 @@ export class MindbodyStub {
           },
         },
       };
+    });
+
+    this.route('GET', '/client/contactlogs', (request) => {
+      const clientId = request.query.ClientId;
+      if (!clientId) {
+        return {
+          status: 400,
+          body: { Error: { Code: 'InvalidParameter', Message: 'ClientId is required' } },
+        };
+      }
+      const startDate = request.query.StartDate?.slice(0, 10);
+      const endDate = request.query.EndDate?.slice(0, 10);
+      const matches = this.contactLogs.filter((log) => {
+        const logClient = log.Client as { Id?: unknown } | undefined;
+        if (String(logClient?.Id) !== clientId) return false;
+        const day = String(log.CreatedDateTime ?? '').slice(0, 10);
+        if (startDate !== undefined && day < startDate) return false;
+        if (endDate !== undefined && day > endDate) return false;
+        return true;
+      });
+      return listResponse('ContactLogs', matches, request.query, STUB_PAGE_CAPS.contactLogs);
+    });
+
+    this.route('POST', '/client/addcontactlog', (request) => {
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const missingRequired =
+        typeof body.ClientId !== 'string' ||
+        body.ClientId.trim() === '' ||
+        typeof body.ContactMethod !== 'string' ||
+        body.ContactMethod.trim() === '';
+      if (missingRequired) {
+        return {
+          status: 400,
+          body: { Error: { Code: 'InvalidParameter', Message: 'ClientId and ContactMethod are required' } },
+        };
+      }
+      if (body.Test === true) {
+        return {
+          status: 200,
+          body: { Id: 0, Client: { Id: body.ClientId }, Text: body.Text, ContactMethod: body.ContactMethod },
+        };
+      }
+      const created = {
+        Id: this.nextContactLogId,
+        Text: body.Text,
+        ContactMethod: body.ContactMethod,
+        ContactName: body.ContactName,
+        IsComplete: body.IsComplete,
+        CreatedDateTime: '2026-03-05T09:00:00',
+        Client: { Id: body.ClientId },
+        CreatedBy: CONTACT_LOG_STAFF[42],
+        Comments: [],
+        Types: [],
+      };
+      this.nextContactLogId += 1;
+      this.contactLogs.push(created);
+      return { status: 200, body: created };
+    });
+
+    this.route('DELETE', '/client/deletecontactlog', (request) => {
+      const clientId = request.query.ClientId;
+      const contactLogId = Number(request.query.ContactLogId);
+      if (!clientId || !Number.isInteger(contactLogId)) {
+        return {
+          status: 400,
+          body: { Error: { Code: 'InvalidParameter', Message: 'ClientId and ContactLogId are required' } },
+        };
+      }
+      const index = this.contactLogs.findIndex((log) => {
+        const logClient = log.Client as { Id?: unknown } | undefined;
+        return Number(log.Id) === contactLogId && String(logClient?.Id) === clientId;
+      });
+      if (index < 0) {
+        return {
+          status: 404,
+          body: { Error: { Code: 'NotFound', Message: `Contact log ${contactLogId} was not found for client ${clientId}` } },
+        };
+      }
+      this.contactLogs.splice(index, 1);
+      return { status: 200, body: {} };
     });
 
     this.route('GET', '/client/clientvisits', (request) => {

@@ -4,7 +4,7 @@ import { usesCallerTokens } from './authMode.js';
 import { errorMessage } from '../utils/errors.js';
 import { assertMethodAllowed, isReadOnlyMode } from '../readOnly.js';
 import { classifyFailure, isReplayableMethod, nextStep, type RetryState } from './retryPolicy.js';
-import { PAGED_GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
+import { PAGED_GET_PATHS, type DeletePath, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
 
 export interface PageRequestConfig extends AxiosRequestConfig {
   params: { Limit: number; Offset: number; [name: string]: unknown };
@@ -14,6 +14,7 @@ export interface IMindbodyClient {
   get<T>(url: SingleGetPath, config?: AxiosRequestConfig): Promise<T>;
   get<T>(url: PagedGetPath, config: PageRequestConfig): Promise<T>;
   post<T>(url: PostPath, data?: unknown, config?: AxiosRequestConfig): Promise<T>;
+  delete<T>(url: DeletePath, config?: AxiosRequestConfig): Promise<T>;
 }
 
 const PAGED_PATHS: ReadonlySet<string> = new Set(PAGED_GET_PATHS);
@@ -184,6 +185,10 @@ export class MindbodyApiClient implements IMindbodyClient {
 
   async post<T>(url: PostPath, data?: unknown, config?: AxiosRequestConfig): Promise<T> {
     return this.request<T>({ ...config, method: 'POST', url, data });
+  }
+
+  async delete<T>(url: DeletePath, config?: AxiosRequestConfig): Promise<T> {
+    return this.request<T>({ ...config, method: 'DELETE', url });
   }
 }
 
