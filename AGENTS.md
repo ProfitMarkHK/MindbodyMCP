@@ -40,7 +40,8 @@ instead.
 bash scripts/worktree-setup.sh   # first command in a new worktree; replaces bun install there
 bun install                      # main checkout only
 bun run dev:sandbox      # STDIO server against the sandbox
-bun test                 # all tests; discovery is limited to tests/ by bunfig.toml, do not widen it
+bun run test             # all tests, 8 files at a time; use this, not a bare `bun test`, which runs them one by one
+bun test tests/x.test.ts # one file; discovery is limited to tests/ by bunfig.toml, do not widen it
 bun run typecheck
 bun run lint             # oxlint, warnings fail
 bun run check            # every automated gate; run before calling code work done

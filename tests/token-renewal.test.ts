@@ -540,7 +540,7 @@ describe('transient refresh failures', () => {
     idp.respond((_fields, attempt) =>
       attempt === 1 ? { status: 200, body: {}, hang: true } : tokenAnswer(staffClaims({ marker: 'renewed' }))
     );
-    const renewal = renewalFor(idp, tokens, { timeoutMs: 25 });
+    const renewal = renewalFor(idp, tokens, { timeoutMs: 500 });
 
     await expect(
       runWithCaller(contextFor(tokens, renewal), () => mindbodyAuth.getAuthHeaders())
