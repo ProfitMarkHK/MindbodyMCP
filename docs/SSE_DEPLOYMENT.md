@@ -17,7 +17,7 @@ The SSE transport runs every tool with the server's own Mindbody credentials, so
 - On loopback, an unset token is allowed for local development, and the server prints one warning.
 - The token is compared in constant time and never logged or returned.
 
-Generate a token and keep it in the environment file or secret store, never in a unit file or the repository:
+Generate a token and store it in a 1Password item, never in a file. Launch with an `op://` reference to it ([Start the SSE server](#2-start-the-sse-server)):
 
 ```bash
 openssl rand -hex 32
@@ -50,7 +50,7 @@ bun run src/index.ts --transport sse --host 127.0.0.1
 
 ### Docker Deployment: not supported with real credentials
 
-Building the image is fine; the container runs `bun src/index.ts` directly (Bun executes the TypeScript source; there is no build step). Running it yourself with real credentials is **not supported**: `docker run -e`, `--env-file`, and Compose `environment:` all store the resolved values in the container configuration, visible in `docker inspect` even when `op run` supplied them. Use [Railway](RAILWAY.md), which keeps values in a platform secret store.
+Building the image is fine; the container runs `bun src/index.ts` directly (Bun executes the TypeScript source; there is no build step). Running it yourself with real credentials is **not supported**: `docker run -e`, `--env-file`, and Compose `environment:` all store the resolved values in the container configuration, visible in `docker inspect` even when `op run` supplied them. The image also refuses to start with SSE: it is built for Streamable HTTP. To host it, use [Railway](RAILWAY.md), which keeps values in a platform secret store and serves Streamable HTTP at `/mcp`, not SSE.
 
 ## Configuration Options
 
@@ -94,10 +94,28 @@ Put a space between a flag and its value. The server refuses to start on `--flag
 This repository has no systemd setup that supplies credentials without writing
 them to a plain-text file, and that is not allowed (see
 [SECRETS.md](SECRETS.md)). Do not deploy with
-`deploy/mindbody-mcp-sse.service`. Use a platform with built-in secrets
-management, such as [Railway](RAILWAY.md).
+`deploy/mindbody-mcp-sse.service`. For an unattended deployment use
+[Railway](RAILWAY.md), which has built-in secrets management. It serves
+Streamable HTTP at `/mcp`, not SSE, so the rest of this guide does not apply to it.
 
-### 2. Nginx Reverse Proxy
+### 2. Start the SSE server
+
+The supported way to run SSE with real credentials is for a person to start it through the 1Password CLI. `op run` resolves the references at launch, so no value is written to a file. The repository has no supported way to start SSE unattended, at boot or after a crash.
+
+1. Create the gitignored references file `.env.op-refs` with the four `MINDBODY_*` references ([SETUP.md, Step 3](SETUP.md#step-3-configure-credentials)).
+2. Add a reference to the client token: `MCP_AUTH_TOKEN=op://<vault>/<item>/<field>`. Do not skip it: on loopback the server starts without a token and only prints a warning, and nginx would then expose it unauthenticated.
+3. From the repository root, start the server on the loopback port that `deploy/nginx.conf` proxies to, and keep the terminal open:
+
+```bash
+MCP_ALLOWED_HOSTS=mcp.yourdomain.com \
+  op run --env-file .env.op-refs -- bun run src/index.ts --transport sse --host 127.0.0.1 --port 3000
+```
+
+Set `MCP_ALLOWED_HOSTS` to the `server_name` in the nginx configuration, or every proxied SSE request gets `403`. The server connects to the site the references name and is read-only unless you [opt in to writes](CONFIGURATION.md).
+
+### 3. Nginx Reverse Proxy
+
+Nginx only forwards to the server started in the previous step; it does not start one. Until that server is running, every proxied request gets `502`.
 
 ```bash
 # Copy nginx configuration
@@ -272,10 +290,7 @@ done
 
 ### Logging
 
-```bash
-# View Docker logs
-docker logs -f <container>
-```
+The server logs to stderr, in the terminal that started it.
 
 ### Metrics
 

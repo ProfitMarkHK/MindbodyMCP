@@ -347,7 +347,7 @@ bun run src/index.ts --transport sse --port 8080
 
 #### Docker Deployment
 
-Building the image is supported; running it with real credentials is not. `docker run -e` and Compose `environment:` store resolved values in the container configuration (`docker inspect`), even when `op run` supplies them. Use [Railway](docs/RAILWAY.md), which keeps values in a platform secret store.
+Building the image is supported; running it with real credentials is not. `docker run -e` and Compose `environment:` store resolved values in the container configuration (`docker inspect`), even when `op run` supplies them. The image also refuses to start with SSE. To host it, use [Railway](docs/RAILWAY.md), which keeps values in a platform secret store and serves Streamable HTTP at `/mcp`, not SSE.
 
 #### Production Configuration
 
