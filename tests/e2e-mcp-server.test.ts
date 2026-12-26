@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import {
   CANCELLATION_FIXTURES,
   ENROLLMENT_FIXTURES,
@@ -164,7 +165,7 @@ function signalUnlessAlreadyGone(pid: number): boolean {
   }
 }
 
-async function shutdownConnection(closingClient: Client, closingTransport: StdioClientTransport) {
+async function shutdownConnection(closingClient: Pick<Client, 'close'>, closingTransport: StdioClientTransport) {
   const pid = closingTransport.pid;
   if (pid) {
     signalUnlessAlreadyGone(pid);
@@ -293,8 +294,8 @@ describe('handshake', () => {
   });
 
   itE2E('negotiates an explicitly requested protocol version', async () => {
-    const negotiated = '2024-11-05';
-    const other = new Client({ name: 'e2e-version-probe', version: '0.0.0' });
+    const requested = '2024-11-05';
+    expect(requested).not.toBe(LATEST_PROTOCOL_VERSION);
     const otherTransport = new StdioClientTransport({
       command: BUN_BINARY,
       args: ['run', SERVER_ENTRY],
@@ -302,12 +303,23 @@ describe('handshake', () => {
       env: childEnv,
       stderr: 'pipe',
     });
+    const firstReply = new Promise((resolveReply) => {
+      otherTransport.onmessage = resolveReply;
+    });
     try {
-      await other.connect(otherTransport, { protocolVersion: negotiated });
-      expect(other.getServerVersion()?.name).toBe('mindbody-mcp');
-      expect(other.getServerCapabilities()).toMatchObject({ tools: {} });
+      await otherTransport.start();
+      await otherTransport.send({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: requested, capabilities: {}, clientInfo: { name: 'e2e-version-probe', version: '0.0.0' } },
+      });
+      expect(await firstReply).toMatchObject({
+        id: 1,
+        result: { protocolVersion: requested, serverInfo: { name: 'mindbody-mcp' }, capabilities: { tools: {} } },
+      });
     } finally {
-      await shutdownConnection(other, otherTransport);
+      await shutdownConnection(otherTransport, otherTransport);
     }
   });
 
