@@ -188,7 +188,7 @@ async function testCallTool(): Promise<TestResult> {
     
     await client.connect(transport);
     
-    const response = await client.callTool('getSites', {});
+    const response = await client.callTool({ name: 'getSites', arguments: {} });
     
     if (response.content && response.content.length > 0) {
       const result = JSON.parse(response.content[0].text);

@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `bun run test:sse` and the client example in `docs/SSE_DEPLOYMENT.md` now call tools with the arguments the MCP SDK expects. The script's `getSites` check used to fail against a healthy server.
 - `scripts/mcp-sidecar.sh` now asks `ps` for the full command line (`-ww`), so a narrow terminal on macOS does not stop it recognising its own sidecar.
 - `scripts/mcp-sidecar.sh --background` now refuses to start when `curl` is missing. It used to start a working server, wait 90 seconds for a health check that could not run, and kill it.
 - `scripts/mcp-sidecar.ps1 -Profile` now accepts `PROD` or `Sandbox` in any case. It used to pass the name on as typed, and the launcher refused it.
