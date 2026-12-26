@@ -17,9 +17,13 @@ function compareSiteLocalAsText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function wholeName(staff: Staff): string {
+  return staff.Name || [staff.FirstName, staff.LastName].filter(Boolean).join(' ');
+}
+
 function isWholeNameMatch(staff: Staff, name: string): boolean {
   const wanted = name.toLowerCase();
-  return staff.Name.toLowerCase() === wanted || `${staff.FirstName} ${staff.LastName}`.toLowerCase() === wanted;
+  return wholeName(staff).toLowerCase() === wanted || `${staff.FirstName} ${staff.LastName}`.toLowerCase() === wanted;
 }
 
 export async function findTeacherByName(
@@ -116,7 +120,7 @@ export async function getTeacherScheduleTool(
   return {
     teacher: {
       id: teacher.Id,
-      name: teacher.Name,
+      name: wholeName(teacher),
       email: teacher.Email,
     },
     dateRange,
