@@ -565,7 +565,7 @@ Get detailed schedule availability.
 Mindbody has no enrollment record of its own. An enrollment is a class schedule whose program has `ScheduleType: Enrollment`; each session is a class on that schedule; a client's seat in a session is a visit on the client's schedule. The visit record carries no enrollment marker (`VisitType`/`TypeGroup` are identical for enrollment and drop-in visits on the sandbox), so the tools resolve each visit's class and keep it only when the class's program is an enrollment program. Changing a client's dates has no API operation: cancel the sessions with `cancelEnrollmentVisits`, then `addClientToEnrollment` again with `enrollOpenDates` or `enrollDateForward`.
 
 ### `getEnrollments`
-List enrollments scheduled at the site (`GET /enrollment/enrollments`, paginated, list key `Enrollments`). Each row is a ClassSchedule; its `id` is the `classScheduleId` that `addClientToEnrollment` takes. Sessions are not included (`Classes` is null on this endpoint); use `getClasses` with `classScheduleIds` for them.
+List enrollments scheduled at the site (`GET /enrollment/enrollments`, paginated, list key `Enrollments`). Each row is a ClassSchedule; its `id` is the `classScheduleId` that `addClientToEnrollment` takes. Sessions are not included (`Classes` is null on this endpoint); `getClasses` has no enrollment filter, so call it with a date range, `locationIds` and `staffIds` and match the class name.
 
 **Parameters** (all optional; these are the only filters the spec defines):
 - `locationIds`, `staffIds`, `programIds`, `sessionTypeIds`, `classScheduleIds`

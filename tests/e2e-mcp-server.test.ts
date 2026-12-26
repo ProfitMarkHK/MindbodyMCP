@@ -341,6 +341,15 @@ describe('tools/list', () => {
     expect(properties.applyPayment.description).not.toContain('already taken place');
   });
 
+  itE2E('B110: getEnrollments does not send callers to a getClasses filter that does not exist', async () => {
+    const { tools } = await client.listTools();
+    const getClasses = tools.find((entry) => entry.name === 'getClasses');
+    expect(Object.keys(getClasses!.inputSchema.properties ?? {})).not.toContain('classScheduleIds');
+    const getEnrollments = tools.find((entry) => entry.name === 'getEnrollments');
+    expect(getEnrollments!.description).not.toContain('getClasses with classScheduleIds');
+    expect(getEnrollments!.description).toContain('getClasses has no enrollment filter');
+  });
+
   itE2E('tells callers that sale times are site-local, not UTC (#132)', async () => {
     const { tools } = await client.listTools();
     for (const name of ['getSales', 'getSale', 'getClientPurchases']) {
