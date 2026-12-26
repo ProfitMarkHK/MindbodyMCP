@@ -524,7 +524,7 @@ describe('B102 B104: the sign-in changes while a refresh is in flight', () => {
   it.each(answers)('a sign-out stays signed out when the refresh answers %s', async (_label, answer) => {
     const { result, stored } = await renewWhile((tokens) => tokens.delete(CALLER), answer);
     expect(stored).toBeUndefined();
-    expect(result).toMatchObject({ error: { isAuthError: true, message: expect.stringContaining('No Mindbody credential is stored') } });
+    expect(result).toMatchObject({ error: { name: 'MindbodyAuthError', message: expect.stringContaining('No Mindbody credential is stored') } });
   });
 
   it.each(answers)('a new sign-in by the same staff member is kept and used when the refresh answers %s', async (_label, answer) => {
@@ -538,7 +538,7 @@ describe('B102 B104: the sign-in changes while a refresh is in flight', () => {
     const newer = newerSignIn('staff-sub-2');
     const { result, stored } = await renewWhile((tokens) => tokens.set(CALLER, newer), answer);
     expect(stored).toEqual(newer);
-    expect(result).toMatchObject({ error: { isAuthError: true, message: expect.stringContaining('another staff login') } });
+    expect(result).toMatchObject({ error: { name: 'MindbodyAuthError', message: expect.stringContaining('another staff login') } });
   });
 
   it('reports a refused refresh as final when the old record cannot be deleted', async () => {
@@ -550,7 +550,7 @@ describe('B102 B104: the sign-in changes while a refresh is in flight', () => {
       },
       { status: 400, body: { error: 'invalid_grant' } }
     );
-    expect(result).toMatchObject({ error: { isAuthError: true, message: expect.stringContaining('could not be deleted (EBUSY)') } });
+    expect(result).toMatchObject({ error: { name: 'MindbodyAuthError', message: expect.stringContaining('could not be deleted (EBUSY)') } });
   });
 });
 
