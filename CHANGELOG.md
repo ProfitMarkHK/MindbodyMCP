@@ -95,6 +95,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `getClassVisits` reads visits from the class in the response and includes the class details.
 - `ClientMembership.IconCode` was typed `number`; it is a string on the wire (e.g. `"6"`). Retyped to `string` everywhere, after a live sandbox probe.
 
+### Removed
+- Dead code with no caller: unused request and response types, date helpers, the unused general cache, two unread error marker fields, an unused constant, the `rimraf` dev dependency, the root `.npmignore`, `docs/swagger-ui.html` and `tests/test-bun-compat.ts`. No tool changes behaviour.
+
 ### Security
 - The SSE transport authenticates inbound clients with `MCP_AUTH_TOKEN` (constant-time compare). Every request except `GET /health` and `OPTIONS` without the token gets `401`, before a session is created and before the DNS-rebinding check. Previously anyone who could reach the port could open sessions with the server's Mindbody credentials (#40).
 - `updateAppointment` and `cancelAppointments` verify that the appointment belongs to the given client and that its status allows the change, before anything is written.
