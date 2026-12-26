@@ -499,7 +499,7 @@ describe("fail closed", () => {
     }
   });
 
-  it("refuses a blank 1Password value instead of prompting over it", async () => {
+  it("refuses a blank 1Password value when stdin is not a terminal", async () => {
     const home = mkdtempSync(join(tmpdir(), "live-e2e-blank-op-"));
     try {
       writeSandboxRefs(home);
@@ -511,6 +511,27 @@ describe("fail closed", () => {
       expect(await main([], ctx)).toBe(2);
       expect(ctx.warns.join("\n")).toContain("1Password returned no value for MINDBODY_API_KEY");
       expect(runner.calls.some((spec) => spec.command === process.execPath)).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("prompts on a terminal when 1Password returns a blank value, naming the blank one", async () => {
+    const home = mkdtempSync(join(tmpdir(), "live-e2e-blank-op-tty-"));
+    try {
+      writeSandboxRefs(home);
+      const runner = recordingRunner([
+        { exitCode: 0, stdout: SAT, stderr: "" },
+        { exitCode: 0, stdout: `MINDBODY_API_KEY=\n${TWO_RESOLVED}\n`, stderr: "" },
+        { exitCode: 0, stdout: "", stderr: "" },
+      ]);
+      const ctx = makeContext(home, {}, runner, {
+        stdinIsTTY: true,
+        promptSecret: async () => "value-from-prompt",
+      });
+      expect(await main([], ctx)).toBe(0);
+      expect(ctx.warns.join("\n")).toContain("1Password returned no value for MINDBODY_API_KEY");
+      expect(runner.calls[2].env?.MINDBODY_TEST_API_KEY).toBe("value-from-prompt");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
