@@ -686,7 +686,7 @@ describe("addClientArrivalTool (C-24)", () => {
   });
 
   it("B131: reports an unknown outcome when Mindbody does not say whether the arrival was added", async () => {
-    for (const reply of [{}, { ArrivalAdded: null }, null]) {
+    for (const reply of [{}, { ArrivalAdded: null }, null, { ArrivalAdded: "false" }, { ArrivalAdded: "true" }, { ArrivalAdded: 1 }]) {
       const recorder = new PostBodyRecordingClient(reply);
       const result = await addClientArrivalTool("c-9", 1, recorder);
 

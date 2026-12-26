@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import { createServer, type Server, type Socket } from "node:net";
+import { once } from "node:events";
+import { connect, createServer, type Server, type Socket } from "node:net";
 import type { AxiosInstance } from "axios";
 import { MindbodyAuthError, mindbodyAuth } from "../src/api/auth.js";
 import { MindbodyApiClient } from "../src/api/client.js";
@@ -18,12 +19,28 @@ let hits = 0;
 let answer: (socket: Socket, hit: number) => void;
 const sockets = new Set<Socket>();
 
+function firstRequestEnd(received: Buffer): number | undefined {
+  const headersEnd = received.indexOf("\r\n\r\n");
+  if (headersEnd < 0) return undefined;
+  const headers = received.subarray(0, headersEnd).toString("latin1");
+  if (/^transfer-encoding:/im.test(headers)) throw new Error("the stub counts requests by Content-Length only");
+  const end = headersEnd + 4 + Number(/^content-length: *(\d+)/im.exec(headers)?.[1] ?? 0);
+  return received.length >= end ? end : undefined;
+}
+
 beforeAll(async () => {
   server = createServer((socket) => {
     sockets.add(socket);
     socket.on("error", () => {});
     socket.on("close", () => sockets.delete(socket));
-    socket.once("data", () => answer(socket, ++hits));
+    let received = Buffer.alloc(0);
+    socket.on("data", (chunk: Buffer) => {
+      received = Buffer.concat([received, chunk]);
+      for (let end = firstRequestEnd(received); end !== undefined; end = firstRequestEnd(received)) {
+        received = received.subarray(end);
+        answer(socket, ++hits);
+      }
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   apiUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -48,7 +65,14 @@ const reply = (status: number, body: string) => (socket: Socket) => {
     `HTTP/1.1 ${status} Stub\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`
   );
 };
+const redirect = (status: number) => (socket: Socket) => {
+  socket.end(`HTTP/1.1 ${status} Stub\r\nLocation: ${apiUrl}/moved\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+};
 const errorBody = (message: string, code: string) => JSON.stringify({ Error: { Message: message, Code: code } });
+
+const stalledReply = (status: number) => (socket: Socket) => {
+  socket.write(`HTTP/1.1 ${status} Stub\r\nContent-Length: 100\r\n\r\n{`);
+};
 
 const partialReply = (status: number) => (socket: Socket) => {
   socket.write(
@@ -73,10 +97,11 @@ describe("addClientArrivalTool: the outcome is unknown when the request may have
   const cases = [
     { name: "a 500", answer: reply(500, errorBody("boom", "ServerError")), detail: "Mindbody API Error: boom (Code: ServerError)" },
     { name: "a 503", answer: reply(503, "{}"), detail: "API Error: 503" },
-    { name: "a timeout", answer: () => {}, timeoutMs: 100, detail: "Network Error: timeout of 100ms exceeded" },
+    { name: "a timeout", answer: () => {}, timeoutMs: 1000, detail: "Network Error: timeout of 1000ms exceeded" },
     { name: "a dropped connection", answer: (socket: Socket) => socket.destroy(), detail: "Network Error: " },
     { name: "a 200 lost mid-body", answer: partialReply(200), detail: "API Error: 200 - OK. The POST /client/addarrival was NOT retried" },
-    { name: "a 200 that stalls mid-body", answer: (socket: Socket) => void socket.write("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{"), timeoutMs: 100, detail: "API Error: 200 - OK. " },
+    { name: "a 200 that stalls mid-body", answer: stalledReply(200), timeoutMs: 1000, detail: "Network Error: timeout of 1000ms exceeded" },
+    { name: "a 400 that stalls mid-body", answer: stalledReply(400), timeoutMs: 1000, detail: "Network Error: timeout of 1000ms exceeded" },
     { name: "a 304", answer: reply(304, ""), detail: "API Error: 304" },
     { name: "an unreadable 200", answer: reply(200, "<html>"), detail: "Mindbody API Error: POST /client/addarrival returned HTTP 200" },
   ];
@@ -92,6 +117,36 @@ describe("addClientArrivalTool: the outcome is unknown when the request may have
       expect(hits).toBe(1);
     });
   }
+
+  const redirects = [
+    { status: 302, target: "a 404", answerAtTarget: reply(404, "{}") },
+    { status: 302, target: "a 401", answerAtTarget: reply(401, "{}") },
+    { status: 307, target: "a 200", answerAtTarget: reply(200, JSON.stringify({ ArrivalAdded: true })) },
+  ];
+
+  for (const { status, target, answerAtTarget } of redirects) {
+    it(`B131: a ${status} to ${target} is not followed, omits arrivalAdded, and is sent once`, async () => {
+      answer = (socket, hit) => (hit === 1 ? redirect(status) : answerAtTarget)(socket);
+      const result = await checkIn();
+
+      expect(result.success).toBe(false);
+      expect("arrivalAdded" in result).toBe(false);
+      expect(result.message).toStartWith(`${UNKNOWN_OUTCOME}API Error: ${status}`);
+      expect(hits).toBe(1);
+    });
+  }
+
+  it("B131: the stub counts a second request on a reused connection", async () => {
+    answer = (socket) => void socket.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+    const request = "POST /x HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}";
+    const socket = connect(Number(new URL(apiUrl).port), "127.0.0.1");
+    for (const expected of [1, 2]) {
+      socket.write(request);
+      await once(socket, "data");
+      expect(hits).toBe(expected);
+    }
+    socket.destroy();
+  });
 
   it("B131: a 500 on the replay after a 401 is unknown too", async () => {
     answer = (socket, hit) => reply(hit === 1 ? 401 : 500, "{}")(socket);

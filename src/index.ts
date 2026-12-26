@@ -485,7 +485,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
         name: 'addClientArrival',
         description:
           'Check in a client (mark arrival). If Mindbody answers without adding an arrival, the result is success: false and the message says the client was not checked in. ' +
-          'success: false with no arrivalAdded means the outcome is unknown, because Mindbody did not say whether the arrival was added, answered with a server error (5xx) or an unreadable reply, or sent no response (timeout or lost connection): check in Mindbody before retrying',
+          'success: false with no arrivalAdded means the outcome is unknown, because Mindbody did not say whether the arrival was added, answered with a server error (5xx), a redirect or an unreadable reply, or sent no response (timeout or lost connection): check in Mindbody before retrying',
         inputSchema: {
           type: 'object',
           properties: {

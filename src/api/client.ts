@@ -75,6 +75,10 @@ function bearerToken(headers: Record<string, unknown> | undefined): string {
   return header.toLowerCase().startsWith('bearer ') ? header.slice('bearer '.length) : '';
 }
 
+function withoutWriteRedirects(config: AxiosRequestConfig): AxiosRequestConfig {
+  return isReplayableMethod(config.method) ? config : { ...config, maxRedirects: 0 };
+}
+
 async function attachAuthHeaders<C extends AxiosRequestConfig>(config: C): Promise<C> {
   Object.assign(config.headers ?? {}, await mindbodyAuth.getAuthHeaders());
   return config;
@@ -109,7 +113,7 @@ export class MindbodyApiClient implements IMindbodyClient {
     for (;;) {
       let response: AxiosResponse<T>;
       try {
-        response = await this.client.request<T>(config);
+        response = await this.client.request<T>(withoutWriteRedirects(config));
       } catch (error: unknown) {
         const step = nextStep(classifyFailure(error), state, config.method);
         if (step === 'reauth') {

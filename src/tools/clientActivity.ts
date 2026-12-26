@@ -150,10 +150,10 @@ export async function addClientArrivalTool(
     });
 
     const arrivalAdded = response?.ArrivalAdded;
-    if (arrivalAdded === undefined || arrivalAdded === null) {
+    if (typeof arrivalAdded !== 'boolean') {
       return { success: false, message: ARRIVAL_OUTCOME_UNKNOWN_MESSAGE };
     }
-    if (arrivalAdded === false) {
+    if (!arrivalAdded) {
       return { success: false, arrivalAdded: false, message: NO_ARRIVAL_ADDED_MESSAGE };
     }
 

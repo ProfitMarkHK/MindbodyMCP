@@ -74,6 +74,12 @@ describe("MindbodyApiClient.request — GET retry is unchanged", () => {
     expect(state.hits).toBe(4);
   });
 
+  it("follows a redirect", async () => {
+    const { state, url } = httpServer((hit) => (hit === 1 ? new Response(null, { status: 302, headers: { Location: "/moved" } }) : json(200, { ok: hit })));
+    expect(await client(url).get("/x")).toEqual({ ok: 2 });
+    expect(state.hits).toBe(2);
+  });
+
   it("does not retry a 4xx", async () => {
     const { state, url } = httpServer(() => json(404, { Error: { Message: "nope", Code: "NotFound" } }));
     await expect(client(url).get("/x")).rejects.toThrow("Mindbody API Error: nope (Code: NotFound)");
