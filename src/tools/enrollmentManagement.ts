@@ -291,6 +291,7 @@ export async function addClientToEnrollmentTool(
 
   return addEnrollmentRequest(
     client,
+    cache,
     clientId,
     classScheduleId,
     enrollDateForward,
@@ -339,6 +340,7 @@ async function existingSessionsRefusal(
 
 async function addEnrollmentRequest(
   client: IMindbodyClient,
+  cache: SimpleCache,
   clientId: string,
   classScheduleId: number,
   enrollDateForward: string | undefined,
@@ -359,6 +361,7 @@ async function addEnrollmentRequest(
       SendEmail: sendEmail,
       Test: test,
     });
+    if (!test) cache.clear();
     return enrollmentSuccess(clientId, classScheduleId, waitlist, test, response);
   } catch (error: unknown) {
     return {
