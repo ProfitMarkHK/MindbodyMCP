@@ -85,9 +85,9 @@ else
   fail "review gates Phase 1  (see the review gate lines above)"
 fi
 
-echo "=== Gate 1: bun test ==="
+echo "=== Gate 1: bun run test ==="
 TEST_LOG="$LOG_DIR/test.log"
-bun test ./tests >"$TEST_LOG" 2>&1
+bun run test >"$TEST_LOG" 2>&1
 TEST_RC=$?
 sed 's/^/    /' "$TEST_LOG"
 

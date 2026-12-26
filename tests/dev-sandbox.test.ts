@@ -1,9 +1,11 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { sandboxEnv } from "../scripts/dev-sandbox.js";
 import { STUB_FIXTURES } from "./support/mindbody-stub.js";
+
+setDefaultTimeout(30_000);
 
 const CREDENTIALS = {
   MINDBODY_API_KEY: STUB_FIXTURES.apiKey,

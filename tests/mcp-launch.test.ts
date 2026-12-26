@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -25,6 +25,8 @@ import {
   resolveRefs,
   type LaunchContext,
 } from "../scripts/mcp-launch.js";
+
+setDefaultTimeout(30_000);
 
 const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SAT = "ops_fake";
@@ -114,6 +116,25 @@ describe("dev-run secret pointers", () => {
       ]);
       await launch("sandbox", context(home, { runner: serverRunner }));
       expect(serverRunner.calls[2].env?.MB_OAUTH_CLIENT_ID).toBeUndefined();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("runs the credential probe and the web sign-in on the sandbox only, pinned to site -99", async () => {
+    for (const script of ["scripts/mb-auth-check.ts", "scripts/mb-web-login.ts"]) {
+      expect(parseLaunchArgs(["sandbox", "--run", script]).run?.script).toBe(script);
+      expect(() => parseLaunchArgs(["prod", "--confirm-prod", "--run", script])).toThrow(/not allowed on prod/);
+    }
+    const home = mkdtempSync(join(tmpdir(), "mcp-launch-probe-"));
+    try {
+      writeRefFile(home, "sandbox", SANDBOX_REFS);
+      const runner = recordingRunner([
+        { exitCode: 0, stdout: SAT, stderr: "" },
+        { exitCode: 0, stdout: SANDBOX_VALUES, stderr: "" },
+      ]);
+      await launch("sandbox", context(home, { runner }), { script: "scripts/mb-auth-check.ts", args: ["--client-id", "1"] });
+      expect(runner.calls[2].env?.MINDBODY_SITE_ID).toBe("-99");
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

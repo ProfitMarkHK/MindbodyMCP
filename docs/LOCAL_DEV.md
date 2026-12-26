@@ -111,6 +111,16 @@ usertoken is attached. [`scripts/mb-auth-check.ps1`](../scripts/mb-auth-check.ps
 starting the server.
 
 ```bash
+bun run mb:auth-check --client-id 100015484   # the sandbox
+```
+
+That goes through the local launcher, which reads the service account token stored by
+`bun run op-sat install sandbox` and pins site `-99`, so 1Password never prompts and it works
+with nobody at the keyboard. A bare `op run` in a shell without `OP_SERVICE_ACCOUNT_TOKEN` waits
+for a desktop approval instead. Use it only for another set of references, with someone at the
+screen:
+
+```bash
 op run --env-file .env.op-refs -- pwsh -NoProfile -File ./scripts/mb-auth-check.ps1 --client-id 12345
 op run --env-file .env.op-refs -- ./scripts/mb-auth-check.sh --client-id 12345
 ```
@@ -164,12 +174,12 @@ not to a second unmodified attempt.
 
 ```bash
 # sign the sandbox source user in, then prove the token issues again
-op run --env-file ~/.config/mindbody/sandbox.env -- bun run scripts/mb-web-login.ts
-op run --env-file ~/.config/mindbody/sandbox.env -- ./scripts/mb-auth-check.sh --client-id 100015484
+bun run mb:web-login
+bun run mb:auth-check --client-id 100015484
 ```
 
-`bun run mb:web-login` is the same script via the shell's own `op://` references;
-it still refuses any site other than the sandbox (`-99`) unless `--site <id>`
+`bun run mb:web-login` goes through the local launcher, so it does not prompt for 1Password. It
+opens a browser window, so somebody must be at the screen. The script refuses any site other than the sandbox (`-99`) unless `--site <id>`
 names it. [`scripts/mb-web-login.ts`](../scripts/mb-web-login.ts) drives the
 installed Chrome through `playwright-core` (a dev dependency: it uses the local
 browser, it does not download one). It opens

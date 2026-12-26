@@ -172,7 +172,7 @@ The server provides the tools below, grouped by category:
 - `getProducts` - Browse retail products. Categories are exposed as ids; the API returns no category names
 - `getContracts` - View membership options. **`locationId` is required** — the API answers HTTP 400 without it
 - `getCustomPaymentMethods` - List the site's custom payment methods with their ids (needed for a `Custom` payment)
-- `getSales` - Read-only sales history (default: month to date, site-local) with a per-sales-rep summary of retail product sales (tips excluded); `productsOnly`, `salesRepIds`, `clientIds` filters; `matchAppointments` adds a best-effort same-day appointment-staff match. Sale times are site-local; do not convert them
+- `getSales` - Read-only sales history (default: month to date, site-local) with a per-sales-rep summary of retail product sales (tips excluded); `productsOnly`, `salesRepIds`, `clientIds` filters; `summaryOnly` returns totals per client instead of every sale; `matchAppointments` adds a best-effort same-day appointment-staff match. Sale times are site-local; do not convert them
 - `getSale` - Read one sale by `saleId` and its site-local `date` (YYYY-MM-DD). Both are required and always sent together: `SaleId` alone only searches the API's recent window and returns an empty 200 for an older sale. A wrong id or day is a clear not-found error, not an empty result. Sale time is site-local; do not convert it
 - `checkoutShoppingCart` - Process purchases; a `Custom` payment needs `metadata.id` from `getCustomPaymentMethods`; an item can pay for existing appointments via `appointmentIds` (each must belong to `clientId`, or nothing is charged); `test: true` is a dry run that records no sale and, because Mindbody does not check payments in test mode, checks that the payments sum to the cart total itself. `item.metadata` takes only `id` (or `amount` for a `Tip`); other keys are dropped. An item can carry a non-negative `discountAmount` and `appointmentBookingRequests` to book and pay in one call. There is no per-sale price override: the API sells at the catalogue price, so a sale at another price (such as a 0-priced, hourly-billed option) must be made in the Mindbody web app ([details](docs/API.md#no-per-sale-price-override))
 - `purchaseContract` - Sell memberships; needs `useAccountCredit: true` to be accepted, and has no dry run — it always creates a real contract with an AutoPay schedule
@@ -189,7 +189,7 @@ The server provides the tools below, grouped by category:
 - `getActivationCode` - Get the site activation code
 
 ### 📆 Appointments
-- `getStaffAppointments` - View appointments; filter by staff (optional), location, date range, appointment IDs or a single client. Session-type and location **names** are resolved from the cached site catalogue; the client name, email and phone are not returned by this endpoint, so only `clientId` is available
+- `getStaffAppointments` - View appointments; filter by staff (optional), location, date range, appointment IDs or a single client; `summaryOnly` returns counts per staff member and status. Session-type and location **names** are resolved from the cached site catalogue; the client name, email and phone are not returned by this endpoint, so only `clientId` is available
 - `addAppointment` - Book appointments. Returns `sessionTypeId`/`locationId` rather than names — the response carries ids, not objects. `test: true` is a dry run (result has `dryRun: true` and no `appointment`; refused with `sendEmail` or `applyPayment`). Observed on `-99` (E-6)
 - `updateAppointment` - Reschedule (new `startDateTime`), change staff, notes or session type (`sessionTypeId`, on Booked, Confirmed, Requested or Arrived appointments only), or apply an `execute` status: confirm, unconfirm, arrive, unarrive, complete. `test: true` is a dry run (sent as `Test`, same guards, result has `dryRun: true`). It cannot cancel. Requires `clientId`: ownership, status and timing are verified before anything is written. Which writes each status accepts is one table ("Appointment status table" in [docs/API.md](docs/API.md)); `None` and unknown statuses are refused (see [docs/TOOLS.md](docs/TOOLS.md#updateappointment)).
 - `cancelAppointments` - Cancel 1 to 3 future appointments for one client, with guards (below). `test: true` is a dry run (result has `dryRun: true` and an empty `cancelled` list; refused with `lateCancel` or `sendEmail`). Observed on `-99` (E-7)
@@ -239,7 +239,7 @@ git config core.hooksPath .githooks
 bun run dev
 
 # Run tests
-bun test
+bun run test
 
 # Type-check and compile to dist/ (not needed to run; used for the Node.js option and npm releases)
 bun run build
@@ -390,7 +390,7 @@ Deploying to Railway — including the cost model, the Access setup and the part
 
 ```bash
 # Run all tests
-bun test
+bun run test
 
 # Test SSE connection (token resolved from 1Password refs, never typed)
 # Add MCP_AUTH_TOKEN=op://<vault>/<item>/<field> to .env.op-refs first
