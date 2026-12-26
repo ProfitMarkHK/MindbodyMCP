@@ -78,7 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
-- `deploy/nginx.conf` no longer adds its own CORS headers or answers `OPTIONS`, so browsers get one `Access-Control-Allow-Origin`, the one set by `MCP_CORS_ORIGIN`.
+- `deploy/nginx.conf` and the ingress in `deploy/k8s-deployment.yaml` no longer add CORS headers or answer `OPTIONS`, so browsers get one `Access-Control-Allow-Origin`, the one set by `MCP_CORS_ORIGIN`.
 - Removed the `/metrics` endpoint from `docs/SSE_DEPLOYMENT.md`, `deploy/nginx.conf` and `deploy/sse-config.json`. The server never had one.
 - Removed `CACHE_TTL_MINUTES` from the docs and example files. The server never read it: cache times are fixed at 5 and 60 minutes.
 - With an `oauth` sign-in, a sign-out or a new sign-in made while a token refresh is running now stands. The refresh used to store the old sign-in again, or delete the new one. A call that started under another staff login stops and asks for a retry.
