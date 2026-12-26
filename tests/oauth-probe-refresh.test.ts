@@ -143,6 +143,39 @@ describe('oauth-probe refresh checks', () => {
     expectRedacted();
   });
 
+  function refusingReuseThen(newerToken: { status: number; body: unknown }, reuse = { status: 400, body: { error: 'invalid_grant' } as unknown }) {
+    let uses = 0;
+    return stubHttp((url, form) => {
+      if (!url.includes('/connect/token')) return API_OK;
+      if (form.get('refresh_token') === REFRESH_1) return newerToken;
+      return uses++ === 0 ? { status: 200, body: { access_token: ACCESS_1, refresh_token: REFRESH_1, expires_in: 3600 } } : reuse;
+    });
+  }
+
+  for (const status of [429, 503]) {
+    it(`keeps the newer token when its check gets HTTP ${status}, and does not call it revoked`, async () => {
+      capture();
+      const { http } = refusingReuseThen({ status, body: 'try later' });
+      const outcome = await runRefreshChecks(WEB_CFG, ACCESS_0, REFRESH_0, http);
+      expect(outcome).toMatchObject({ code: 0, accessToken: ACCESS_1, refreshToken: REFRESH_1 });
+      const text = output.join('\n');
+      expect(text).toContain(`HTTP ${status} no verdict`);
+      expect(text).not.toContain('revoked');
+      expectRedacted();
+    });
+  }
+
+  it('draws no conclusion about the newer token when the reuse itself got a server error', async () => {
+    capture();
+    const { http, calls } = refusingReuseThen({ status: 400, body: { error: 'invalid_grant' } }, { status: 503, body: 'try later' });
+    const outcome = await runRefreshChecks(WEB_CFG, ACCESS_0, REFRESH_0, http);
+    expect(outcome).toMatchObject({ code: 0, accessToken: ACCESS_1, refreshToken: REFRESH_1 });
+    expect(calls.filter((c) => c.url.includes('/connect/token'))).toHaveLength(2);
+    expect(output.join('\n')).toContain('Q3 second use of the original refresh token: HTTP 503 no verdict');
+    expect(output.join('\n')).not.toContain('revoked');
+    expectRedacted();
+  });
+
   it('accepts a reusable refresh token without rotation', async () => {
     capture();
     const { http } = tokenServer({ [REFRESH_0]: { status: 200, body: { access_token: ACCESS_1, expires_in: 3600 } } });

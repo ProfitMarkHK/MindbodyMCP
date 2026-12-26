@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- The OAuth probe's refresh check (`scripts/oauth-probe.ts`) reports a newer refresh token as revoked only on `invalid_grant`. A 429 or 5xx is now "no verdict", and `--keep-token` keeps the token.
 - The OAuth probe's attribution test (`scripts/oauth-probe.ts`) now deletes its note or contact log even when the read-back request fails, and says how to remove the record by hand when the delete cannot be confirmed.
 - `scripts/mb-auth-check.ts --help` and `docs/LOCAL_DEV.md` now say that a full run issues two tokens, not one.
 - `scripts/mb-auth-check.ts` no longer asks for `--client-id` when it was given. For a client with no name, the verdict now asks for one that has a name.

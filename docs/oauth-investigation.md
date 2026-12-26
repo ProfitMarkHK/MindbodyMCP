@@ -526,6 +526,8 @@ The probe prints a `Qn` line for each answer.
    `MB_OAUTH_CLIENT_AUTH=basic` and start again at step 3.
    If the `Q3` line ends "the reuse revoked the newer token too", nothing usable was kept for Q5:
    sign in again (step 3) and run `bun run oauth:probe --code <code> --keep-token --no-reuse`.
+   If a `Q3` line says "no verdict", the server answered with something other than `invalid_grant`,
+   such as a 429 or 5xx. The newer refresh token is still kept, and Q3 stays unanswered.
 5. **Q7.** Within the hour the kept access token lasts, with any sandbox client:
 
    ```bash

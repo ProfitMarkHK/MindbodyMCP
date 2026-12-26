@@ -742,6 +742,13 @@ function accepted(res: FormResult): res is FormResult & { body: { access_token: 
   return res.status === 200 && isNonEmptyString(res.body.access_token);
 }
 
+const refusesTheToken = (res: FormResult): boolean => res.body.error === 'invalid_grant';
+
+function describeRefusal(res: FormResult): string {
+  const code = tokenErrorCode(res.body);
+  return refusesTheToken(res) ? `refused (${code})` : `no verdict (${code}): the server did not judge the token`;
+}
+
 function outcomeFrom(res: FormResult & { body: { access_token: string } }, fallbackRefresh: string | undefined): RefreshOutcome {
   const next = isNonEmptyString(res.body.refresh_token) ? res.body.refresh_token : fallbackRefresh;
   return { code: 0, accessToken: res.body.access_token, accessExpiresIn: Number(res.body.expires_in), refreshToken: next, refreshBody: res.body };
@@ -775,14 +782,15 @@ export async function runRefreshChecks(
     return latest;
   }
   const reuse = await refreshGrant(cfg, refreshToken, http);
-  console.log(`Q3 second use of the original refresh token: HTTP ${reuse.status} ${accepted(reuse) ? 'accepted' : `refused (${tokenErrorCode(reuse.body)})`}`);
+  console.log(`Q3 second use of the original refresh token: HTTP ${reuse.status} ${accepted(reuse) ? 'accepted' : describeRefusal(reuse)}`);
   if (accepted(reuse)) latest = outcomeFrom(reuse, latest.refreshToken);
-  else if (rotated) {
+  else if (rotated && refusesTheToken(reuse)) {
     const after = await refreshGrant(cfg, returned, http);
-    console.log(
-      `Q3 the newer refresh token after that refused reuse: HTTP ${after.status} ${accepted(after) ? 'accepted (the reuse did not revoke it)' : `refused (${tokenErrorCode(after.body)}): the reuse revoked the newer token too`}`
-    );
-    latest = accepted(after) ? outcomeFrom(after, returned) : { ...latest, refreshToken: undefined };
+    const revoked = refusesTheToken(after);
+    const finding = accepted(after) ? 'accepted (the reuse did not revoke it)' : `${describeRefusal(after)}${revoked ? ': the reuse revoked the newer token too' : ''}`;
+    console.log(`Q3 the newer refresh token after that refused reuse: HTTP ${after.status} ${finding}`);
+    if (accepted(after)) latest = outcomeFrom(after, returned);
+    else if (revoked) latest = { ...latest, refreshToken: undefined };
   }
   return latest;
 }
