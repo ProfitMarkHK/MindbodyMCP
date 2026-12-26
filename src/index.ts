@@ -1162,7 +1162,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
             startDate: { type: 'string', description: 'Start date (YYYY-MM-DD); default today at the site' },
-            endDate: { type: 'string', description: 'End date (YYYY-MM-DD); default 365 days after startDate' },
+            endDate: { type: 'string', description: 'End date (YYYY-MM-DD); default 365 days after today at the site' },
           },
           required: ['clientId'],
         },
