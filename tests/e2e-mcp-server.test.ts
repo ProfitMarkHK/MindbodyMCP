@@ -1211,6 +1211,15 @@ describe('domain — orders (read and write)', () => {
   });
 });
 
+describe('checkoutShoppingCart schema', () => {
+  itE2E('says that sendEmail defaults to true', async () => {
+    const { tools } = await client.listTools();
+    const checkout = tools.find((tool) => tool.name === 'checkoutShoppingCart');
+    const properties = checkout?.inputSchema.properties as Record<string, { description?: string }>;
+    expect(properties.sendEmail.description).toContain('default true');
+  });
+});
+
 describe('write tools refuse a non-boolean safety flag before any request', () => {
   const checkout = {
     clientId: STUB_FIXTURES.clientId,

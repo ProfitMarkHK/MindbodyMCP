@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- The `checkoutShoppingCart` schema now says that `sendEmail` defaults to true. Behaviour is unchanged.
 - `checkoutShoppingCart` committed a real sale when `test` arrived as a non-boolean such as `"true"` or `1`. It now refuses before any request, as `addClientToClass` does, and every write tool applies the same rule to each `test`, `sendEmail`, `sendAccountEmails`, `lateCancel` and `applyPayment` it takes.
 - A Mindbody 2xx reply whose body is not valid JSON (an HTML page, an empty body or truncated JSON) is now an error instead of an empty list or zero result, and is never cached (#212). The error names only the method and path, never the query string, search text, client IDs or any part of the body. A POST is sent once and is not retried, and its message says the write may already have been applied and to reconcile before retrying; a GET with an unreadable 2xx is not retried either.
 - `scripts/mcp-sidecar.ps1 -Background` now returns to a caller that pipes or captures its output. The server used to inherit that pipe, so the call stayed open until the server stopped or the caller's time limit ran out.
