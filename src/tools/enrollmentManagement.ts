@@ -272,7 +272,7 @@ export async function addClientToEnrollmentTool(
   const shapeRefusal = enrollmentShapeRefusal(classScheduleId);
   if (shapeRefusal) return shapeRefusal;
 
-  const flagRefusal = nonBooleanFlagRefusal({ test, sendEmail });
+  const flagRefusal = nonBooleanFlagRefusal({ test, sendEmail, waitlist });
   if (flagRefusal) return { success: false, classScheduleId, sessions: [], message: flagRefusal };
 
   const dateRefusal = enrollmentDatesRefusal(enrollDateForward, enrollOpenDates);

@@ -208,7 +208,7 @@ export async function addClientToClassTool(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
 ): Promise<AddClientToClassResult> {
-  const flagRefusal = nonBooleanFlagRefusal({ test });
+  const flagRefusal = nonBooleanFlagRefusal({ test, requirePayment, waitlist });
   if (flagRefusal) return { success: false, message: flagRefusal };
 
   try {

@@ -1266,15 +1266,16 @@ describe('write tools refuse a non-boolean safety flag before any request', () =
     startDateTime: '2099-01-01T10:00:00',
   };
   const flagsByTool: Array<{ name: string; args: Record<string, unknown>; flags: string[] }> = [
-    { name: 'checkoutShoppingCart', args: checkout, flags: ['test', 'sendEmail'] },
-    { name: 'addClientToClass', args: { clientId: STUB_FIXTURES.clientId, classId: 1 }, flags: ['test'] },
+    { name: 'checkoutShoppingCart', args: checkout, flags: ['test', 'sendEmail', 'inStore'] },
+    { name: 'purchaseContract', args: { clientId: STUB_FIXTURES.clientId, contractId: 5, startDate: '2099-01-01' }, flags: ['useAccountCredit'] },
+    { name: 'addClientToClass', args: { clientId: STUB_FIXTURES.clientId, classId: 1 }, flags: ['test', 'requirePayment', 'waitlist'] },
     { name: 'removeClientFromClass', args: { clientId: STUB_FIXTURES.clientId, classId: 1 }, flags: ['lateCancel', 'sendEmail'] },
     { name: 'addClient', args: { firstName: 'Ada', lastName: 'Flag' }, flags: ['sendAccountEmails'] },
-    { name: 'addAppointment', args: booking, flags: ['test', 'sendEmail', 'applyPayment'] },
+    { name: 'addAppointment', args: booking, flags: ['test', 'sendEmail', 'applyPayment', 'staffRequested'] },
     { name: 'updateAppointment', args: { clientId: STUB_FIXTURES.clientId, appointmentId: 1, notes: 'x' }, flags: ['test', 'sendEmail', 'applyPayment'] },
     { name: 'cancelAppointments', args: { clientId: STUB_FIXTURES.clientId, appointmentIds: [1] }, flags: ['test', 'lateCancel', 'sendEmail'] },
     { name: 'cancelClientBooking', args: { clientId: STUB_FIXTURES.clientId, appointmentId: 1 }, flags: ['lateCancel', 'sendEmail'] },
-    { name: 'addClientToEnrollment', args: { clientId: STUB_FIXTURES.clientId, classScheduleId: 1 }, flags: ['test', 'sendEmail'] },
+    { name: 'addClientToEnrollment', args: { clientId: STUB_FIXTURES.clientId, classScheduleId: 1 }, flags: ['test', 'sendEmail', 'waitlist'] },
     { name: 'cancelEnrollmentVisits', args: { clientId: STUB_FIXTURES.clientId, visitIds: [1] }, flags: ['lateCancel', 'sendEmail'] },
   ];
 

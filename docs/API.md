@@ -206,7 +206,7 @@ The spec is not proof: `POST /client/addclient` on `-99` refuses `Test: true` ou
 
 `addAppointment`, `cancelAppointments` and `addClientToClass` take the same `test` argument with the same result contract: every guard still runs, `Test: true` is sent only when `test === true`, and a successful dry run returns `success: true`, `dryRun: true`, no created id and a message saying nothing was saved. `addAppointment` refuses `test: true` with `sendEmail` or `applyPayment`; `cancelAppointments` refuses it with `sendEmail` or `lateCancel`, because those would email a client or forfeit a service if the flag were ignored. A dry-run booking leaves the class cache untouched.
 
-**Safety flags must be booleans.** The MCP SDK does not check arguments against a tool's schema, so a `"true"` or `1` can arrive. Every write tool refuses a present but non-boolean `test`, `sendEmail`, `sendAccountEmails`, `lateCancel` or `applyPayment` that it accepts, `null` included, before any request, naming the flag (`test "true" is not a boolean`). It never reads such a value as true or false. This covers `checkoutShoppingCart`, `addClientToClass`, `removeClientFromClass`, `addClient`, `updateClient`, `addAppointment`, `updateAppointment`, `cancelAppointments`, `cancelClientBooking`, `addClientToEnrollment` and `cancelEnrollmentVisits`.
+**Write flags must be booleans.** The MCP SDK does not check arguments against a tool's schema, so a `"true"` or `1` can arrive. Every write tool refuses a present but non-boolean `test`, `sendEmail`, `sendAccountEmails`, `lateCancel`, `applyPayment`, `requirePayment`, `waitlist`, `inStore`, `staffRequested` or `useAccountCredit` that it accepts, `null` included, before any request, naming the flag (`test "true" is not a boolean`). It never reads such a value as true or false. This covers `checkoutShoppingCart`, `purchaseContract`, `addClientToClass`, `removeClientFromClass`, `addClient`, `updateClient`, `addAppointment`, `updateAppointment`, `cancelAppointments`, `cancelClientBooking`, `addClientToEnrollment` and `cancelEnrollmentVisits`.
 
 Observed on `-99`: `addClientToClass Test: true` was accepted on 2026-11-17 (60 future classes, no visits saved). On 2026-11-27 the live tier saw all three save nothing: no visit, no appointment (the same slot then booked for real), and a cancellation dry run left the appointment `Booked` (a real cancel then removed it from the same lookup). This does not show that Mindbody refuses an invalid request in test mode. See E-6/E-7 in `docs/mindbody-spec-discrepancies.md`.
 
@@ -552,7 +552,7 @@ Changing the catalogue price around a sale (`PUT /sale/services`) was rejected: 
 
 Every guard below runs on a dry run exactly as on a real checkout, and refuses before any request.
 
-A `test` or `sendEmail` that is present but not a boolean refuses the checkout, so `test: "true"` never commits a sale.
+A `test`, `sendEmail` or `inStore` that is present but not a boolean refuses the checkout, so `test: "true"` never commits a sale.
 
 A `discountAmount` that is negative or not a finite number refuses the checkout.
 
@@ -587,7 +587,7 @@ A cart item's `name`, `price` and `taxRate` come from its nested `Item`. The spe
 | Error | Description | Solution |
 |-------|-------------|----------|
 | `Appointment(s) failed verification (<id>: not found for this client; ...); nothing was charged.` | An `appointmentIds` entry is not this client's. Nothing is charged. | Check the appointment ID and `clientId` |
-| `test "true" is not a boolean; nothing was charged.` | A non-boolean `test` or `sendEmail`. Nothing is sent. | Pass `true` or `false`, or omit it |
+| `test "true" is not a boolean; nothing was charged.` | A non-boolean `test`, `sendEmail` or `inStore`. Nothing is sent. | Pass `true` or `false`, or omit it |
 | `discountAmount must be a non-negative number (got ...); nothing was charged.` | A negative or non-numeric `discountAmount`. Nothing is sent. | Pass a number of 0 or more; a higher price must be sold in the web app |
 | `Appointment id(s) ... are not positive integers; nothing was charged.` | A malformed ID. Nothing is charged. | Fix the ID |
 | `Could not verify the appointments (site timezone unavailable: ... / appointment lookup failed: ...); nothing was charged.` | The ownership lookup could not run. Nothing is charged. | Retry; check the site record's `TimeZone` |
