@@ -1,6 +1,7 @@
 import { mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import type { PostPath } from '../api/specPaths.js';
 import { classCache, SimpleCache } from '../cache/index.js';
+import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
 import { errorMessage } from '../utils/errors.js';
 import {
   LATE_CANCEL_WINDOW_ENV,
@@ -189,7 +190,8 @@ function requestErrors(req: CancelClientBookingRequest): string[] {
     const error = idFieldError(key, req[key]);
     if (error) errors.push(error);
   }
-  for (const error of [startDateTimeError(req), classScheduleIdError(req)]) {
+  const flagRefusal = nonBooleanFlagRefusal({ lateCancel: req.lateCancel, sendEmail: req.sendEmail });
+  for (const error of [startDateTimeError(req), classScheduleIdError(req), flagRefusal]) {
     if (error) errors.push(error);
   }
   return errors;

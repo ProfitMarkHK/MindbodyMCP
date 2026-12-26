@@ -1477,7 +1477,7 @@ const salesToolHandlers: Record<string, ToolHandler> = {
       args.locationId as number | undefined,
       undefined,
       undefined,
-      args.test === true
+      args.test as boolean | undefined
     );
     return jsonResult(checkoutResult);
   },

@@ -1,5 +1,6 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
+import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
 import { errorMessage } from '../utils/errors.js';
 import { classLateCancelContext, lateCancelConfig, lateCancelConfigRefusal, lateCancelRefusalFor, type LateCancelConfig } from '../utils/lateCancel.js';
 import {
@@ -269,6 +270,9 @@ export async function addClientToEnrollmentTool(
 ): Promise<AddClientToEnrollmentResult> {
   const shapeRefusal = enrollmentShapeRefusal(classScheduleId);
   if (shapeRefusal) return shapeRefusal;
+
+  const flagRefusal = nonBooleanFlagRefusal({ test, sendEmail });
+  if (flagRefusal) return { success: false, classScheduleId, sessions: [], message: flagRefusal };
 
   const heldRefusal = await existingSessionsRefusal(
     waitlist,
@@ -547,8 +551,11 @@ export interface CancelEnrollmentVisitsResult {
 
 function validateCancellationRequest(
   clientId: unknown,
-  visitIds: unknown
+  visitIds: unknown,
+  flags: { lateCancel?: unknown; sendEmail?: unknown }
 ): Array<{ visitId: number; reason: string }> {
+  const flagRefusal = nonBooleanFlagRefusal(flags);
+  if (flagRefusal) return [{ visitId: -1, reason: flagRefusal }];
   if (typeof clientId !== 'string' || clientId.trim() === '') {
     return [{ visitId: -1, reason: 'clientId must be a non-empty string' }];
   }
@@ -780,7 +787,7 @@ export async function cancelEnrollmentVisitsTool(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
 ): Promise<CancelEnrollmentVisitsResult> {
-  const shapeErrors = validateCancellationRequest(clientId, visitIds);
+  const shapeErrors = validateCancellationRequest(clientId, visitIds, { lateCancel, sendEmail });
   if (shapeErrors.length > 0) {
     return { success: false, cancelled: [], rejected: shapeErrors, message: 'Request rejected; no visits were cancelled.' };
   }
