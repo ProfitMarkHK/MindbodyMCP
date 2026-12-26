@@ -350,6 +350,14 @@ describe("getClassVisitsTool — C-13 ids only, no client object", () => {
     expect(result.visits[0].locationName).not.toBe("");
   });
 
+  it("B137: shows the instructor's full name when DisplayName holds only the first name", async () => {
+    const instructorFor = async (Staff: unknown) =>
+      (await getClassVisitsTool(42, undefined, makeClient({ ...classVisitsFixture, Class: { ...classVisitsFixture.Class, Staff } }), emptyCache())).classInfo.instructor;
+    expect(await instructorFor({ Name: "Ada Lovelace", FirstName: "Ada", LastName: "Lovelace", DisplayName: "Ada" })).toBe("Ada Lovelace");
+    expect(await instructorFor({ FirstName: "Ada", LastName: "Lovelace", DisplayName: "Ada" })).toBe("Ada Lovelace");
+    expect(await instructorFor({ DisplayName: "Ada" })).toBe("Ada");
+  });
+
   it("still counts signed-in visits in the summary", async () => {
     const result = await getClassVisitsTool(42, undefined, makeClient(classVisitsFixture), emptyCache());
     expect(result.summary.totalSignedIn).toBe(1);

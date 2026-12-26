@@ -30,7 +30,7 @@ function optionalStaffName(staff: any): string | undefined {
 }
 
 function staffDisplayName(staff: any): string {
-  return staff?.DisplayName || `${staff?.FirstName || ''} ${staff?.LastName || ''}`.trim();
+  return staffNameFrom(staff) || staff?.DisplayName || '';
 }
 
 interface ClassSummary {
