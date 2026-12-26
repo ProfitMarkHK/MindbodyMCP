@@ -18,7 +18,7 @@ function sourceText(directory: string): string {
 describe('B002: a setting the example files offer is one the code reads', () => {
   const code = sourceText('src') + sourceText('scripts');
 
-  it.each(['.env.example', 'docs/CONFIGURATION.md', 'docker-compose.yml', 'deploy/k8s-deployment.yaml'])('%s', (file) => {
+  it.each(['.env.example', 'docs/CONFIGURATION.md'])('%s', (file) => {
     const offered = [...read(file).matchAll(/^(?:# ?)?\s*([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*[:=]/gm)].map((match) => match[1]);
     expect(offered).toContain('MINDBODY_API_URL');
     expect(offered.filter((name) => !new RegExp(`\\b${name}\\b`).test(code))).toEqual([]);
@@ -71,10 +71,5 @@ describe('B017: the proxies in front of the server leave CORS to it', () => {
 
   it('nginx still proxies /sse to the server', () => {
     expect(directives('deploy/nginx.conf')).toMatch(/location \/sse \{[^}]*proxy_pass http:\/\/mindbody_mcp_sse\/sse;/);
-  });
-
-  it('the Kubernetes ingress sets no CORS annotation', () => {
-    const ingressCors = /^.*(?:ingress\.kubernetes\.io\/[\w-]*cors|Access-Control-).*$/gim;
-    expect(directives('deploy/k8s-deployment.yaml').match(ingressCors) ?? []).toEqual([]);
   });
 });

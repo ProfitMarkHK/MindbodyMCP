@@ -784,7 +784,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     worktree list cannot be read, nothing is excluded. Paths are compared as the
     running shell spells them, because on Windows git lists `C:/...` while Git Bash
     says `/c/...`. This exists because one
-    branch's in-flight edit to `ci.yml` or `deploy/k8s-deployment.yaml` must not
+    branch's in-flight edit to `ci.yml` must not
     turn another branch's gate red on a file that is not its own.
 
     **A shared name is scanned, not skipped.** `grep --exclude-dir` matches on the
@@ -859,11 +859,6 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     npm, a public registry and its mirrors within minutes. `ci.yml` now declares `permissions: { contents: read }`; it previously
     had no `permissions:` block at all, so `bun install` inherited the repository
     default token, often `contents: write`.
-  - **Secrets stay out of the manifest by design.** `deploy/k8s-deployment.yaml`
-    has no `kind: Secret`; `docs/SSE_DEPLOYMENT.md` shows the only supported
-    path, an `op inject` heredoc of `op://` references piped to `kubectl apply`.
-    No allowlist is needed for Kubernetes values, and re-applying the manifest
-    cannot overwrite the live Secret.
   - `.env` is untracked and gitignored; never read or print it, and refer to
     variable names and lengths only.
 - **Gate 13 — mandatory pagination (applies; passes; no allowlist).**

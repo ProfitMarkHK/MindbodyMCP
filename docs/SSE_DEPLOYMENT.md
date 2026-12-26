@@ -50,7 +50,7 @@ bun run src/index.ts --transport sse --host 127.0.0.1
 
 ### Docker Deployment: not supported with real credentials
 
-Building the image is fine; the container runs `bun src/index.ts` directly (Bun executes the TypeScript source; there is no build step). Running it yourself with real credentials is **not supported**: `docker run -e`, `--env-file`, and Compose `environment:` all store the resolved values in the container configuration, visible in `docker inspect` even when `op run` supplied them. Use [Railway](RAILWAY.md) or Kubernetes (below), which keep values in platform secret stores.
+Building the image is fine; the container runs `bun src/index.ts` directly (Bun executes the TypeScript source; there is no build step). Running it yourself with real credentials is **not supported**: `docker run -e`, `--env-file`, and Compose `environment:` all store the resolved values in the container configuration, visible in `docker inspect` even when `op run` supplied them. Use [Railway](RAILWAY.md), which keeps values in a platform secret store.
 
 ## Configuration Options
 
@@ -95,7 +95,7 @@ This repository has no systemd setup that supplies credentials without writing
 them to a plain-text file, and that is not allowed (see
 [SECRETS.md](SECRETS.md)). Do not deploy with
 `deploy/mindbody-mcp-sse.service`. Use a platform with built-in secrets
-management, such as [Railway](RAILWAY.md) or Kubernetes (below).
+management, such as [Railway](RAILWAY.md).
 
 ### 2. Nginx Reverse Proxy
 
@@ -113,51 +113,6 @@ sudo nginx -t
 # Reload nginx
 sudo systemctl reload nginx
 ```
-
-### 3. Kubernetes Deployment
-
-A Kubernetes Secret is the platform's built-in secrets management. It is encrypted at rest only if the cluster is configured for that, so turn encryption at rest on first. The manifest applies only the namespace, ConfigMap and Deployment; the Secret is applied separately so re-applying the manifest cannot overwrite live values.
-
-```bash
-# Create namespace, ConfigMap and Deployment
-kubectl apply -f deploy/k8s-deployment.yaml
-
-# Fill the Secret from 1Password. The heredoc holds only op:// references, so
-# shell history and any temporary heredoc file hold no values; op inject puts
-# resolved values only into the pipe. Literal block scalars preserve quotes,
-# backslashes and spaces. Run this signed in to 1Password (or with the SAT set).
-op inject <<'EOF' | kubectl apply --server-side -f -
-apiVersion: v1
-kind: Secret
-metadata:
-  name: mindbody-mcp-secrets
-  namespace: mindbody-mcp
-type: Opaque
-stringData:
-  MINDBODY_API_KEY: |-
-    {{ op://<vault>/<item>/<api-key-field> }}
-  MINDBODY_SITE_ID: |-
-    {{ op://<vault>/<item>/<site-id-field> }}
-  MINDBODY_SOURCE_NAME: |-
-    {{ op://<vault>/<item>/<source-name-field> }}
-  MINDBODY_SOURCE_PASSWORD: |-
-    {{ op://<vault>/<item>/<source-password-field> }}
-  MCP_AUTH_TOKEN: |-
-    {{ op://<vault>/<item>/<auth-token-field> }}
-EOF
-
-# Check deployment
-kubectl get pods -n mindbody-mcp
-kubectl get svc -n mindbody-mcp
-kubectl get ingress -n mindbody-mcp
-
-# View logs
-kubectl logs -f deployment/mindbody-mcp-sse -n mindbody-mcp
-```
-
-### 4. Docker Compose: not supported with real credentials
-
-`docker-compose.yml` is a non-secret template; its credential interpolations have been removed. Compose writes every resolved environment value into the container configuration (`docker inspect`), so passing real `MINDBODY_*` or `MCP_AUTH_TOKEN` values through the shell, `--env-file` or `op run` is not supported. Use [Railway](RAILWAY.md) or Kubernetes (above) for hosted deployments.
 
 ## SSE Endpoints
 
@@ -180,7 +135,7 @@ Each `GET /sse` gets its own MCP server instance and a fresh `sessionId`. The se
 | `Host` (or a configured `Origin`) not on the allowlist | `403`; the message is not dispatched |
 | No or wrong bearer token | `401` |
 
-Sessions live in one process's memory, so behind a load balancer with several replicas (for example the Kubernetes Deployment), every request for a session must reach the replica that opened its stream: use sticky sessions, or run one replica.
+Sessions live in one process's memory, so behind a load balancer with several replicas, every request for a session must reach the replica that opened its stream: use sticky sessions, or run one replica.
 
 ## Client Connection
 
@@ -319,10 +274,7 @@ done
 
 ```bash
 # View Docker logs
-docker logs -f mindbody-mcp-sse
-
-# View Kubernetes logs
-kubectl logs -f deployment/mindbody-mcp-sse -n mindbody-mcp
+docker logs -f <container>
 ```
 
 ### Metrics
@@ -334,14 +286,14 @@ The server has no metrics endpoint. Monitor `/health` and the logs.
 ### Common Issues
 
 1. **Connection refused**:
-   - Check if server is running: `kubectl get pods -n mindbody-mcp` (Docker with real credentials is unsupported; see above)
+   - Check if server is running: `curl http://127.0.0.1:3000/health` on the server itself (`https://` if it serves TLS)
    - Verify port is not blocked: `sudo netstat -tlnp | grep 3000`
    - Check firewall rules: `sudo ufw status`
 
 2. **CORS errors**:
    - Set `MCP_CORS_ORIGIN` to the client's origin (one origin or `*`)
    - A `403 Invalid Host header` means `MCP_ALLOWED_HOSTS` lacks the Host the client sends; `403 Invalid Origin header` means `MCP_ALLOWED_ORIGINS` lacks its Origin
-   - Add no `Access-Control-*` header in nginx and no CORS annotation on the Kubernetes ingress: the server sends them all and answers `OPTIONS`, and a proxy-added header either doubles `Access-Control-Allow-Origin` (which a browser rejects) or overrides the app's origin with `*`
+   - Add no `Access-Control-*` header in nginx: the server sends them all and answers `OPTIONS`, and a proxy-added header either doubles `Access-Control-Allow-Origin` (which a browser rejects) or overrides the app's origin with `*`
    - A browser "CORS error" on a `502`, `503` or `504` usually means the server is down or the proxy rate limit was hit: responses the proxy generates itself carry no CORS header
 
 3. **SSL certificate errors**, or the server exits with "Refusing to start the SSE transport without TLS":
@@ -381,14 +333,6 @@ sudo sysctl -w net.core.somaxconn=1024
 sudo sysctl -w net.ipv4.tcp_tw_reuse=1
 ```
 
-### Horizontal Scaling
-
-```yaml
-# Kubernetes HPA will auto-scale based on CPU/memory
-kubectl autoscale deployment mindbody-mcp-sse \
-  --min=2 --max=10 --cpu-percent=70
-```
-
 ### Load Balancing
 
 The nginx configuration includes upstream load balancing with health checks and automatic failover.
@@ -400,17 +344,13 @@ The nginx configuration includes upstream load balancing with health checks and 
 ```bash
 # Back up configuration that contains no values
 tar -czf mcp-config-backup.tar.gz deploy/
-
-# Back up Kubernetes configs (get secrets from the platform's secret store)
-kubectl get all -n mindbody-mcp -o yaml > k8s-backup.yaml
 ```
 
 ### Disaster Recovery
 
 1. Keep configuration and gitignored `op://` reference files in version control or a safe backup; never back up plain-text credential values
-2. Use Kubernetes ConfigMaps/Secrets for configuration
-3. Rotate credentials from their 1Password items with the seed tool
-4. Document all customizations and deployments
+2. Rotate credentials from their 1Password items with the seed tool
+3. Document all customizations and deployments
 
 ## Support
 

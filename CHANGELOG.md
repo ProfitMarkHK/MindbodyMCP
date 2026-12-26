@@ -86,7 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `resolveCheckoutService` returned `resolved` for a mapped service that is a multi-visit pack, after a hand edit of the pricing map or a catalogue change. It now returns `service_not_single_visit` with the pack's `count`.
 - The `checkoutShoppingCart` schema now says that `sendEmail` defaults to true. Behaviour is unchanged.
 - `checkoutShoppingCart` committed a real sale when `test` arrived as a non-boolean such as `"true"` or `1`. It now refuses before any request, as `addClientToClass` does, and every write tool applies the same rule to each `test`, `sendEmail`, `sendAccountEmails`, `lateCancel` and `applyPayment` it takes.
-- `deploy/nginx.conf` and the ingress in `deploy/k8s-deployment.yaml` no longer add CORS headers or answer `OPTIONS`, so browsers get one `Access-Control-Allow-Origin`, the one set by `MCP_CORS_ORIGIN`.
+- `deploy/nginx.conf` no longer adds CORS headers or answers `OPTIONS`, so browsers get one `Access-Control-Allow-Origin`, the one set by `MCP_CORS_ORIGIN`.
 - Removed the `/metrics` endpoint from `docs/SSE_DEPLOYMENT.md`, `deploy/nginx.conf` and `deploy/sse-config.json`. The server never had one.
 - Removed `CACHE_TTL_MINUTES` from the docs and example files. The server never read it: cache times are fixed at 5 and 60 minutes.
 - With an `oauth` sign-in, a sign-out or a new sign-in made while a token refresh is running now stands. The refresh used to store the old sign-in again, or delete the new one. A call that started under another staff login stops and asks for a retry.
@@ -151,6 +151,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ClientMembership.IconCode` was typed `number`; it is a string on the wire (e.g. `"6"`). Retyped to `string` everywhere, after a live sandbox probe.
 
 ### Removed
+- Removed `docker-compose.yml` and `deploy/k8s-deployment.yaml`, and the Docker Compose and Kubernetes instructions in `docs/SSE_DEPLOYMENT.md`. The image refuses the SSE transport both files selected, so their SSE services exited at startup. The `Dockerfile` stays; use Railway for a hosted deployment.
 - Dead code with no caller: unused request and response types, date helpers, the unused general cache, two unread error marker fields, an unused constant, the `rimraf` dev dependency, the root `.npmignore`, `docs/swagger-ui.html` and `tests/test-bun-compat.ts`. No tool changes behaviour.
 
 ### Security
