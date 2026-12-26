@@ -88,7 +88,8 @@ takes a few seconds and runs every automated gate that such a change can break:
   and flags (G1, G3), and G17, the only secret check on Markdown;
 - the test files that read Markdown: `tests/deployment-docs.test.ts`
   (`docs/CONFIGURATION.md`, `docs/SSE_DEPLOYMENT.md`),
-  `tests/deviation-records.test.ts` (`docs/API.md`) and `tests/oauth-sign-in.test.ts` (sentences pinned in
+  `tests/deviation-records.test.ts` (`docs/API.md`), `tests/documented-parameters.test.ts`
+  (`docs/TOOLS.md` and `docs/API.md` against the tool schemas) and `tests/oauth-sign-in.test.ts` (sentences pinned in
   `README.md` and `docs/AUTH.md`). They run with coverage off
   (`scripts/docs-gates.bunfig.toml`), because the per-file threshold is only
   meaningful for the whole suite. A new test that reads Markdown must be added to
