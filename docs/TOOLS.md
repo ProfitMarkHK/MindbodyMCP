@@ -416,8 +416,8 @@ Get a teacher's complete schedule.
 
 **Parameters:**
 - `teacherName` (required): Teacher's name
-- `startDate` (optional): Start date
-- `endDate` (optional): End date
+- `startDate` (optional): Start date, default today at the site
+- `endDate` (optional): End date, default 7 days after the start
 
 **Returns:** Detailed schedule with classes, locations, and availability
 
