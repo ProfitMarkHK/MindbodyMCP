@@ -1120,7 +1120,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       
       {
         name: 'getEnrollments',
-        description: 'List enrollments (courses, workshops, series) scheduled at the site: GET /enrollment/enrollments. Each row is a ClassSchedule whose Program has ScheduleType Enrollment; its `id` is the classScheduleId that addClientToEnrollment takes. Without dates: today through 365 days ahead in the site timezone. Sessions (individual classes) are not included; use getClasses with classScheduleIds for them.',
+        description: 'List enrollments (courses, workshops, series) scheduled at the site: GET /enrollment/enrollments. Each row is a ClassSchedule whose Program has ScheduleType Enrollment; its `id` is the classScheduleId that addClientToEnrollment takes. Without dates: today through 365 days ahead in the site timezone. Sessions (individual classes) are not included; getClasses has no enrollment filter, so call it with a date range, locationIds and staffIds and match the class name.',
         inputSchema: {
           type: 'object',
           properties: {
