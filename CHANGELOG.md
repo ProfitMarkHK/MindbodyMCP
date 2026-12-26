@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking Changes
 - `MINDBODY_AUTH_MODE` is replaced by two settings (#192): `MINDBODY_DEPLOYMENT` (`local`, the default, or `remote`) and `MINDBODY_CREDENTIAL` (`shared`, the default, or `oauth`). Only local + shared, local + oauth and remote + oauth are allowed; any other combination or value refuses startup. A set `MINDBODY_AUTH_MODE` refuses startup and names the new settings (`per-user` becomes remote + oauth). Remote requires `http` behind Cloudflare Access. A local server serves `http` only on a loopback host, so an internet-facing `http` server with the shared login no longer starts. The Docker image sets remote + oauth.
 - Read-only mode is on by default for every site, sandbox and production alike. While it is on, write tools are hidden from `tools/list` and refused on `tools/call` (including `test` dry runs) before any tool code runs, and only `GET`, `HEAD` and `OPTIONS` reach Mindbody, plus the auth POSTs `/usertoken/issue`, `/usertoken/renew` and `/connect/token`. A deployment that writes must now opt in: set `MCP_READ_ONLY=false` or pass `--allow-writes`; `--read-only` (alias `--no-writes`) forces it on, and a flag wins over the variable. `MCP_READ_ONLY` accepts `true`, `1`, `false` or `0` in any case; any other value refuses startup, with or without a flag. The sandbox launchers (`dev:sandbox`, `launch:sandbox`, the sandbox sidecar) set `MCP_READ_ONLY=false` unless it is already set, so sandbox writes work as before. `launch:prod` stays read-only even with `MCP_READ_ONLY=false` in the shell; writes through it need `--allow-writes --confirm-prod-writes`, and `--confirm-prod-writes` is refused on any other profile.
-- The SSE transport now requires a bearer token, `MCP_AUTH_TOKEN`, from inbound clients. An SSE server bound to anything other than `127.0.0.1`, `::1` or `localhost` (including the default `0.0.0.0`, the systemd unit, Docker and Kubernetes examples) refuses to start until `MCP_AUTH_TOKEN` is set, and its clients must send `Authorization: Bearer <token>`. STDIO is unchanged.
+- The SSE transport now requires a bearer token, `MCP_AUTH_TOKEN`, from inbound clients. An SSE server bound to anything other than `127.0.0.1`, `::1` or `localhost` (including the default `0.0.0.0`) refuses to start until `MCP_AUTH_TOKEN` is set, and its clients must send `Authorization: Bearer <token>`. STDIO is unchanged.
 
 ### Added
 - `getSales` and `getStaffAppointments` take `summaryOnly`, which returns totals per client, or counts per staff member and status, instead of every row. A busy site's month was too large for one tool result.
@@ -119,7 +119,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `resolveCheckoutService` returned `resolved` for a mapped service that is a multi-visit pack, after a hand edit of the pricing map or a catalogue change. It now returns `service_not_single_visit` with the pack's `count`.
 - The `checkoutShoppingCart` schema now says that `sendEmail` defaults to true. Behaviour is unchanged.
 - `checkoutShoppingCart` committed a real sale when `test` arrived as a non-boolean such as `"true"` or `1`. It now refuses before any request, as `addClientToClass` does, and every write tool applies the same rule to each `test`, `sendEmail`, `sendAccountEmails`, `lateCancel` and `applyPayment` it takes.
-- `deploy/nginx.conf` and the ingress in `deploy/k8s-deployment.yaml` no longer add CORS headers or answer `OPTIONS`, so browsers get one `Access-Control-Allow-Origin`, the one set by `MCP_CORS_ORIGIN`.
+- `deploy/nginx.conf` no longer adds CORS headers or answers `OPTIONS`, so browsers get one `Access-Control-Allow-Origin`, the one set by `MCP_CORS_ORIGIN`.
 - Removed the `/metrics` endpoint from `docs/SSE_DEPLOYMENT.md`, `deploy/nginx.conf` and `deploy/sse-config.json`. The server never had one.
 - Removed `CACHE_TTL_MINUTES` from the docs and example files. The server never read it: cache times are fixed at 5 and 60 minutes.
 - With an `oauth` sign-in, a sign-out or a new sign-in made while a token refresh is running now stands. The refresh used to store the old sign-in again, or delete the new one. A call that started under another staff login stops and asks for a retry.
@@ -184,6 +184,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ClientMembership.IconCode` was typed `number`; it is a string on the wire (e.g. `"6"`). Retyped to `string` everywhere, after a live sandbox probe.
 
 ### Removed
+- Removed `docker-compose.yml` and `deploy/k8s-deployment.yaml`, and the Docker Compose and Kubernetes instructions in `docs/SSE_DEPLOYMENT.md`. The image refuses the SSE transport both files selected, so their SSE services exited at startup. The `Dockerfile` stays; use Railway for a hosted deployment.
 - Dead code with no caller: unused request and response types, date helpers, the unused general cache, two unread error marker fields, an unused constant, the `rimraf` dev dependency, the root `.npmignore`, `docs/swagger-ui.html` and `tests/test-bun-compat.ts`. No tool changes behaviour.
 
 ### Security
