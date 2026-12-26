@@ -134,7 +134,7 @@ export function resolveLateCancelWindow(
       return {
         refusal:
           `late cancel refused: cannot tell whether ${LATE_CANCEL_RULES_ENV}[${i}] (${idsOf(rule)}) applies, ` +
-          `because the booking's ${unknown} is not known; cancel without lateCancel`,
+          `because the booking's ${unknown} is not known; pass lateCancel: false to cancel normally`,
       };
     }
     return { window: { hours: rule.hours, source: `${LATE_CANCEL_RULES_ENV}[${i}] (${idsOf(rule)})` } };

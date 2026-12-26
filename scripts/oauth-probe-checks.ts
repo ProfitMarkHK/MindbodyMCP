@@ -125,6 +125,10 @@ export const KEY_ONLY_PLANS: readonly PathPlan[] = [
   { path: '/client/clientcontracts', params: needs('clientId', (id) => ({ ClientId: id })) },
   { path: '/client/clientformulanotes', params: needs('clientId', (id) => ({ ClientId: id })) },
   {
+    path: '/client/contactlogs',
+    params: needs('clientId', (id) => ({ ClientId: id, StartDate: '2000-01-01', EndDate: '2100-12-31' })),
+  },
+  {
     path: '/client/clientpurchases',
     params: needs('clientId', (id, ctx) => ({ ClientId: id, StartDate: shiftDays(ctx.today, -365), EndDate: ctx.today })),
   },

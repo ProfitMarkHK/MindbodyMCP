@@ -88,7 +88,8 @@ takes a few seconds and runs every automated gate that such a change can break:
   and flags (G1, G3), and G17, the only secret check on Markdown;
 - the test files that read Markdown: `tests/deployment-docs.test.ts`
   (`docs/CONFIGURATION.md`, `docs/SSE_DEPLOYMENT.md`),
-  `tests/deviation-records.test.ts` (`docs/API.md`) and `tests/oauth-sign-in.test.ts` (sentences pinned in
+  `tests/deviation-records.test.ts` (`docs/API.md`), `tests/documented-parameters.test.ts`
+  (`docs/TOOLS.md` and `docs/API.md` against the tool schemas) and `tests/oauth-sign-in.test.ts` (sentences pinned in
   `README.md` and `docs/AUTH.md`). They run with coverage off
   (`scripts/docs-gates.bunfig.toml`), because the per-file threshold is only
   meaningful for the whole suite. A new test that reads Markdown must be added to
@@ -882,7 +883,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   **How it is enforced: by the type checker.** `scripts/update-spec.ts`
   generates [`src/api/specPaths.ts`](../src/api/specPaths.ts) from the spec:
   `PAGED_GET_PATHS` (GETs with `request.limit` and `request.offset`),
-  `SINGLE_GET_PATHS` and `POST_PATHS`, lowercased without `/public/v{version}`,
+  `SINGLE_GET_PATHS`, `POST_PATHS` and `DELETE_PATHS`, lowercased without `/public/v{version}`,
   plus their union types (a `{param}` segment accepts any string). `bun run
   spec:paths` rewrites it offline; `bun run spec:update` rewrites it with the spec.
   `IMindbodyClient` takes those types:
@@ -893,6 +894,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   - `fetchAllPages(client, url: PagedGetPath, …)`, so paging a non-paged path
     does not compile;
   - `post(url: PostPath, …)`;
+  - `delete(url: DeletePath, config?)`;
   - `request` is private to `MindbodyApiClient`, so nothing outside the
     transport can send a raw config.
 

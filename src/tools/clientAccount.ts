@@ -105,9 +105,12 @@ export async function getClientAccountBalancesTool(
   );
 
   const clientData = balanceRows[0];
-  const card = clientData?.ClientCreditCard;
+  if (!clientData) {
+    throw new Error(`Client ${clientId} not found: Mindbody returned no account balance for this id.`);
+  }
+  const card = clientData.ClientCreditCard;
   return {
-    accountBalance: clientData?.AccountBalance || 0,
+    accountBalance: clientData.AccountBalance || 0,
     creditCard: card ? {
       cardType: card.CardType,
       lastFour: card.LastFour,

@@ -633,7 +633,7 @@ describe('live tier — clients', () => {
 
     let found: { clientId: string; result: any } | undefined;
     for (const candidate of candidates) {
-      const result = await callTool('getClientSchedule', { clientId: String(candidate.id), startDate: yearBack });
+      const result = await callTool('getClientSchedule', { clientId: String(candidate.id), startDate: yearBack, endDate: siteLocalDate(siteZone(), 30) });
       expect(result.totalBookings).toBe(result.bookings.length);
       if (result.totalBookings > 0) {
         found = { clientId: String(candidate.id), result };
@@ -1019,7 +1019,6 @@ describe('live tier — appointments', () => {
     const siteNow = siteLocalDateTime(zone);
     const windows = result.bookableItems.filter(
       (item: any) =>
-        item.isAvailable !== false &&
         typeof item.startDateTime === 'string' &&
         typeof item.endDateTime === 'string' &&
         typeof item.staffId === 'number' &&

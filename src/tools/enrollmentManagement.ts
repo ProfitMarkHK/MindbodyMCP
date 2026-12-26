@@ -9,6 +9,7 @@ import {
   siteDateString,
   siteDateStringPlusDays,
   siteLocalToEpochMs,
+  defaultDateRange,
   withDefaultDates,
 } from '../utils/siteTime.js';
 import { seatState } from './seatState.js';
@@ -195,7 +196,8 @@ function heldSessionsResult(
     sessions: held.map((s) => ({ classId: s.classId, startDateTime: s.startDateTime, endDateTime: s.endDateTime })),
     message:
       `Client ${clientId} already holds ${held.length} of the requested session(s) in enrollment ${classScheduleId} ` +
-      `(visit ids ${held.map((s) => s.visitId).join(', ')}); nothing was booked. Cancel them with cancelEnrollmentVisits first to re-book.`,
+      `(visit ids ${held.map((s) => s.visitId).join(', ')}); nothing was booked. To re-book a future session, cancel it with cancelEnrollmentVisits first. ` +
+      'A session that has started or is signed in cannot be cancelled: leave it out by booking the others with enrollDateForward or enrollOpenDates, where the enrollment allows them.',
   };
 }
 
@@ -291,6 +293,7 @@ export async function addClientToEnrollmentTool(
 
   return addEnrollmentRequest(
     client,
+    cache,
     clientId,
     classScheduleId,
     enrollDateForward,
@@ -339,6 +342,7 @@ async function existingSessionsRefusal(
 
 async function addEnrollmentRequest(
   client: IMindbodyClient,
+  cache: SimpleCache,
   clientId: string,
   classScheduleId: number,
   enrollDateForward: string | undefined,
@@ -359,6 +363,7 @@ async function addEnrollmentRequest(
       SendEmail: sendEmail,
       Test: test,
     });
+    if (!test) cache.clear();
     return enrollmentSuccess(clientId, classScheduleId, waitlist, test, response);
   } catch (error: unknown) {
     return {
@@ -524,6 +529,17 @@ function sortedEnrollments(grouped: Map<number, ClientEnrollment>): ClientEnroll
   return enrollments;
 }
 
+async function clientEnrollmentDates(
+  startDate: string | undefined,
+  endDate: string | undefined,
+  client: IMindbodyClient,
+  cache: SimpleCache
+): Promise<{ start: string; end: string }> {
+  if (startDate && endDate) return { start: startDate, end: endDate };
+  const defaults = await defaultDateRange(DEFAULT_ENROLLMENT_WINDOW_DAYS, client, cache);
+  return { start: startDate || defaults.start, end: endDate || defaults.end };
+}
+
 export async function getClientEnrollmentsTool(
   clientId: string,
   startDate?: string,
@@ -531,7 +547,7 @@ export async function getClientEnrollmentsTool(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
 ): Promise<{ enrollments: ClientEnrollment[]; totalEnrollments: number; totalSessions: number }> {
-  const dates = await withDefaultDates(startDate, endDate, DEFAULT_ENROLLMENT_WINDOW_DAYS, client, cache);
+  const dates = await clientEnrollmentDates(startDate, endDate, client, cache);
   const visits = await fetchClientSchedule(client, clientId, dates.start, dates.end);
 
   const classVisits = visits.filter((visit: any) => Number(visit?.ClassId) > 0);

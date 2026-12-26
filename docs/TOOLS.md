@@ -15,6 +15,8 @@ Get all classes with comprehensive filtering options.
 - `classDescriptionIds` (optional): Array of class type IDs
 - `staffIds` (optional): Array of instructor IDs
 
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers now through 7 days ahead in the site's zone.
+
 **Returns:** List of classes with availability, instructor, location, and booking status
 
 ### `getClassDescriptions`
@@ -123,7 +125,7 @@ Get client's attendance history.
 - `startDate` (optional): Start date
 - `endDate` (optional): End date
 
-Default window: the last 30 days through today in the site's zone.
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers the last 30 days through today in the site's zone.
 
 **Returns:** Visit history with attendance stats, no-shows, late cancels. `totalNoShows` counts visits that have started (site-local time) with neither a sign-in nor a late cancel; a visit still to come is listed and counted in `totalVisits`, but is not a no-show. A visit carries ids only (C-15), so `location` and `instructor` come from the cached location and staff catalogues and are `undefined` when the catalogue does not hold the id; `locationId` and `staffId` are always on the row. The `byLocation` and `byInstructor` roll-ups count signed-in visits under the resolved name, else the raw id, and skip a visit with neither.
 
@@ -132,7 +134,7 @@ A client's bookings in a window, one flat row per booking, for working out which
 
 **Parameters:**
 - `clientId` (required): Client ID
-- `startDate`, `endDate` (optional): YYYY-MM-DD, sent unchanged. Default: today through 30 days ahead in the site's zone (`DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS`)
+- `startDate`, `endDate` (optional): YYYY-MM-DD, sent unchanged. Given only one of `startDate` and `endDate`, it covers that one day. With neither: today through 30 days ahead in the site's zone (`DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS`)
 
 `productId` (the visit's pricing option) and `sessionTypeId` (from the class) are also returned; late-cancel rules match on them.
 
@@ -164,6 +166,8 @@ Get client's account and credit balances.
 **Parameters:**
 - `clientId` (required): Client ID
 
+**Returns:** `{ accountBalance, creditCard?: { cardType, lastFour } }`. When Mindbody returns no client for the id, the call fails with a client not found error; it never reports that as a zero balance.
+
 ### `getClientContracts`
 View client's contracts and auto-renewing memberships.
 
@@ -179,12 +183,47 @@ Read a client's formula notes (`GET /client/clientformulanotes`, every page fetc
 
 **Returns:** `{ formulaNotes: [{ id, clientId, appointmentId, entryDate, note, siteId, siteName, staffName }], totalFormulaNotes }`. Notes are cross-regional, so a note's `clientId` is the client's ID at the site the note came from and can differ from the requested one. `staffName` is set only for notes tied to an appointment.
 
+### `getClientContactLogs`
+Read a client's contact logs (`GET /client/contactlogs`, every page fetched through `fetchAllPages`, list key `ContactLogs`). Read-only. Adding and deleting are the write tools `addContactLog` and `deleteContactLog`.
+
+The endpoint's own defaults are `StartDate` = the current date and `EndDate` = the start date, so the tool always sends an explicit wide window (`StartDate: 2000-01-01`, `EndDate: 2100-12-31`, exported as `CONTACT_LOG_START_DATE` and `CONTACT_LOG_END_DATE` in `src/tools/clientContactLogs.ts`) to return the client's whole history. `deleteContactLog` looks a log up with the same window.
+
+**Parameters:**
+- `clientId` (required): Client ID. An empty or blank id is refused before any request.
+
+**Returns:** `{ contactLogs: [{ id, text, contactMethod, contactName, createdDateTime, followupByDate, createdBy }], totalContactLogs }`. `createdBy` is `{ id, name }` from each log's `CreatedBy`, the staff member who created the log: `id` is the staff ID and `name` is `Name`, else `DisplayName`, else `FirstName LastName`. `createdBy` is `undefined` when the log has no `CreatedBy` (a system-generated log or a dry run's echo). `createdDateTime` and `followupByDate` are the site-local strings Mindbody returns, unchanged. `AssignedTo`, `Comments` and `Types` are not mapped. The endpoint's `staffIds`, `typeIds`, `subtypeIds` and `showSystemGenerated` filters are not exposed.
+
+### `addContactLog`
+Add one contact log to one client (`POST /client/addcontactlog`). Write tool: hidden from `tools/list` and refused on `tools/call` in read-only mode, before any request.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `contactMethod` (required): How the client wants to be contacted (the spec's required `ContactMethod`)
+- `text` (optional): The body of the contact log
+- `isComplete` (optional): When true, the contact log is marked complete
+- `test` (optional, default false): Dry run, sent as `Test: true`. Mindbody validates the request and saves nothing; the result is `{ success: true, dryRun: true, message }` with no `id`. Mindbody never fills `CreatedBy` on a dry run (observed 2026-12-04), and the message says so. Repeat without `test` to add the log.
+
+**Body:** `ClientId` and `ContactMethod`; `Text` and `IsComplete` only when given; `Test: true` only on a dry run. `AssignedToStaffId`, `FollowupByDate`, `ContactName`, `Comments` and `Types` are not exposed. Missing, blank or wrongly typed arguments are refused before any request.
+
+**Returns:** `{ success: true, id, message }`, where `id` is the new contact log's `Id` from the response. `{ success: false, message }` when Mindbody refuses, when the response carries no positive `Id`, or when the POST fails (Mindbody's error text is in `message`). A failed write is never retried.
+
+### `deleteContactLog`
+Delete one contact log by ID for one client (`DELETE /client/deletecontactlog`, query `ClientId` and `ContactLogId`). Write tool: hidden from `tools/list` and refused on `tools/call` in read-only mode, before any request.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `contactLogId` (required): The contact log ID, a positive integer
+
+**Guards, before the DELETE:** reads the client's contact logs with the same wide window as `getClientContactLogs`, every page. If the log with that ID is not on that client (including a returned log whose `Client.Id` names another client), or the read fails, the call returns `{ success: false, message }` and sends no DELETE request. Missing, blank or wrongly typed arguments are refused before any request.
+
+**Returns:** `{ success: true, deleted: true, contactLogId, message }`, or `{ success: false, message }` when refused or when the DELETE fails. A failed write is never retried.
+
 ### `getClientPurchases`
 A client's purchase history with prices (`GET /client/clientpurchases`, every page fetched, list key `Purchases`). Read-only. Use it to value what a client bought, to check for an existing sale before a `checkoutShoppingCart` (a one-day window), or to read a sale back afterwards by `saleId`, including a web-app sale at an overridden price (it reads back as plain `price`/`unitPrice`; there is no override flag).
 
 **Parameters:**
 - `clientId` (required): Client ID
-- `startDate`, `endDate` (optional): YYYY-MM-DD, site-local, sent as `StartDate` `T00:00:00` and `EndDate` `T23:59:59`. Both are always sent, because the endpoint's own defaults (`now` through end of today) return almost nothing. Default: 365 days back through today in the site's zone.
+- `startDate`, `endDate` (optional): YYYY-MM-DD, site-local, sent as `StartDate` `T00:00:00` and `EndDate` `T23:59:59`. Both are always sent, because the endpoint's own defaults (`now` through end of today) return almost nothing. With neither: 365 days back through today in the site's zone. With only `endDate`: from 365 days before that date, which must be a valid calendar date; the date part of a timestamp is used. With only `startDate`: through today in the site's zone, or through the `startDate`'s own day when that is later; the same calendar-date rule applies. With both: each must be a valid calendar date and the day of `startDate` must not be after the day of `endDate`, or the call is refused before any request. On one day, the times are compared, at the precision given, only when both are offset-free `YYYY-MM-DDTHH:MM:SS` timestamps (fraction optional); any other pair on one day is sent unchanged. Only a date-only value gets the default times: a timestamp with a `T` keeps its own time, so an `endDate` of `2026-10-31T12:00:00` stops at noon. A lone `startDate` timestamp on the last day of its range ends at the following midnight, so the range is never inverted or empty; a `T24` time on that day is refused. A lone date, and the start counted back from a lone `endDate`, must be in the years 1900 to 2100. Only the date part is validated, not the time, and an offset is forwarded but not interpreted. An empty string or a value that is not a string is refused; leave the field out, or pass `null`, for its default.
 - `saleId` (optional): Only the record for this sale
 
 **Returns:** `{ purchases: [{ description, price, amountPaid, discount, tax, returned, quantity, accountPayment, sale: { id, saleDateTime, locationId, purchasedItems: [{ id, isService, description, unitPrice, quantity, totalAmount, returned, contractId, expDate, activeDate }], payments: [{ id, amount, method, type, transactionId }] } }], totalPurchases }`. An `AccountPayment: true` record (a payment onto the account) is kept and reported as `accountPayment: true`. `saleDateTime` is site-local: Mindbody sends the site's date with a UTC time of day, so the time is converted and the date kept; the call fails if the site zone cannot be resolved (D-11). Do not convert it again. No per-session value is computed.
@@ -319,7 +358,7 @@ List the site's custom payment methods (`GET /sale/custompaymentmethods`). Takes
 Read-only sales history (`GET /sale/sales`, every page fetched, list key `Sales`). Answers "which staff sold retail products": `SalesRepId` is the rep Mindbody credits at checkout.
 
 **Parameters** (all optional):
-- `startDate`, `endDate`: YYYY-MM-DD, site-local. Default: the 1st of the current month through today in the site's zone. Sent as `StartSaleDateTime` `T00:00:00` and `EndSaleDateTime` `T23:59:59`.
+- `startDate`, `endDate`: YYYY-MM-DD, site-local. Given only one of `startDate` and `endDate`, it covers that one day. With neither: the 1st of the current month through today in the site's zone. Sent as `StartSaleDateTime` `T00:00:00` and `EndSaleDateTime` `T23:59:59`.
 - `productsOnly`: keep only retail items (`IsService: false`) and drop sales left with no items
 - `salesRepIds`, `clientIds`: filters applied client-side (the endpoint has none)
 - `summaryOnly` (default false): leave out `sales` and return `byClient: [{ clientId, saleCount, serviceTotal, productTotal, accountTopUpTotal }]`, highest `serviceTotal` first, returned lines excluded. Use it for a month of a busy site, whose full list is too large for one tool result
@@ -351,7 +390,11 @@ Purchase a membership/contract.
 - `locationId` (optional): Location ID
 - `useAccountCredit` (optional): Bill the client's account balance. **The only way to make this tool succeed.** The API refuses the request unless one of CreditCardInfo, StoredCardInfo, UseDirectDebit or UseAccountCredit is present, and this server deliberately exposes only the last — it takes no card or bank details. The flag is accepted against a zero balance, so the contract commits and the charge is left on the client account.
 
-Returns `clientContractId` (the id of the ClientContract that was created), `contractId`, `locationId` and `totals`. It commits for real: v6's `Test` dry-run flag is not exposed. See [`tests/live/README.md`](../tests/live/README.md) for what that leaves behind.
+Returns `success`, `message`, `clientContractId` (the id of the ClientContract that was created), `contractId`, `locationId`, `totals` and `paymentProcessingFailures`.
+
+**A payment failure is `success: false`, but the contract may already exist.** Whenever `paymentProcessingFailures` is not empty, `success` is `false`, with `clientContractId` when Mindbody returned one and `null` when it did not. Check `getClientContracts` before retrying, or the client may be sold the contract twice.
+
+This tool commits for real: v6's `Test` dry-run flag is not exposed. See [`tests/live/README.md`](../tests/live/README.md) for what that leaves behind.
 
 ## 🏢 Site & Location Management
 
@@ -361,7 +404,7 @@ Get business/site information for the site this server operates on.
 **Parameters:**
 - `siteId` (optional): Explicit site ID to query. Overrides the configured default `MINDBODY_SITE_ID`, except in a sandbox launch (see below).
 
-**Returns:** `{ site }` with details, payment settings, branding and IANA timezone, or `{ error, availableSites }` and no `site`.
+**Returns:** `{ site }` with details, payment settings, branding and IANA timezone, or `{ error, availableSites }` and no `site`. `totalLocations` is left out when `siteId` names a site other than `MINDBODY_SITE_ID`, because locations are always read from the configured site.
 
 **Multi-site policy.** The lookup sends `SiteIds` for the chosen site, and the result must resolve to exactly one site. When the API key reaches more than one site and neither a default (`MINDBODY_SITE_ID`) nor an explicit `siteId` picks one, no site data is returned; `availableSites` lists the reachable IDs and names so the operator can choose. The server never falls back to the first site returned. The site timezone used for date handling follows the same selection.
 
@@ -416,8 +459,10 @@ Get a teacher's complete schedule.
 
 **Parameters:**
 - `teacherName` (required): Teacher's name
-- `startDate` (optional): Start date
-- `endDate` (optional): End date
+- `startDate` (optional): Start date (YYYY-MM-DD)
+- `endDate` (optional): End date (YYYY-MM-DD)
+
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers today through 7 days ahead in the site's zone.
 
 **Returns:** Detailed schedule with classes, locations, and availability
 
@@ -427,13 +472,13 @@ Get the site activation code. Takes no parameters.
 ## 📆 Appointments
 
 ### `getStaffAppointments`
-View appointments. Every filter is optional. With no dates, it covers today through seven days out.
+View appointments. Every filter is optional. Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers today through seven days out in the site's zone.
 
 **Parameters:**
 - `staffIds` (optional): Staff member IDs
 - `locationIds` (optional): Filter by location
-- `startDate` (optional): Start date (YYYY-MM-DD), default today
-- `endDate` (optional): End date (YYYY-MM-DD), default seven days from today
+- `startDate` (optional): Start date (YYYY-MM-DD)
+- `endDate` (optional): End date (YYYY-MM-DD)
 - `appointmentIds` (optional): Specific appointment IDs
 - `clientId` (optional): A single client ID (not a list)
 - `summaryOnly` (optional, default false): Return `{ totalAppointments, byStaff: [{ staffId, staffName, total, byStatus }] }` instead of the rows. Use it for counts over a week or more of a busy site, whose full list is too large for one tool result
@@ -469,7 +514,7 @@ Update an existing appointment: reschedule, change staff, session type or notes,
 - `executePayment` (optional): Deprecated and ignored (not part of the Mindbody API)
 - `sendEmail` (optional): Send email
 - `applyPayment` (optional): Apply a current applicable client service from that client's account
-- `test` (optional, default false): Dry run, sent as `Test: true`. Every guard below still runs, so a dry run is refused wherever a real call would be, with no POST. A successful dry run returns `dryRun: true`, no `appointment`, and a message saying nothing was saved. A non-boolean is refused before any request. Verified on `-99` (2026-11-16): a dry run of a notes change left the notes unchanged on re-read.
+- `test` (optional, default false): Dry run, sent as `Test: true`. Every guard below still runs, so a dry run is refused wherever a real call would be, with no POST. Refused with `sendEmail` or `applyPayment`. A successful dry run returns `dryRun: true`, no `appointment`, and a message saying nothing was saved. A non-boolean is refused before any request. Verified on `-99` (2026-11-16): a dry run of a notes change left the notes unchanged on re-read.
 
 **Guards.** All are checked before any write, and none can be skipped by omitting an argument:
 - `clientId` must be a non-empty string and `appointmentId` a positive integer.
@@ -534,7 +579,11 @@ Find availability windows in which a session could be booked — **windows, not 
 - `endDate` (optional): Search until
 - `appointmentId` (optional): Appointment ID for rescheduling
 
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers today through 7 days ahead in the site's zone.
+
 **Reads:** only the `Availabilities` list of the response, the one list key `docs/openapi.json` documents for `GetBookableItemsResponse`. Other keys are ignored. All pages are fetched through `fetchAllPages`.
+
+**Returns:** `{ bookableItems: [{ scheduledItemId, staffId, staffName, sessionTypeId, sessionTypeName, locationId, locationName, startDateTime, endDateTime, bookableEndDateTime }], totalItems }`. `bookableEndDateTime` is the last permitted start in the window. There is no `isAvailable` or `isSingleSessionBookable`: Mindbody has neither field, and every returned row is an availability window.
 
 ### `getActiveSessionTimes`
 Get the active session start times: the business-hours increments at which a session can start. This is not bookable availability; use `getBookableItems` for that. A booking's start must also be one of these times.
@@ -543,7 +592,6 @@ Get the active session start times: the business-hours increments at which a ses
 - `scheduleType` (optional): Type filter (`All`, `Class`, `Enrollment`, `Appointment`; default `All`)
 - `sessionTypeIds` (optional): Session types
 - `startTime`, `endTime` (optional): Time-of-day window
-- `days` (optional): Days of week
 
 **Returns:** `{ activeTimes: string[], bySessionType: [{ sessionTypeId, activeTimes }], totalActiveTimes }`. Times are `HH:MM:SS` strings.
 
@@ -556,16 +604,20 @@ Get detailed schedule availability.
 - `startDate` (optional): Start date
 - `endDate` (optional): End date
 
+Given only one of `startDate` and `endDate`, it covers that one day. With neither, it covers today through 7 days ahead in the site's zone.
+
+**Returns:** `{ appointments, availabilities, unavailabilities, totalItems }`. `totalItems` is the number of rows in the three lists together, not Mindbody's `TotalResults`, which counts staff members on this endpoint.
+
 ## 🎓 Enrollments (Courses/Workshops)
 
 Mindbody has no enrollment record of its own. An enrollment is a class schedule whose program has `ScheduleType: Enrollment`; each session is a class on that schedule; a client's seat in a session is a visit on the client's schedule. The visit record carries no enrollment marker (`VisitType`/`TypeGroup` are identical for enrollment and drop-in visits on the sandbox), so the tools resolve each visit's class and keep it only when the class's program is an enrollment program. Changing a client's dates has no API operation: cancel the sessions with `cancelEnrollmentVisits`, then `addClientToEnrollment` again with `enrollOpenDates` or `enrollDateForward`.
 
 ### `getEnrollments`
-List enrollments scheduled at the site (`GET /enrollment/enrollments`, paginated, list key `Enrollments`). Each row is a ClassSchedule; its `id` is the `classScheduleId` that `addClientToEnrollment` takes. Sessions are not included (`Classes` is null on this endpoint); use `getClasses` with `classScheduleIds` for them.
+List enrollments scheduled at the site (`GET /enrollment/enrollments`, paginated, list key `Enrollments`). Each row is a ClassSchedule; its `id` is the `classScheduleId` that `addClientToEnrollment` takes. Sessions are not included (`Classes` is null on this endpoint); `getClasses` has no enrollment filter, so call it with a date range, `locationIds` and `staffIds` and match the class name.
 
 **Parameters** (all optional; these are the only filters the spec defines):
 - `locationIds`, `staffIds`, `programIds`, `sessionTypeIds`, `classScheduleIds`
-- `startDate`, `endDate`: default today through 365 days ahead in the site's zone
+- `startDate`, `endDate`: given only one of `startDate` and `endDate`, it covers that one day. With neither: today through 365 days ahead in the site's zone
 
 **Returns:** `{ enrollments: [{ id, name, description, courseId, courseName, programId, programName, sessionTypeId, sessionTypeName, staffId, staffName, locationId, locationName, semesterId, startDate, endDate, startTime, endTime, days, allowOpenEnrollment, allowDateForwardEnrollment, isAvailable }], totalEnrollments }`
 
@@ -581,7 +633,7 @@ Book one client into one enrollment (`POST /enrollment/addclienttoenrollment`). 
 
 **Returns:** `{ success, classScheduleId, name, sessions: [{ classId, startDateTime, endDateTime, totalBooked }], message }`. With neither date option the client is booked into the whole enrollment.
 
-**Duplicate guard.** Mindbody books the same client into the same session twice without complaint (verified on the sandbox). Before writing, the tool reads the enrollment's window (`GET /enrollment/enrollments`) and the client's sessions in it; if the client already holds a seat in any session the request would book, nothing is booked and the message lists the held visit IDs. Late-cancelled visits and waitlist entries do not count as seats, and `waitlist: true` requests skip the check. The check compares site-local times, so a date in any other format (an offset or `Z`, fractional seconds, a date alone in `enrollOpenDates`) is refused before any request. An enrollment the read does not return holds no seats, so the booking is sent and Mindbody decides.
+**Duplicate guard.** Mindbody books the same client into the same session twice without complaint (verified on the sandbox). Before writing, the tool reads the enrollment's window (`GET /enrollment/enrollments`) and the client's sessions in it; if the client already holds a seat in any session the request would book, nothing is booked and the message lists the held visit IDs. A past or signed-in session counts too, so a client who attended one cannot be booked into the whole enrollment again: book the remaining sessions with `enrollDateForward` or `enrollOpenDates`. Late-cancelled visits and waitlist entries do not count as seats, and `waitlist: true` requests skip the check. The check compares site-local times, so a date in any other format (an offset or `Z`, fractional seconds, a date alone in `enrollOpenDates`) is refused before any request. An enrollment the read does not return holds no seats, so the booking is sent and Mindbody decides.
 
 ### `getClientEnrollments`
 A client's enrollments with every session they hold, grouped by enrollment. Reads `GET /client/clientschedule` (paginated, `IncludeWaitlistEntries: true`), then `GET /class/classes` by `ClassIds` (paginated, in chunks of 50) to resolve each visit's class. A visit is kept only when its class's `ClassDescription.Program.ScheduleType` is `Enrollment`; drop-in classes and appointments are excluded.

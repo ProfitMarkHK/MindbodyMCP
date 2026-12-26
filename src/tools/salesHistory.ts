@@ -1,6 +1,7 @@
 import { DEFAULT_PAGE_SIZE, LONG_READ_PAGES_AHEAD, fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { Sale } from '../types/mindbody.js';
+import { explicitDateRange } from '../utils/dates.js';
 import { getStaffNames, nameFor } from '../utils/referenceData.js';
 import { resolveReadTimeZone, saleStampConverter, siteDateString } from '../utils/siteTime.js';
 
@@ -42,10 +43,10 @@ async function salesDateRange(
   cache: SimpleCache,
   now: Date
 ): Promise<{ start: string; end: string }> {
-  if (startDate && endDate) return { start: startDate, end: endDate };
+  const explicit = explicitDateRange(startDate, endDate);
+  if (explicit) return explicit;
   const today = siteDateString(now, await resolveReadTimeZone(client, cache));
-  const firstOfThisMonth = `${today.slice(0, 8)}01`;
-  return { start: startDate || firstOfThisMonth, end: endDate || today };
+  return { start: `${today.slice(0, 8)}01`, end: today };
 }
 
 function soldProductLines(sale: ReturnType<typeof mapSale>) {

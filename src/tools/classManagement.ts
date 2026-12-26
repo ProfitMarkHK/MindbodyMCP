@@ -1,6 +1,7 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
+import { explicitDateRange } from '../utils/dates.js';
 import { errorMessage } from '../utils/errors.js';
 import { classLateCancelContext, lateCancelConfig, lateCancelConfigRefusal, lateCancelRefusalFor } from '../utils/lateCancel.js';
 import {
@@ -30,7 +31,7 @@ function optionalStaffName(staff: any): string | undefined {
 }
 
 function staffDisplayName(staff: any): string {
-  return staff?.DisplayName || `${staff?.FirstName || ''} ${staff?.LastName || ''}`.trim();
+  return staffNameFrom(staff) || staff?.DisplayName || '';
 }
 
 interface ClassSummary {
@@ -67,6 +68,24 @@ function formattedClass(cls: Class): ClassSummary {
   };
 }
 
+async function classWindow(
+  startDate: string | undefined,
+  endDate: string | undefined,
+  client: IMindbodyClient,
+  cache: SimpleCache
+): Promise<{ StartDateTime: string; EndDateTime: string }> {
+  const explicit = explicitDateRange(startDate, endDate);
+  if (explicit) {
+    return { StartDateTime: `${explicit.start}T00:00:00`, EndDateTime: `${explicit.end}T23:59:59` };
+  }
+  const timeZone = await resolveReadTimeZone(client, cache);
+  const nowMs = Date.now();
+  return {
+    StartDateTime: epochMsToSiteLocal(nowMs, timeZone),
+    EndDateTime: epochMsToSiteLocal(nowMs + DEFAULT_CLASS_WINDOW_MS, timeZone),
+  };
+}
+
 export async function getClassesTool(
   startDate?: string,
   endDate?: string,
@@ -89,15 +108,8 @@ export async function getClassesTool(
   let cached = cache.get<Class[]>(cacheKey);
 
   if (!cached) {
-    let siteZoneResolvedOnFirstDefault: Promise<string> | undefined;
-    const siteLocalNowPlus = async (offsetMs: number) =>
-      epochMsToSiteLocal(
-        Date.now() + offsetMs,
-        await (siteZoneResolvedOnFirstDefault ??= resolveReadTimeZone(client, cache))
-      );
     const request: GetClassesRequest = {
-      StartDateTime: startDate ? `${startDate}T00:00:00` : await siteLocalNowPlus(0),
-      EndDateTime: endDate ? `${endDate}T23:59:59` : await siteLocalNowPlus(DEFAULT_CLASS_WINDOW_MS),
+      ...(await classWindow(startDate, endDate, client, cache)),
       LocationIds: locationIds,
       ClassDescriptionIds: classDescriptionIds,
       StaffIds: staffIds,
