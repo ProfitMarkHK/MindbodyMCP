@@ -563,7 +563,7 @@ describe("removeClientFromClassTool — per-service late-cancel rules (issue #21
     client.visits = [bookedVisit()];
     const result = await removeClientFromClassTool("c1", 501, true, client, client.cache);
     expect(result.success).toBe(false);
-    expect(result.message).toContain("serviceId is not known");
+    expect(result.message).toBe(`late cancel refused: cannot tell whether ${LATE_CANCEL_RULES_ENV}[0] (serviceId 10) applies, because the booking's serviceId is not known; pass lateCancel: false to cancel normally`);
     expect(client.posts).toEqual([]);
   });
 

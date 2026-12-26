@@ -687,6 +687,16 @@ describe("cancelEnrollmentVisitsTool — per-service late-cancel rules (issue #2
     expect(client.posts).toEqual([]);
   });
 
+  it("B130: gives one instruction when a rule cannot be decided", async () => {
+    const client = new RecordingClient();
+    clientWithEnrollment(client);
+    process.env[LATE_CANCEL_WINDOW_ENV] = "24";
+    process.env[LATE_CANCEL_RULES_ENV] = JSON.stringify([{ serviceId: 10, hours: 2 }]);
+    const result = await cancelEnrollmentVisitsTool(CLIENT, [100002], true, false, client, client.cache);
+    expect(result.rejected[0].reason).toBe(`late cancel refused: cannot tell whether ${LATE_CANCEL_RULES_ENV}[0] (serviceId 10) applies, because the booking's serviceId is not known; pass lateCancel: false to cancel normally`);
+    expect(client.posts).toEqual([]);
+  });
+
   it("falls back to the default window when no rule matches", async () => {
     const client = new RecordingClient();
     clientWithEnrollment(client);

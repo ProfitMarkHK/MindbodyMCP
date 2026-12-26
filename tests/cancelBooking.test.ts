@@ -641,11 +641,9 @@ describe("cancelClientBookingTool: per-service late-cancel rules (issue #21)", (
     const result = await run(client, { classId: 201 });
     expect(client.posts).toEqual([]);
     expect(result).toMatchObject({ success: false, outcome: "refused" });
-    expect(result.message).toContain("serviceId is not known");
-    expect(result.message).toContain("pass lateCancel: false to cancel normally");
-    expect(result.message, "B130: omitting lateCancel is what was just refused").not.toContain("cancel without lateCancel");
-    expect(result.message, "B130: lateCancel: true is refused too").not.toContain("pass lateCancel explicitly");
-    expect(await run(client, { classId: 201, lateCancel: true })).toMatchObject({ success: false, outcome: "refused" });
+    const onlyInstruction = `late cancel refused: cannot tell whether ${LATE_CANCEL_RULES_ENV}[0] (serviceId 10) applies, because the booking's serviceId is not known; pass lateCancel: false to cancel normally. Nothing was cancelled.`;
+    expect(result.message, "B130: the whole message, so no second instruction or doubt can follow it").toBe(onlyInstruction);
+    expect(await run(client, { classId: 201, lateCancel: true })).toMatchObject({ success: false, outcome: "refused", message: onlyInstruction });
     expect(await run(client, { classId: 201, lateCancel: false })).toMatchObject({ success: true, mode: "normal" });
   });
 
