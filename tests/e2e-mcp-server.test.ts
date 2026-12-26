@@ -1211,6 +1211,38 @@ describe('domain — orders (read and write)', () => {
   });
 });
 
+describe('checkoutShoppingCart reconciling an appointment beside another item', () => {
+  const checkoutWithSecondItem = (id: number) => {
+    stub.resetLog();
+    return client.callTool({
+      name: 'checkoutShoppingCart',
+      arguments: {
+        clientId: CANCELLATION_FIXTURES.clientId,
+        items: [
+          { item: { type: 'Service', metadata: { id: 501 } }, quantity: 1, appointmentIds: [CANCELLATION_FIXTURES.futureBookedA] },
+          { item: { type: 'Product', metadata: { id } }, quantity: 2 },
+        ],
+        payments: [{ type: 'Cash', metadata: { amount: 340 } }],
+        sendEmail: false,
+      },
+    });
+  };
+
+  itE2E('returns the line for each item sold', async () => {
+    const payload = resultJson(await checkoutWithSecondItem(701));
+    expect(payload.shoppingCart.items).toMatchObject([
+      { id: 'ci-1', name: '10 Class Pack', quantity: 1, total: 220 },
+      { id: 'ci-2', name: 'Cork Yoga Mat', quantity: 2, total: 120 },
+    ]);
+  });
+
+  itE2E('fails when an item is not in the catalogue', async () => {
+    const payload = resultJson(await checkoutWithSecondItem(99999));
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain('Item 99999 not found');
+  });
+});
+
 describe('checkoutShoppingCart schema', () => {
   itE2E('says that sendEmail defaults to true', async () => {
     const { tools } = await client.listTools();
