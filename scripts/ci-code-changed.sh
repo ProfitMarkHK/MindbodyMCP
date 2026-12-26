@@ -19,7 +19,7 @@ else
   range="$base..HEAD"
 fi
 
-if [ -z "$base" ] || is_new_branch_sha "$base" || ! files=$(git diff --name-only "$range" 2>/dev/null); then
+if [ -z "$base" ] || is_new_branch_sha "$base" || ! files=$(git diff --no-renames --name-only "$range" 2>/dev/null); then
   echo code=true
   exit 0
 fi

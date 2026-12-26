@@ -104,7 +104,8 @@ leaves a required check pending forever. The hook and CI source one
 dependency-free matcher,
 [`scripts/docs-only-change.sh`](../scripts/docs-only-change.sh), so the rule
 cannot drift; it is covered by `tests/docs-only-change.test.ts` against both
-directions and both consumers. The script errs toward running: a new branch
+directions and both consumers. Both list paths with `git diff --no-renames`, so a
+code file renamed to a `.md` or image path still counts as a code change. The script errs toward running: a new branch
 (all-zero previous sha), an unknown sha or a failed diff all print `code=true`.
 One caveat if you make checks required: a matrix job skipped this way
 (`Test with Node.js`) reports a single unexpanded check, not one per Node

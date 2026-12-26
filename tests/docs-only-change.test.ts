@@ -71,6 +71,17 @@ function ciResult(dir: string, base: string) {
   return bashRun('bash "$1"', [CI_SCRIPT], dir, { EVENT: "pull_request", PR_BASE: base });
 }
 
+function commitThenRenameCodeToMarkdown(dir: string): string {
+  mkdirSync(join(dir, "src"));
+  mkdirSync(join(dir, "docs"));
+  writeFileSync(join(dir, "src", "x.ts"), "export const x = 1;\n".repeat(20));
+  git(dir, "add", "src/x.ts");
+  git(dir, "commit", "-q", "-m", "code");
+  const base = git(dir, "rev-parse", "HEAD");
+  git(dir, "mv", "src/x.ts", "docs/x.md");
+  return base;
+}
+
 function prepareHookRepo(dir: string): void {
   mkdirSync(join(dir, "scripts"));
   mkdirSync(join(dir, ".githooks"));
@@ -138,6 +149,16 @@ describe("ci-code-changed.sh end to end", () => {
       git(dir, "add", "-A");
       git(dir, "commit", "-q", "-m", "mixed");
       expect(ciResult(dir, base).stdout.trim()).toBe("code=true");
+    });
+  });
+
+  it("prints code=true when a code file is renamed to a documentation path", () => {
+    withRepo((dir) => {
+      const base = commitThenRenameCodeToMarkdown(dir);
+      git(dir, "commit", "-q", "-m", "rename");
+      expect(ciResult(dir, base).stdout.trim()).toBe("code=true");
+      const pushed = bashRun('bash "$1"', [CI_SCRIPT], dir, { EVENT: "push", PUSH_BEFORE: base });
+      expect(pushed.stdout.trim()).toBe("code=true");
     });
   });
 
@@ -210,5 +231,15 @@ describe("pre-commit end to end", () => {
         expect(result.stdout).not.toContain("documentation-only commit");
       });
     }
+  });
+
+  it("runs the gates when a code file is renamed to a documentation path", () => {
+    withRepo((dir) => {
+      prepareHookRepo(dir);
+      commitThenRenameCodeToMarkdown(dir);
+      const result = bashRun('bash "$1"', [posix(join(dir, ".githooks", "pre-commit"))], dir);
+      expect(result.stdout).toContain("GATES_RAN");
+      expect(result.stdout).not.toContain("documentation-only commit");
+    });
   });
 });
