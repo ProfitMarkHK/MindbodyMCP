@@ -182,10 +182,9 @@ Cloudflare does the Google Workspace sign-in and the MCP OAuth flow; the server 
 2. Zero Trust: add Google as a login method (Google Workspace OAuth client).
 3. Create a self-hosted Access application for that hostname. Policy: allow emails
    ending in `@yourdomain`. Enable **Managed OAuth** under Advanced settings, so
-   MCP clients get a standard OAuth flow instead of a browser redirect. For
-   headless tools that cannot do OAuth, add an Access **service token** and a
-   "Service Auth" policy; the server accepts those JWTs too (logged by their
-   `common_name`).
+   MCP clients get a standard OAuth flow instead of a browser redirect. A
+   remote server needs an Access JWT that carries an email, so it refuses Access
+   service tokens and other headless callers with a 403.
 4. Copy the application's AUD tag. Set on Railway:
    `CF_ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com`, `CF_ACCESS_AUD=<tag>`,
    `MCP_ALLOWED_HOSTS=<your hostname>`.
@@ -201,6 +200,7 @@ Cloudflare Access
 refusing requests without credentials (403 at the edge, `/health` included), and a
 service token reaching `initialize`, `tools/list` and `getSites`. Service-token JWTs
 carry `common_name` (the token's client ID), which the server logs.
+This records the setup of that date; a remote server now refuses service tokens (step 3).
 
 Not verified: that claude.ai connectors complete Access's Managed OAuth flow
 (Cloudflare documents it for AI agents and CLIs generally), and Google Workspace
