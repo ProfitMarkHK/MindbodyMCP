@@ -32,8 +32,9 @@ only the HTTP transport and Railway.
 - Sleep or restart loses only in-memory caches, which are re-fetched on demand, and any
   sign-in still in progress, which the caller starts again. A signed-in caller's token is
   kept on the volume (see
-  [Per-user token store and App Sleeping](#per-user-token-store-and-app-sleeping)), so a sleep,
-  restart or deploy does not force a new sign-in.
+  [Per-user token store and App Sleeping](#per-user-token-store-and-app-sleeping)), so a restart
+  or deploy with the same volume does not force a new sign-in. That it survives App Sleeping
+  on Railway is not yet verified.
 - **Deploys and restarts drain.** On SIGTERM the server stops accepting new
   connections and lets in-flight requests (a checkout, a booking) finish for up to
   25 s (`SHUTDOWN_GRACE_MS`) before cutting them, because a write dropped
@@ -172,7 +173,7 @@ Revoking the token itself is a follow-up.
 
 ## Cloudflare Access with Google Workspace
 
-Cloudflare does sign-in and the MCP OAuth flow; the server only verifies the
+Cloudflare does the Google Workspace sign-in and the MCP OAuth flow; the server only verifies the
 `Cf-Access-Jwt-Assertion` JWT (RS256, issuer, AUD and expiry checked) in
 `src/httpServer.ts`.
 
