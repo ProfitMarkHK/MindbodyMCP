@@ -492,7 +492,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'getClientAccountBalances',
-        description: 'Get client\'s account balances',
+        description: 'Get client\'s account balances. An id that returns no client is a not-found error, not a zero balance',
         inputSchema: {
           type: 'object',
           properties: {

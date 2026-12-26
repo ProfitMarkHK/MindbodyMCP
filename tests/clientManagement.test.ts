@@ -494,6 +494,12 @@ describe("getClientAccountBalancesTool (C-17)", () => {
     expect(result.creditCard).toBeUndefined();
   });
 
+  it("B136: fails with client not found instead of a zero balance when no client comes back", async () => {
+    await expect(getClientAccountBalancesTool("c-404", makeClient({ Clients: [] }))).rejects.toThrow(
+      "Client c-404 not found: Mindbody returned no account balance for this id."
+    );
+  });
+
   it("sends a spec-valid query, and a bogus one is rejected", async () => {
     const bad = makeClient(balancesFixture);
     await expect(

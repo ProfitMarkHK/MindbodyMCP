@@ -85,7 +85,7 @@ async function startRecorder(): Promise<{ url: string; requests: RecordedRequest
   const server = http.createServer((req, res) => {
     requests.push({ method: req.method ?? '', path: (req.url ?? '').split('?')[0], authorization: req.headers.authorization });
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ Clients: [], PaginationResponse: { TotalResults: 0 } }));
+    res.end(JSON.stringify({ Clients: [{ Id: '1', AccountBalance: 0 }], PaginationResponse: { TotalResults: 1 } }));
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as AddressInfo).port;

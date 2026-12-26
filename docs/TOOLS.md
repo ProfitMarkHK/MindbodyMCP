@@ -164,6 +164,8 @@ Get client's account and credit balances.
 **Parameters:**
 - `clientId` (required): Client ID
 
+**Returns:** `{ accountBalance, creditCard?: { cardType, lastFour } }`. When Mindbody returns no client for the id, the call fails with a client not found error; it never reports that as a zero balance.
+
 ### `getClientContracts`
 View client's contracts and auto-renewing memberships.
 
