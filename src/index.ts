@@ -993,7 +993,6 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
             resourceIds: { type: 'array', items: { type: 'number' }, description: 'Resource IDs' },
             notes: { type: 'string', description: 'Appointment notes' },
             staffRequested: { type: 'boolean', description: 'Staff requested' },
-            executePayment: { type: 'boolean', description: 'Deprecated and ignored: not part of the Mindbody API' },
             sendEmail: { type: 'boolean', description: 'Send confirmation email' },
             applyPayment: { type: 'boolean', description: 'Apply payment' },
             test: {
@@ -1045,7 +1044,6 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
                 'Status action to apply. Cancellation is not accepted here; use cancelAppointments. ' +
                 'complete additionally requires the appointment to have started.',
             },
-            executePayment: { type: 'boolean', description: 'Deprecated and ignored: not part of the Mindbody API' },
             sendEmail: { type: 'boolean', description: 'Send email' },
             applyPayment: {
               type: 'boolean',
@@ -1648,7 +1646,6 @@ const siteToolHandlers: Record<string, ToolHandler> = {
       args.resourceIds as number[] | undefined,
       args.notes as string | undefined,
       args.staffRequested as boolean | undefined,
-      args.executePayment as boolean | undefined,
       args.sendEmail as boolean | undefined,
       args.applyPayment as boolean | undefined,
       args.test as boolean | undefined
@@ -1664,7 +1661,6 @@ const siteToolHandlers: Record<string, ToolHandler> = {
       args.endDateTime as string | undefined,
       args.resourceIds as number[] | undefined,
       args.notes as string | undefined,
-      args.executePayment as boolean | undefined,
       args.sendEmail as boolean | undefined,
       args.applyPayment as boolean | undefined,
       args.execute as UpdateAppointmentExecute | undefined,

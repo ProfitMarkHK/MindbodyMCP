@@ -1,14 +1,10 @@
 import axios from 'axios';
 import { errorMessage } from '../utils/errors.js';
 import { AUTH_REQUEST_TIMEOUT_MS } from './authRequest.js';
-import { decodeTokenClaims, IDENTITY_BASE_URL } from './oauthSignIn.js';
+import { decodeTokenClaims, IDENTITY_BASE_URL, jsonObject } from './oauthSignIn.js';
 
 export interface MindbodyLoginIdentity {
   email: string;
-}
-
-function jsonObject(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 function claimValue(claims: Record<string, unknown>, name: string): string | undefined {
@@ -35,7 +31,7 @@ export async function readLoginIdentity(
       timeout: AUTH_REQUEST_TIMEOUT_MS,
     });
     status = response.status;
-    claims = jsonObject(response.data);
+    claims = jsonObject(response.data) ?? {};
   } catch (error) {
     throw new Error(`Mindbody identity lookup failed (no HTTP status): ${errorMessage(error)}`);
   }

@@ -1,11 +1,11 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import type { AxiosRequestConfig } from "axios";
 import { SpecValidatingClient } from "./spec-validating-client.js";
 import { getSaleTool, getSalesTool, APPOINTMENT_MATCH_NOTE } from "../src/tools/salesHistory.js";
 import type { IMindbodyClient } from "../src/api/client.js";
-import { SimpleCache } from "../src/cache/index.js";
+import { SimpleCache, runWithCacheScope } from "../src/cache/index.js";
 
 const spec = JSON.parse(readFileSync(resolve(__dirname, "../docs/openapi.json"), "utf-8"));
 
@@ -110,6 +110,42 @@ describe("getSalesTool", () => {
     ]);
     expect("byAppointmentStaff" in result).toBe(false);
     expect(result.startDate).toBe("2026-11-01");
+  });
+
+  it("names staff by the first non-empty of Name, DisplayName and first plus last name, exactly as sent", async () => {
+    const reps = [7, 8, 9, 10, 11];
+    const staff = page("StaffMembers", [
+      { Id: 7, Name: " Lena K ", DisplayName: "Lena", FirstName: "Lena", LastName: "Ko" },
+      { Id: 8, Name: " ", DisplayName: "Ana" },
+      { Id: 9, Name: "", DisplayName: "Mia ", FirstName: "Mia", LastName: "Wu" },
+      { Id: 10, FirstName: "Eve", LastName: "Ng" },
+      { Id: 11 },
+    ]);
+    const sales = page("Sales", reps.map((rep) => ({ Id: rep, SaleDateTime: "2026-11-03T10:15:00", SalesRepId: rep, ClientId: "c1", PurchasedItems: [], Payments: [] })));
+    const result = await run(salesClient({ "/sale/sales": sales, "/staff/staff": staff }));
+    expect(result.bySalesRep.map((r) => r.staffName)).toEqual([" Lena K ", " ", "Mia ", "Eve Ng", "11"]);
+  });
+
+  it("falls back to staff ids without logging when the staff read fails, and reads staff again next time", async () => {
+    const client = new RoutedClient({ "/sale/sales": page("Sales", SALES_WITH_UNCONVERTED_STAMPS_NO_Z) });
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = await run(client);
+      expect(result.bySalesRep.map((r) => r.staffName)).toEqual(["7", "8"]);
+      await run(client);
+      expect(client.urls().filter((u) => u === "/staff/staff")).toHaveLength(2);
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("caches staff names per Mindbody principal", async () => {
+    const client = salesClient();
+    for (const principal of ["staff-1", "staff-1", "staff-2"]) {
+      await runWithCacheScope({ siteId: "-99", principal }, () => run(client));
+    }
+    expect(client.urls().filter((u) => u === "/staff/staff")).toHaveLength(2);
   });
 
   it("summaryOnly replaces the sales with client totals that keep account top-ups apart", async () => {

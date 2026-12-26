@@ -246,7 +246,7 @@ oauth:probe`). On `prod`, `--run` also needs `--confirm-prod` before it and a
 script on `PROD_DEV_SCRIPTS` (`bun run oauth:probe:prod`); without the flag it
 is refused before the SAT is read. Each production run still needs the
 operator's approval. The OAuth probe is allowed on prod because its only write is
-the attribution note test, which needs a test client and deletes what it adds.
+the attribution contact log test, which needs a test client and deletes what it adds.
 `--run` takes only an allowlisted script, so the launcher cannot run arbitrary code
 with resolved credentials.
 

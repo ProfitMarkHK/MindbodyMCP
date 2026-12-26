@@ -1139,7 +1139,6 @@ describe('live tier — appointments', () => {
       sessionTypeId: candidate.sessionTypeId,
       startDateTime: candidate.startDateTime,
       notes: `live-e2e dry run ${RUN_TOKEN}`,
-      executePayment: false,
       applyPayment: false,
       sendEmail: false,
       test: true,
@@ -1177,7 +1176,6 @@ describe('live tier — appointments', () => {
         sessionTypeId: candidate.sessionTypeId,
         startDateTime: candidate.startDateTime,
         notes: `live-e2e ${RUN_TOKEN}`,
-        executePayment: false,
         applyPayment: false,
         sendEmail: false,
       });

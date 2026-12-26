@@ -61,7 +61,7 @@ interface PendingSignIn {
   createdAt: number;
 }
 
-interface TokenGrant {
+export interface TokenGrant {
   accessToken: string;
   refreshToken: string;
   expiresInSeconds: number;
@@ -210,11 +210,11 @@ function providerErrorDetail(params: URLSearchParams): string {
   return `The identity provider did not complete the sign-in${named}.`;
 }
 
-function jsonObject(value: unknown): Record<string, unknown> | undefined {
+export function jsonObject(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
-function tokenGrant(body: Record<string, unknown> | undefined): TokenGrant | undefined {
+export function tokenGrant(body: Record<string, unknown> | undefined): TokenGrant | undefined {
   const accessToken = body?.access_token;
   if (typeof accessToken !== 'string' || accessToken === '') return undefined;
   const expiresIn = Number(body?.expires_in);

@@ -48,7 +48,7 @@ export const STATE_FILE = join(tmpdir(), 'mindbody-mcp-oauth-probe-state.json');
 const SRC_DIR = join(dirname(dirname(fileURLToPath(import.meta.url))), 'src');
 
 export const USAGE =
-  'usage: oauth-probe [--url | --code <code> [--keep-token] [--no-reuse] [<target>] | --stored [<target>] | --refresh-stored | --forget-token | --control <target> | --key-only [--stored] | --discovery]; target: --note-client <id> [--note-appointment <id> | --contact-log [--commit]]';
+  'usage: oauth-probe [--url | --code <code> [--keep-token] [--no-reuse] [<target>] | --stored [<target>] | --refresh-stored | --forget-token | --control <target> | --key-only [--stored] | --discovery]; target: --note-client <id> --contact-log [--commit]';
 
 export const HELP = [
   USAGE,
@@ -70,18 +70,16 @@ export const HELP = [
   '  --refresh-stored   no sign-in: send the kept refresh token once (Q5), keep what comes back,',
   '                     then call the API with the new access token',
   '  --forget-token     delete the kept access and refresh tokens for MINDBODY_SITE_ID',
-  '  --note-client <id> the attribution test: add one formula note to that client, read back who',
-  '                     Mindbody credits, then delete it. On a production site the client\'s',
-  '                     first or last name must contain "test"; any sandbox client will do.',
-  '                     An OAuth token must name the site it writes to.',
-  "                     This is the probe's only write.",
-  '  --note-appointment <id>',
-  '                     tie the note to that appointment, which must belong to the client',
-  '  --contact-log      with --note-client: test a contact log instead (Test: true dry run only)',
-  '  --commit           with --contact-log: also add a real log, read it back and delete it; with',
+  '  --note-client <id> the client the attribution test writes to; needs --contact-log. On a',
+  '                     production site the client\'s first or last name must contain "test";',
+  '                     any sandbox client will do. An OAuth token must name the site it writes to.',
+  '  --contact-log      with --note-client: the attribution test, a contact log sent as a dry run',
+  '                     only (Test: true)',
+  '  --commit           with --contact-log: also add a real log, read back who Mindbody credits',
+  "                     and delete it. This is the probe's only write that saves a record; with",
   '                     an OAuth token, also print whether CreatedBy.Id equals the staff ID in',
   '                     UniqueSubscriberClaim (Q7)',
-  "  --control          no OAuth: run the note test with the server's source-user token",
+  "  --control          no OAuth: run the contact log test with the server's source-user token",
   '  --key-only         sandbox only, read-only: send every GET path the server uses twice, with',
   '                     the API key alone and with a user token (/usertoken/issue, or the kept',
   '                     OAuth token with --stored), and print status and counts only (Q9)',
@@ -112,7 +110,7 @@ export const HELP = [
   '',
   'Output never includes a full token, code or secret (12-character pawprints), a personal',
   'claim, or record content. Email claims are reported as yes/no only. The attribution test',
-  'prints the staff name a note is credited to.',
+  'prints the staff name a contact log is credited to.',
   '',
   'Exit codes: 0 the flow ran; 1 a step failed; 2 a usage problem or a missing variable.',
 ].join('\n');
@@ -204,8 +202,6 @@ export interface ProbeArgs {
   urlOnly: boolean;
   code?: string;
   noteClientId?: string;
-  noteAppointmentId?: string;
-  contactLog?: boolean;
   commit?: boolean;
   control?: boolean;
   keepToken?: boolean;
@@ -243,7 +239,6 @@ export function parseArgs(argv: string[]): ProbeArgs {
   const discovery = argv.includes('--discovery');
   const code = flagValue(argv, '--code');
   const noteClientId = flagValue(argv, '--note-client');
-  const noteAppointmentId = flagValue(argv, '--note-appointment');
   const modes = [urlOnly, Boolean(code), control, stored && !keyOnly, forget, refreshStored, keyOnly, discovery];
   if (modes.filter(Boolean).length > 1) throw new UsageError(USAGE);
   if (keepToken && !code) throw new UsageError(`--keep-token needs --code. ${USAGE}`);
@@ -252,26 +247,20 @@ export function parseArgs(argv: string[]): ProbeArgs {
   if (noteClientId !== undefined && !code && !control && !stored) throw new UsageError(`--note-client needs --code, --stored or --control. ${USAGE}`);
   if (control && noteClientId === undefined) throw new UsageError(`--control needs --note-client. ${USAGE}`);
   if (noteClientId !== undefined && !/^[1-9]\d*$/.test(noteClientId)) throw new UsageError(`--note-client takes a positive client ID, got ${noteClientId}`);
-  if (noteAppointmentId !== undefined && noteClientId === undefined) throw new UsageError(`--note-appointment needs --note-client. ${USAGE}`);
-  if (noteAppointmentId !== undefined && !/^[1-9]\d*$/.test(noteAppointmentId)) {
-    throw new UsageError(`--note-appointment takes a positive appointment ID, got ${noteAppointmentId}`);
-  }
   const contactLog = argv.includes('--contact-log');
   const commit = argv.includes('--commit');
   if (contactLog && noteClientId === undefined) throw new UsageError(`--contact-log needs --note-client. ${USAGE}`);
-  if (contactLog && noteAppointmentId !== undefined) throw new UsageError(`--contact-log takes no --note-appointment. ${USAGE}`);
   if (commit && !contactLog) throw new UsageError(`--commit needs --contact-log. ${USAGE}`);
+  if (noteClientId !== undefined && !contactLog) throw new UsageError(`--note-client needs --contact-log. ${USAGE}`);
   const known = new Set([
     '--url', '--control', '--stored', '--forget-token', '--keep-token', '--refresh-stored', '--no-reuse', '--key-only', '--discovery', '--contact-log', '--commit',
-    '--code', code, '--note-client', noteClientId, '--note-appointment', noteAppointmentId,
+    '--code', code, '--note-client', noteClientId,
   ]);
   if (argv.some((a) => !known.has(a))) throw new UsageError(USAGE);
   return {
     urlOnly,
     code,
     ...(noteClientId ? { noteClientId } : {}),
-    ...(noteAppointmentId ? { noteAppointmentId } : {}),
-    ...(contactLog ? { contactLog } : {}),
     ...(commit ? { commit } : {}),
     ...(control ? { control } : {}),
     ...(keepToken ? { keepToken } : {}),
@@ -476,18 +465,6 @@ export function isAllowedWriteTarget(siteId: string, client: Record<string, unkn
   return !isProductionSite(siteId) || isTestClient(client);
 }
 
-export function noteAuthor(note: Record<string, unknown>): Record<string, unknown> {
-  return {
-    Id: note.Id,
-    StaffDisplayName: note.StaffDisplayName,
-    StaffFirstName: note.StaffFirstName,
-    StaffLastName: note.StaffLastName,
-    AppointmentId: note.AppointmentId,
-    EntryDate: note.EntryDate,
-    SiteId: note.SiteId,
-  };
-}
-
 async function checkWriteTarget(cfg: ProbeConfig, accessToken: string, clientId: string, tokenSite: string | undefined, http: Http): Promise<boolean> {
   if (cfg.omitSiteId) {
     console.error('Refused: the attribution test needs the SiteId header; unset MB_OAUTH_OMIT_SITE_ID.');
@@ -590,72 +567,6 @@ export async function runContactLogTest(
     return 1;
   }
   console.log(`Deleted contact log ${String(logId)} (HTTP ${del.status}); a re-read no longer lists it.`);
-  return code;
-}
-
-export async function runNoteTest(
-  cfg: ProbeConfig,
-  accessToken: string,
-  clientId: string,
-  label: string,
-  tokenSite?: string,
-  appointmentId?: string,
-  http: Http = defaultHttp
-): Promise<number> {
-  const where = appointmentId ? `client ${clientId}, appointment ${appointmentId}` : `client ${clientId}`;
-  console.log(`\n--- Attribution test, formula note (${label}) on ${where}, site ${cfg.siteId}${isProductionSite(cfg.siteId) ? ' [PRODUCTION]' : ''} ---`);
-  if (!(await checkWriteTarget(cfg, accessToken, clientId, tokenSite, http))) return 1;
-  if (appointmentId) {
-    const appt = await apiRequest(
-      cfg,
-      accessToken,
-      'GET',
-      `/appointment/staffappointments?AppointmentIds=${appointmentId}&StartDate=2000-01-01&EndDate=2100-12-31&Limit=2`,
-      undefined,
-      http
-    );
-    const appts = Array.isArray(appt.json?.Appointments) ? (appt.json.Appointments as Record<string, unknown>[]) : [];
-    if (appt.status !== 200 || appts.length !== 1 || String(appts[0].ClientId) !== clientId) {
-      console.error(`Refused: appointment ${appointmentId} was not found for client ${clientId} (HTTP ${appt.status}, ${appts.length} found).`);
-      return 1;
-    }
-    console.log(`Appointment ${appointmentId} belongs to the client; its staff ID is ${String(appts[0].StaffId)}.`);
-  }
-
-  const note = `${NOTE_PREFIX} (${label}) ${new Date().toISOString()}; safe to delete`;
-  const added = await apiRequest(
-    cfg,
-    accessToken,
-    'POST',
-    '/client/addclientformulanote',
-    { ClientId: clientId, Note: note, ...(appointmentId ? { AppointmentId: Number(appointmentId) } : {}) },
-    http
-  );
-  const noteId = added.json?.Id;
-  if (added.status !== 200 || (typeof noteId !== 'number' && typeof noteId !== 'string')) {
-    console.error(`Add failed: HTTP ${added.status} — ${summariseApiBody(added.text)}`);
-    return 1;
-  }
-  console.log(`Added note ${String(noteId)}. Add response author: ${JSON.stringify(noteAuthor(added.json ?? {}))}`);
-
-  let code = 0;
-  const read = await answerOrFailure(apiRequest(cfg, accessToken, 'GET', `/client/clientformulanotes?ClientId=${clientId}&Limit=200`, undefined, http));
-  const notes = Array.isArray(read.json?.FormulaNotes) ? (read.json.FormulaNotes as Record<string, unknown>[]) : [];
-  const readBack = notes.find((n) => String(n.Id) === String(noteId));
-  if (readBack) console.log(`Read-back author: ${JSON.stringify(noteAuthor(readBack))}`);
-  else {
-    console.error(`Read-back did not find note ${String(noteId)}: ${describeAnswer(read)}`);
-    code = 1;
-  }
-
-  const del = await answerOrFailure(apiRequest(cfg, accessToken, 'DELETE', `/client/clientformulanote?ClientId=${clientId}&FormulaNoteId=${String(noteId)}`, undefined, http));
-  const after = await answerOrFailure(apiRequest(cfg, accessToken, 'GET', `/client/clientformulanotes?ClientId=${clientId}&Limit=200`, undefined, http));
-  const left = Array.isArray(after.json?.FormulaNotes) && (after.json.FormulaNotes as Record<string, unknown>[]).some((n) => String(n.Id) === String(noteId));
-  if (!isSuccess(del) || left || after.status !== 200) {
-    console.error(`DELETE NOT CONFIRMED for note ${String(noteId)} (${describeStatus(del)}, still listed: ${after.status === 200 ? left : 'unknown'}). Remove it in the web app; its text starts "${NOTE_PREFIX}".`);
-    return 1;
-  }
-  console.log(`Deleted note ${String(noteId)} (HTTP ${del.status}); a re-read no longer lists it.`);
   return code;
 }
 
@@ -836,9 +747,7 @@ async function exerciseToken(cfg: ProbeConfig, accessToken: string, args: ProbeA
   }
   if (!args.noteClientId) return 0;
   const loginStaffId = parseUniqueSubscriberClaim(decodeJwt(accessToken))?.staffId;
-  return args.contactLog
-    ? runContactLogTest(cfg, accessToken, args.noteClientId, label, tokenSite, Boolean(args.commit), loginStaffId, http)
-    : runNoteTest(cfg, accessToken, args.noteClientId, label, tokenSite, args.noteAppointmentId, http);
+  return runContactLogTest(cfg, accessToken, args.noteClientId, label, tokenSite, Boolean(args.commit), loginStaffId, http);
 }
 
 export async function keepTokens(
@@ -965,9 +874,7 @@ export async function runProbe(
     console.log('=== Mindbody OAuth probe: control (source-user token, no OAuth) ===');
     const token = await issueSourceUserToken(cfg, http);
     console.log(`Source-user token ${pawprint(token)}`);
-    return args.contactLog
-      ? runContactLogTest(cfg, token, args.noteClientId!, 'source user', undefined, Boolean(args.commit), undefined, http)
-      : runNoteTest(cfg, token, args.noteClientId!, 'source user', undefined, args.noteAppointmentId, http);
+    return runContactLogTest(cfg, token, args.noteClientId!, 'source user', undefined, Boolean(args.commit), undefined, http);
   }
   if (!args.code && !args.urlOnly && cfg.responseMode === 'fragment') {
     throw new UsageError(

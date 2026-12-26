@@ -1,6 +1,7 @@
 import { DEFAULT_PAGE_SIZE, LONG_READ_PAGES_AHEAD, fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
+import { cancellationIdRejections } from '../utils/cancellationIds.js';
 import { errorMessage } from '../utils/errors.js';
 import { locationNames, sessionTypeNames } from './lookups.js';
 import { appointmentRefusal, type AppointmentAction } from './appointmentStatus.js';
@@ -210,7 +211,6 @@ export async function addAppointmentTool(
   resourceIds?: number[],
   notes?: string,
   staffRequested?: boolean,
-  _ignoredExecutePayment?: boolean,
   sendEmail?: boolean,
   applyPayment?: boolean,
   test?: boolean,
@@ -520,7 +520,6 @@ export async function updateAppointmentTool(
   endDateTime?: string,
   resourceIds?: number[],
   notes?: string,
-  _ignoredExecutePayment?: boolean,
   sendEmail?: boolean,
   applyPayment?: boolean,
   execute?: UpdateAppointmentExecute,
@@ -590,44 +589,6 @@ export interface CancelAppointmentsResult {
   cancelled: Array<{ id: number; status: string; startDateTime: string }>;
   rejected: Array<{ id: number; reason: string }>;
   message: string;
-}
-
-function validateCancellationRequest(
-  clientId: unknown,
-  appointmentIds: unknown
-): Array<{ id: number; reason: string }> {
-  if (typeof clientId !== 'string' || clientId.trim() === '') {
-    return [{ id: -1, reason: 'clientId must be a non-empty string' }];
-  }
-  if (!Array.isArray(appointmentIds) || appointmentIds.length === 0) {
-    return [{ id: -1, reason: 'appointmentIds must be a non-empty array' }];
-  }
-  if (appointmentIds.length > MAX_CANCELLATIONS_PER_REQUEST) {
-    return [{
-      id: -1,
-      reason: `at most ${MAX_CANCELLATIONS_PER_REQUEST} appointments may be cancelled per request (got ${appointmentIds.length}); nothing was cancelled`,
-    }];
-  }
-
-  const rejected: Array<{ id: number; reason: string }> = [];
-  const seen = new Set<number>();
-  for (const id of appointmentIds) {
-    const rejection = appointmentIdRejection(id, seen);
-    if (rejection) rejected.push(rejection);
-  }
-  return rejected;
-}
-
-function appointmentIdRejection(id: unknown, seen: Set<number>): { id: number; reason: string } | null {
-  if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
-    return {
-      id: typeof id === 'number' && Number.isFinite(id) ? id : -1,
-      reason: `appointment id ${JSON.stringify(id)} is not a positive integer`,
-    };
-  }
-  if (seen.has(id)) return { id, reason: 'duplicate appointment id in request' };
-  seen.add(id);
-  return null;
 }
 
 function appointmentLateCancelContext(row: any): { programId?: number; sessionTypeId?: number } {
@@ -754,7 +715,11 @@ export async function cancelAppointmentsTool(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
 ): Promise<CancelAppointmentsResult> {
-  const shapeErrors = validateCancellationRequest(clientId, appointmentIds);
+  const shapeErrors = cancellationIdRejections(clientId, appointmentIds, {
+    parameter: 'appointmentIds',
+    noun: 'appointment',
+    maximum: MAX_CANCELLATIONS_PER_REQUEST,
+  });
   if (shapeErrors.length > 0) {
     return {
       success: false,
@@ -832,35 +797,6 @@ function cancellationOutcome(
   };
 }
 
-function firstNonEmptyString(...values: Array<string | undefined>): string {
-  const found = values.find((value) => value !== undefined && value !== '');
-  return found ?? '';
-}
-
-function bookableStaff(item: any): { staffId: number; staffName: string } {
-  const staff = item.Staff;
-  return {
-    staffId: item.StaffId ?? staff?.Id,
-    staffName: firstNonEmptyString(staff?.Name, joinedName(staff?.FirstName, staff?.LastName)),
-  };
-}
-
-function bookableSessionType(item: any): { sessionTypeId: number; sessionTypeName: string } {
-  const sessionType = item.SessionType;
-  return {
-    sessionTypeId: item.SessionTypeId ?? sessionType?.Id,
-    sessionTypeName: firstNonEmptyString(sessionType?.Name, item.SessionTypeName),
-  };
-}
-
-function bookableLocation(item: any): { locationId: number; locationName: string } {
-  const location = item.Location;
-  return {
-    locationId: item.LocationId ?? location?.Id,
-    locationName: firstNonEmptyString(location?.Name, item.LocationName),
-  };
-}
-
 function bookableItem(item: any): {
   scheduledItemId: number;
   staffId: number;
@@ -874,12 +810,15 @@ function bookableItem(item: any): {
   bookableEndDateTime?: string;
 } {
   return {
-    scheduledItemId: item.ScheduledItemId ?? item.Id ?? item.ScheduledId,
-    ...bookableStaff(item),
-    ...bookableSessionType(item),
-    ...bookableLocation(item),
-    startDateTime: item.StartDateTime ?? item.StartTime,
-    endDateTime: item.EndDateTime ?? item.EndTime,
+    scheduledItemId: item.Id,
+    staffId: item.Staff?.Id,
+    staffName: updatedStaffName(item.Staff),
+    sessionTypeId: item.SessionType?.Id,
+    sessionTypeName: item.SessionType?.Name || '',
+    locationId: item.Location?.Id,
+    locationName: item.Location?.Name || '',
+    startDateTime: item.StartDateTime,
+    endDateTime: item.EndDateTime,
     bookableEndDateTime: item.BookableEndDateTime,
   };
 }

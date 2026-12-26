@@ -2,12 +2,11 @@ import axios from 'axios';
 import { MindbodyAuthError, signInRequired } from './authError.js';
 import { signInInstruction } from './authMode.js';
 import { AUTH_REQUEST_TIMEOUT_MS } from './authRequest.js';
-import { checkStaffToken, decodeTokenClaims, IDENTITY_BASE_URL } from './oauthSignIn.js';
+import { checkStaffToken, decodeTokenClaims, IDENTITY_BASE_URL, jsonObject, tokenGrant, type TokenGrant } from './oauthSignIn.js';
 import type { StoredMindbodyToken, TokenStore } from './tokenStore.js';
 import { errorMessage } from '../utils/errors.js';
 
 export const EXPIRY_MARGIN_MS = 60_000;
-const FALLBACK_TOKEN_LIFETIME_SECONDS = 3600;
 const PERMANENT_GRANT_ERRORS = new Set(['invalid_grant', 'invalid_token']);
 
 export interface TokenRenewalSettings {
@@ -20,13 +19,7 @@ export interface TokenRenewalSettings {
   timeoutMs?: number;
 }
 
-interface RefreshGrant {
-  accessToken: string;
-  refreshToken: string;
-  expiresInSeconds: number;
-}
-
-type RefreshOutcome = { grant: RefreshGrant } | { permanent: true } | { transient: true };
+type RefreshOutcome = { grant: TokenGrant } | { permanent: true } | { transient: true };
 
 interface ResolvedSettings {
   siteId: string;
@@ -36,22 +29,6 @@ interface ResolvedSettings {
   identityUrl: string;
   now: () => number;
   timeoutMs: number;
-}
-
-function jsonObject(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-}
-
-function refreshGrant(value: unknown): RefreshGrant | undefined {
-  const body = jsonObject(value);
-  const accessToken = body?.access_token;
-  if (typeof accessToken !== 'string' || accessToken === '') return undefined;
-  const expiresIn = Number(body?.expires_in);
-  return {
-    accessToken,
-    refreshToken: typeof body?.refresh_token === 'string' ? body.refresh_token : '',
-    expiresInSeconds: Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : FALLBACK_TOKEN_LIFETIME_SECONDS,
-  };
 }
 
 function grantErrorCode(value: unknown): string {
@@ -177,7 +154,7 @@ export class CallerTokenRenewal {
     if (answer.status < 200 || answer.status >= 300) {
       return PERMANENT_GRANT_ERRORS.has(grantErrorCode(answer.data)) ? { permanent: true } : { transient: true };
     }
-    const grant = refreshGrant(answer.data);
+    const grant = tokenGrant(jsonObject(answer.data));
     return grant ? { grant } : { transient: true };
   }
 }

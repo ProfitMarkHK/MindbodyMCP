@@ -176,19 +176,23 @@ bun run oauth:probe --code <code>
 
 ### Attribution test
 
-`--note-client <id>` (with `--code`) adds one client formula note with the OAuth token, reads back
-who Mindbody credits (`StaffDisplayName`, `StaffFirstName`, `StaffLastName`), then deletes the note
-and re-reads to confirm it is gone. `--control --note-client <id>` does the same with the server's
-usual source-user token from `/usertoken/issue`, as the baseline. Formula notes were chosen because
-the v6 record names its author, clients never see them, and the API can delete them.
+`--note-client <id> --contact-log` (with `--code` or `--stored`) sends one contact log for that client
+with the OAuth token as a dry run (`Test: true`), which saves nothing. `--commit` also adds a real log,
+reads back who Mindbody credits (`CreatedBy`), then deletes the log and re-reads to confirm it is gone.
+`--control` in place of `--code` does the same with the server's usual source-user token from
+`/usertoken/issue`, as the baseline.
 
 Guards, all before the write: on a production site the client's first or last name must contain
 the word "test" (the sandbox holds only fixtures, so any client there will do); an
-OAuth token's `SubscriberId` claim must equal the `SiteId` the note is written to; the `SiteId`
+OAuth token's `SubscriberId` claim must equal the `SiteId` the log is written to; the `SiteId`
 header must be sent. The delete is sent once even when the read-back request fails, and a delete that
-cannot be confirmed is reported as `DELETE NOT CONFIRMED`. The note text starts `MCP OAuth attribution probe`, so one left behind by a
-failed delete can be found and removed in the web app. Output prints the author fields only, never
-the note's text or the client's name.
+cannot be confirmed is reported as `DELETE NOT CONFIRMED`. The log's text starts `MCP OAuth attribution probe`, so one left behind by a
+failed delete can be found and removed in the web app. Output prints the creator fields only, never
+the log's text or the client's name.
+
+The test first used client formula notes, because the v6 record names its author, clients never see
+them, and the API can delete them. The two formula note results below ruled them out, and the probe no
+longer has that mode (`--note-client` alone, `--note-appointment`).
 
 Production needs a second staff login, which the sandbox cannot provide. `bun run oauth:probe:prod`
 is `scripts/mcp-launch.ts prod --confirm-prod --run scripts/oauth-probe.ts`; set
@@ -199,9 +203,9 @@ profile reads. Each production run needs the operator's approval.
 **Production, 2026-12-04, control run.** A note with no appointment, written with the source-user
 token on the test client, came back with `StaffDisplayName`, `StaffFirstName` and `StaffLastName`
 all `null`, on the add response and on the read-back; it was deleted (HTTP 204). So a note without
-an appointment records no author, as the sandbox suggested. `--note-appointment <id>` ties the note
+an appointment records no author, as the sandbox suggested. `--note-appointment <id>` tied the note
 to an appointment of the same client (checked before the write). Whether the author fields then
-name the writer or the appointment's staff member is the next question: if the control and both
+name the writer or the appointment's staff member was the next question: if the control and both
 OAuth notes show the same name, the field is the appointment's staff and proves nothing.
 
 **Production, 2026-12-04, notes on a past appointment of the test client.** Both a source-user
@@ -215,7 +219,7 @@ The same OAuth token read production with no `/usertoken/issue`: `/site/sites` 2
 `/client/clients` `TotalResults` 9,895, `/staff/staff` `TotalResults` 61. Staff OAuth sign-in
 therefore works on production as on the sandbox.
 
-**Next candidate: contact logs.** `ContactLog.CreatedBy` is documented as "the staff member who
+**The replacement: contact logs.** `ContactLog.CreatedBy` is documented as "the staff member who
 created the contact log", and `addcontactlog` takes `Test: true`, which saves nothing.
 `--contact-log` (with `--note-client`) sends only that dry run; `--commit` also adds a real log
 (complete, unassigned, no follow-up date), reads it back and deletes it with `deletecontactlog`.
