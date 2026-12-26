@@ -2843,13 +2843,13 @@ describe('process health', () => {
   });
 
   itE2E('made every outbound request to the loopback stub, and no others', () => {
-    expect(stub.requests.length).toBeGreaterThan(0);
-    for (const request of stub.requests) {
+    expect(stub.sessionRequests.length).toBeGreaterThan(stub.requests.length);
+    for (const request of stub.sessionRequests) {
       expect(request.host).toBe(`127.0.0.1:${stub.port}`);
     }
 
     const implemented = new Set(stub.implementedPaths);
-    expect(stub.requests.filter((request) => !implemented.has(request.path))).toEqual([]);
+    expect(stub.sessionRequests.filter((request) => !implemented.has(request.path))).toEqual([]);
   });
 });
 
