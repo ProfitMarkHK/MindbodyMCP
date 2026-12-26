@@ -1705,15 +1705,19 @@ const toolHandlers: Record<string, ToolHandler> = {
 
 let signInHandlers: ReturnType<typeof localSignInHandlers> = {};
 
+function ownEntry<T>(table: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
 export const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult> => {
   const { name, arguments: args } = request.params;
 
   try {
-    const signInHandler = signInHandlers[name];
+    const signInHandler = ownEntry(signInHandlers, name);
     if (signInHandler) return await signInHandler(args);
     assertCallerCredential();
     assertToolAllowed(name);
-    const handler = toolHandlers[name];
+    const handler = ownEntry(toolHandlers, name);
     if (!handler) return unknownToolResult(name);
     return await handler((args ?? {}) as ToolArguments);
   } catch (error: unknown) {

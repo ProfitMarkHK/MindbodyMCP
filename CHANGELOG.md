@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- Calling a tool named after something every JavaScript object inherits, such as `toString` or `constructor`, now answers `Unknown tool`. It used to answer with an empty success or an invalid result.
 - A tool call that leaves out `arguments` is now treated as one that sends `{}`. Tools that read an argument used to answer with a JavaScript `undefined` error.
 - An SSE server asked for TLS no longer falls back to plain HTTP. When only one of `--ssl-cert` / `MCP_SSL_CERT` and `--ssl-key` / `MCP_SSL_KEY` is given, a flag is empty, or the files cannot be loaded, it now refuses to start. It used to serve plain HTTP while logging `https://` addresses.
 - The SSE server answers `404` to a request target that is not a valid URL, such as `//`. It used to exit with an unhandled `Invalid URL` error, dropping every session.
