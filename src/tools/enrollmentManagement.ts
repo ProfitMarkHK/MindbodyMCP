@@ -195,7 +195,8 @@ function heldSessionsResult(
     sessions: held.map((s) => ({ classId: s.classId, startDateTime: s.startDateTime, endDateTime: s.endDateTime })),
     message:
       `Client ${clientId} already holds ${held.length} of the requested session(s) in enrollment ${classScheduleId} ` +
-      `(visit ids ${held.map((s) => s.visitId).join(', ')}); nothing was booked. Cancel them with cancelEnrollmentVisits first to re-book.`,
+      `(visit ids ${held.map((s) => s.visitId).join(', ')}); nothing was booked. To re-book a future session, cancel it with cancelEnrollmentVisits first. ` +
+      'A session that has started or is signed in cannot be cancelled: leave it out by booking the others with enrollDateForward or enrollOpenDates, where the enrollment allows them.',
   };
 }
 

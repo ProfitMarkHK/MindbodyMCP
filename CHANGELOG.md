@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `addClientToEnrollment` refused a whole-enrollment booking over a past session and told the caller to cancel it, which is not possible. The refusal is unchanged; the message now says to book the other sessions with `enrollDateForward` or `enrollOpenDates`.
 - `addClientToEnrollment` now clears the class cache after a booking, so `getClasses` no longer shows the old spot count for up to 5 minutes. A dry run leaves the cache alone.
 - `getClassVisits` could show only the instructor's first name, because Mindbody's `DisplayName` holds just that on this endpoint. It now shows the full name, as `getClasses` does.
 - `cancelClientBooking` now clears the class cache when its request failed but the re-read shows the booking gone, or the re-read failed too. `getClasses` showed the old spot count for up to 5 minutes.
