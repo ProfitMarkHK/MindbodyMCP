@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { AxiosRequestConfig } from "axios";
 import type { IMindbodyClient } from "../src/api/client.js";
 import { readFileSync } from "fs";
@@ -16,7 +16,10 @@ import {
 } from "../src/tools/classManagement.js";
 import { SimpleCache } from "../src/cache/index.js";
 import { LATE_CANCEL_RULES_ENV, LATE_CANCEL_WINDOW_ENV } from "../src/utils/lateCancel.js";
-import { epochMsToSiteLocal, resetSiteTimeWarningForTests } from "../src/utils/siteTime.js";
+import { SITE_ID_ENV, SITE_TIMEZONE_ENV, epochMsToSiteLocal, resetSiteTimeWarningForTests } from "../src/utils/siteTime.js";
+import { clearEnvForEachTest } from "./support/without-env.js";
+
+clearEnvForEachTest([SITE_ID_ENV, SITE_TIMEZONE_ENV, LATE_CANCEL_RULES_ENV, LATE_CANCEL_WINDOW_ENV]);
 
 const spec = JSON.parse(
   readFileSync(resolve(__dirname, "../docs/openapi.json"), "utf-8")
@@ -295,8 +298,11 @@ describe("getWaitlistEntriesTool — C-9 nested shape, C-10 filter required", ()
 });
 
 describe("substituteClassTeacherTool — C-11 request body and response shape", () => {
-  it("maps Staff and the Substitute boolean", async () => {
-    const result = await substituteClassTeacherTool(1, 301, makeClient(substituteFixture), emptyCache());
+  it("sends exactly ClassId and StaffId, and maps Staff and the Substitute boolean", async () => {
+    const client = makeClient(substituteFixture);
+    const post = spyOn(client, "post");
+    const result = await substituteClassTeacherTool(1, 301, client, emptyCache());
+    expect(post.mock.calls).toEqual([["/class/substituteclassteacher", { ClassId: 1, StaffId: 301 }]]);
     expect(result.success).toBe(true);
     expect(result.updatedClass?.teacherName).toBe("Sam Replacement");
     expect(result.updatedClass?.substitute).toBe(true);
@@ -634,7 +640,7 @@ describe("removeClientFromClassTool — sendEmail", () => {
   });
   afterEach(() => delete process.env[LATE_CANCEL_WINDOW_ENV]);
 
-  it("sends SendEmail: true in exactly one spec-valid POST (the recorder validates the POST, so an undocumented field would throw)", async () => {
+  it("sends SendEmail: true in exactly one POST, with no field beyond the four expected", async () => {
     const client = clientWithBookedSeatInClassStartingIn72h();
     const result = await removeClientFromClassTool("c1", 501, false, client, client.cache, true);
     expect(result.success).toBe(true);

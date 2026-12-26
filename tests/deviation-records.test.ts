@@ -8,6 +8,10 @@ const DEVIATIONS_HEADING = "## Deliberate deviations from the spec";
 const RULES_HEADING = "### Rules for a deviation";
 const EVIDENCE_ID = /^[DF]-\d+$/;
 const TEST_NAMED_FOR_ID = /\b(?:it|test|describe)(?:\.\w+(?:\([^)]*\))?)?\(\s*["'`]([DF]-\d+): /g;
+const RUNNING_TEST_NAMED_FOR_ID =
+  /^[ \t]*(?:it|test|describe)(?:\.(?!(?:skip|todo|failing)\b)\w+(?:\([^)]*\))?)?\(\s*["'`]([DF]-\d+): /gm;
+const BLOCK_COMMENT = /^[ \t]*\/\*[\s\S]*?\*\//gm;
+const DISABLED_DESCRIBE = /^([ \t]*)describe\.(?:skip|todo)\([\s\S]*?^\1\}\)/gm;
 
 function deviationIdsInApiDoc(): string[] {
   const doc = readFileSync(join(REPO_ROOT, "docs", "API.md"), "utf8");
@@ -32,26 +36,55 @@ function testFiles(dir: string): string[] {
   });
 }
 
-function idsNamedByTests(): string[] {
-  const ids = testFiles(join(REPO_ROOT, "tests")).flatMap((file) =>
-    [...readFileSync(file, "utf8").matchAll(TEST_NAMED_FOR_ID)].map((match) => match[1])
-  );
+function idsIn(source: string): string[] {
+  return [...source.matchAll(TEST_NAMED_FOR_ID)].map((match) => match[1]);
+}
+
+function idsOfRunningTestsIn(source: string): string[] {
+  const live = source.replace(BLOCK_COMMENT, "").replace(DISABLED_DESCRIBE, "");
+  return [...live.matchAll(RUNNING_TEST_NAMED_FOR_ID)].map((match) => match[1]);
+}
+
+function idsAcrossTests(find: (source: string) => string[]): string[] {
+  const ids = testFiles(join(REPO_ROOT, "tests")).flatMap((file) => find(readFileSync(file, "utf8")));
   return [...new Set(ids)].sort();
 }
 
 describe("deliberate deviations from the spec", () => {
   const documented = deviationIdsInApiDoc();
-  const tested = idsNamedByTests();
+  const tested = idsAcrossTests(idsOfRunningTestsIn);
+  const named = idsAcrossTests(idsIn);
 
   it("lists at least one deviation in docs/API.md", () => {
     expect(documented.length).toBeGreaterThan(0);
   });
 
-  it("has a test named '<id>: …' for every deviation in docs/API.md", () => {
+  it("has a running test named '<id>: …' for every deviation in docs/API.md", () => {
     expect(documented.filter((id) => !tested.includes(id))).toEqual([]);
   });
 
   it("names no test after a deviation docs/API.md does not list", () => {
-    expect(tested.filter((id) => !documented.includes(id))).toEqual([]);
+    expect(named.filter((id) => !documented.includes(id))).toEqual([]);
+  });
+
+  it("counts a test that runs, and not one that is skipped, todo or commented out", () => {
+    const id = "D-1";
+    const running = [
+      `  it("${id}: x", () => {});`,
+      `test.each([1])("${id}: x", () => {});`,
+      `it.skipIf(onWindows)("${id}: x", () => {});`,
+      `describe("${id}: x", () => {});`,
+      `describe.skip("other", () => {\n  it("y", () => {});\n});\nit("${id}: x", () => {});`,
+    ];
+    const disabled = [
+      `it.skip("${id}: x", () => {});`,
+      `it.todo("${id}: x");`,
+      `test.failing("${id}: x", () => {});`,
+      `// it("${id}: x", () => {});`,
+      `/*\nit("${id}: x", () => {});\n*/`,
+      `describe.skip("group", () => {\n  it("${id}: x", () => {});\n});`,
+    ];
+    for (const source of running) expect(idsOfRunningTestsIn(source), source).toEqual([id]);
+    for (const source of disabled) expect(idsOfRunningTestsIn(source), source).toEqual([]);
   });
 });
