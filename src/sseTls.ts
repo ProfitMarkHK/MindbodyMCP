@@ -21,8 +21,8 @@ function refusal(reason: string): Error {
 
 export function loadSseTls({ sslCert, sslKey }: SseTlsPaths): SseTlsMaterial | undefined {
   if (sslCert === undefined && sslKey === undefined) return undefined;
-  if (!sslCert) throw refusal('no certificate path was given');
-  if (!sslKey) throw refusal('no private key path was given');
+  if (!sslCert?.trim()) throw refusal('no certificate path was given');
+  if (!sslKey?.trim()) throw refusal('no private key path was given');
   try {
     const material = { cert: fs.readFileSync(sslCert), key: fs.readFileSync(sslKey) };
     tls.createSecureContext(material);

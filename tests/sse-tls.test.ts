@@ -83,6 +83,17 @@ describe('B122: an SSE server asked for TLS never serves plain HTTP', () => {
     expect(stderr).not.toContain('listening on');
   });
 
+  it.each([
+    ['both variables are blank', [], { MCP_SSL_CERT: '  ', MCP_SSL_KEY: '  ' }, 'no certificate path was given'],
+    ['both flags are blank', ['--ssl-cert', '  ', '--ssl-key', '  '], {}, 'no certificate path was given'],
+    ['only the key is blank', ['--ssl-cert', 'cert.pem', '--ssl-key', '  '], {}, 'no private key path was given'],
+  ])('refuses to start, naming the missing path, when %s', async (_label, args, env, reason) => {
+    const { outcome, stderr } = await startSse(args, env as Record<string, string>);
+    expect(outcome).toBe(1);
+    expect(stderr).toContain(`Refusing to start the SSE transport without TLS: ${reason}`);
+    expect(stderr).not.toContain('listening on');
+  });
+
   it('serves plain HTTP, and says so, when no TLS setting is given or both variables are empty', async () => {
     for (const env of [{}, { MCP_SSL_CERT: '', MCP_SSL_KEY: '' }]) {
       const { outcome, stderr } = await startSse([], env);
