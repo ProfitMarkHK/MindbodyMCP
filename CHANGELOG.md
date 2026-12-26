@@ -182,7 +182,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - Removed `docker-compose.yml` and `deploy/k8s-deployment.yaml`, and the Docker Compose and Kubernetes instructions in `docs/SSE_DEPLOYMENT.md`. The image refuses the SSE transport both files selected, so their SSE services exited at startup. The `Dockerfile` stays; use Railway for a hosted deployment.
-- Dead code with no caller: unused request and response types, date helpers, the unused general cache, two unread error marker fields, an unused constant, the `rimraf` dev dependency, the root `.npmignore`, `docs/swagger-ui.html` and `tests/test-bun-compat.ts`. No tool changes behaviour.
+- Dead code with no caller: unused request and response types, date helpers, the unused general cache, an unused cache method, two unread error marker fields, an unused constant, the `rimraf` dev dependency, the root `.npmignore`, `docs/swagger-ui.html` and `tests/test-bun-compat.ts`. No tool changes behaviour.
 - `addAppointment` and `updateAppointment` no longer list `executePayment`, which was deprecated and never sent to Mindbody. A caller that still sends it gets no error: it is ignored, as before.
 - The OAuth probe's formula note test (`--note-client` without `--contact-log`, and `--note-appointment`). Formula notes cannot prove who wrote them, and contact logs did (`docs/oauth-investigation.md`). `--note-client` now needs `--contact-log`. The server does not use the probe.
 - `getBookableItems` no longer looks for row fields Mindbody does not send (`ScheduledItemId`, `ScheduledId`, `StaffId`, `SessionTypeId`, `SessionTypeName`, `LocationId`, `LocationName`, `StartTime`, `EndTime`). Its output is unchanged.

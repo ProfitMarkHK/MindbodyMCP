@@ -41,10 +41,6 @@ export class SimpleCache {
     return this.lookup<T>(scopedKey(key, false));
   }
 
-  has(key: string): boolean {
-    return this.get(key) !== null;
-  }
-
   delete(key: string): void {
     if (cacheIsBypassed()) return;
     this.cache.delete(scopedKey(key, false));
