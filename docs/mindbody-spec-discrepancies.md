@@ -671,8 +671,8 @@ watching for:
    request takes its headers from `mindbodyAuth.getAuthHeaders()`
    (`src/api/client.ts`), which awaits `getUserToken()` and throws
    `MindbodyAuthError` when the source credentials are unset or
-   `POST /usertoken/issue` refuses. `MindbodyAuthError` is marked `isAuthError`
-   and is never retried, so no request reaches Mindbody with the API key alone.
+   `POST /usertoken/issue` refuses. `MindbodyAuthError` is
+   never retried, so no request reaches Mindbody with the API key alone.
    A missing or refused token therefore surfaces as a **failed tool call** naming
    the status and Mindbody's own message, never as an empty collection — there
    is no silent fallback and no stderr line to look for.
