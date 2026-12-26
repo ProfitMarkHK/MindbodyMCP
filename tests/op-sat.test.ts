@@ -158,8 +158,12 @@ describe("readSat and installSat", () => {
   });
 
   it("fails closed on a failed store read without echoing output", async () => {
-    const failed = recordingRunner([{ exitCode: 1, stdout: SAT, stderr: "" }]);
-    await expect(readSat("prod", context({ runner: failed }))).rejects.toThrow(/Unable to read.*SAT/);
+    const failed = recordingRunner([{ exitCode: 1, stdout: SAT, stderr: "store-diagnostic" }]);
+    const error = await readSat("prod", context({ runner: failed })).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/Unable to read.*SAT/);
+    expect((error as Error).message).not.toContain(SAT);
+    expect((error as Error).message).not.toContain("store-diagnostic");
   });
 
   it("pipes the SAT to install, never places it in argv, and reads it back", async () => {
