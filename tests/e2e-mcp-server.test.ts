@@ -350,6 +350,19 @@ describe('tools/list', () => {
     expect(getEnrollments!.description).toContain('getClasses has no enrollment filter');
   });
 
+  itE2E('B127: the docs list exactly the getActiveSessionTimes parameters the schema has', async () => {
+    const { tools } = await client.listTools();
+    const tool = tools.find((entry) => entry.name === 'getActiveSessionTimes');
+    const accepted = Object.keys(tool!.inputSchema.properties ?? {}).sort();
+    const parameterLines = (file: string, heading: string, line: RegExp) => {
+      const text = readFileSync(resolve(__dirname, '../docs', file), 'utf-8').replaceAll('\r\n', '\n');
+      const section = text.split(`\n${heading}\n`)[1].split('\n### ')[0];
+      return section.split('\n').flatMap((row) => [...(line.exec(row)?.[1] ?? '').matchAll(/`(\w+)`/g)].map((match) => match[1])).sort();
+    };
+    expect(parameterLines('TOOLS.md', '### `getActiveSessionTimes`', /^- (.+?) \(optional\)/)).toEqual(accepted);
+    expect(parameterLines('API.md', '### getActiveSessionTimes', /^\| (`\w+`) \|/)).toEqual(accepted);
+  });
+
   itE2E('tells callers that sale times are site-local, not UTC (#132)', async () => {
     const { tools } = await client.listTools();
     for (const name of ['getSales', 'getSale', 'getClientPurchases']) {

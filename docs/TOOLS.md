@@ -545,7 +545,6 @@ Get the active session start times: the business-hours increments at which a ses
 - `scheduleType` (optional): Type filter (`All`, `Class`, `Enrollment`, `Appointment`; default `All`)
 - `sessionTypeIds` (optional): Session types
 - `startTime`, `endTime` (optional): Time-of-day window
-- `days` (optional): Days of week
 
 **Returns:** `{ activeTimes: string[], bySessionType: [{ sessionTypeId, activeTimes }], totalActiveTimes }`. Times are `HH:MM:SS` strings.
 
