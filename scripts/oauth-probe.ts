@@ -406,6 +406,29 @@ function waitForCallback(port: number): Promise<Record<string, string>> {
   });
 }
 
+interface ApiAnswer {
+  status: number;
+  text: string;
+  json: Record<string, unknown> | undefined;
+}
+
+const NO_ANSWER_STATUS = 0;
+
+async function answerOrFailure(request: Promise<ApiAnswer>): Promise<ApiAnswer> {
+  try {
+    return await request;
+  } catch (err) {
+    return { status: NO_ANSWER_STATUS, text: err instanceof Error ? err.message : String(err), json: undefined };
+  }
+}
+
+const describeAnswer = (answer: ApiAnswer): string =>
+  answer.status === NO_ANSWER_STATUS ? `request failed: ${answer.text}` : `HTTP ${answer.status} — ${summariseApiBody(answer.text)}`;
+
+const describeStatus = (answer: ApiAnswer): string => (answer.status === NO_ANSWER_STATUS ? describeAnswer(answer) : `HTTP ${answer.status}`);
+
+const isSuccess = (answer: ApiAnswer): boolean => answer.status >= 200 && answer.status < 300;
+
 async function apiRequest(
   cfg: ProbeConfig,
   accessToken: string | undefined,
@@ -413,7 +436,7 @@ async function apiRequest(
   path: string,
   body?: unknown,
   http: Http = defaultHttp
-): Promise<{ status: number; text: string; json: Record<string, unknown> | undefined }> {
+): Promise<ApiAnswer> {
   const res = await http(`${cfg.apiUrl}${path}`, {
     method,
     headers: {
@@ -542,21 +565,21 @@ export async function runContactLogTest(
   const today = new Date().toISOString().slice(0, 10);
   const range = `ClientId=${clientId}&StartDate=${today}&EndDate=2100-12-31&Limit=200`;
   let code = 0;
-  const read = await apiRequest(cfg, accessToken, 'GET', `/client/contactlogs?${range}`, undefined, http);
+  const read = await answerOrFailure(apiRequest(cfg, accessToken, 'GET', `/client/contactlogs?${range}`, undefined, http));
   const logs = Array.isArray(read.json?.ContactLogs) ? (read.json.ContactLogs as Record<string, unknown>[]) : [];
   const readBack = logs.find((l) => String(l.Id) === String(logId));
   if (readBack) console.log(`Read-back: ${JSON.stringify(contactLogCreator(readBack))}`);
   else {
-    console.error(`Read-back did not find contact log ${String(logId)}: HTTP ${read.status} — ${summariseApiBody(read.text)}`);
+    console.error(`Read-back did not find contact log ${String(logId)}: ${describeAnswer(read)}`);
     code = 1;
   }
   if (loginStaffId !== undefined) console.log(claimStaffIdMatch(loginStaffId, readBack ?? added.json, readBack ? 'read-back' : 'add response'));
 
-  const del = await apiRequest(cfg, accessToken, 'DELETE', `/client/deletecontactlog?ClientId=${clientId}&ContactLogId=${String(logId)}`, undefined, http);
-  const after = await apiRequest(cfg, accessToken, 'GET', `/client/contactlogs?${range}`, undefined, http);
+  const del = await answerOrFailure(apiRequest(cfg, accessToken, 'DELETE', `/client/deletecontactlog?ClientId=${clientId}&ContactLogId=${String(logId)}`, undefined, http));
+  const after = await answerOrFailure(apiRequest(cfg, accessToken, 'GET', `/client/contactlogs?${range}`, undefined, http));
   const left = Array.isArray(after.json?.ContactLogs) && (after.json.ContactLogs as Record<string, unknown>[]).some((l) => String(l.Id) === String(logId));
-  if (del.status >= 300 || left || after.status !== 200) {
-    console.error(`DELETE NOT CONFIRMED for contact log ${String(logId)} (HTTP ${del.status}, still listed: ${left}). Remove it in the web app; its text starts "${NOTE_PREFIX}".`);
+  if (!isSuccess(del) || left || after.status !== 200) {
+    console.error(`DELETE NOT CONFIRMED for contact log ${String(logId)} (${describeStatus(del)}, still listed: ${after.status === 200 ? left : 'unknown'}). Remove it in the web app; its text starts "${NOTE_PREFIX}".`);
     return 1;
   }
   console.log(`Deleted contact log ${String(logId)} (HTTP ${del.status}); a re-read no longer lists it.`);
@@ -609,20 +632,20 @@ export async function runNoteTest(
   console.log(`Added note ${String(noteId)}. Add response author: ${JSON.stringify(noteAuthor(added.json ?? {}))}`);
 
   let code = 0;
-  const read = await apiRequest(cfg, accessToken, 'GET', `/client/clientformulanotes?ClientId=${clientId}&Limit=200`, undefined, http);
+  const read = await answerOrFailure(apiRequest(cfg, accessToken, 'GET', `/client/clientformulanotes?ClientId=${clientId}&Limit=200`, undefined, http));
   const notes = Array.isArray(read.json?.FormulaNotes) ? (read.json.FormulaNotes as Record<string, unknown>[]) : [];
   const readBack = notes.find((n) => String(n.Id) === String(noteId));
   if (readBack) console.log(`Read-back author: ${JSON.stringify(noteAuthor(readBack))}`);
   else {
-    console.error(`Read-back did not find note ${String(noteId)}: HTTP ${read.status} — ${summariseApiBody(read.text)}`);
+    console.error(`Read-back did not find note ${String(noteId)}: ${describeAnswer(read)}`);
     code = 1;
   }
 
-  const del = await apiRequest(cfg, accessToken, 'DELETE', `/client/clientformulanote?ClientId=${clientId}&FormulaNoteId=${String(noteId)}`, undefined, http);
-  const after = await apiRequest(cfg, accessToken, 'GET', `/client/clientformulanotes?ClientId=${clientId}&Limit=200`, undefined, http);
+  const del = await answerOrFailure(apiRequest(cfg, accessToken, 'DELETE', `/client/clientformulanote?ClientId=${clientId}&FormulaNoteId=${String(noteId)}`, undefined, http));
+  const after = await answerOrFailure(apiRequest(cfg, accessToken, 'GET', `/client/clientformulanotes?ClientId=${clientId}&Limit=200`, undefined, http));
   const left = Array.isArray(after.json?.FormulaNotes) && (after.json.FormulaNotes as Record<string, unknown>[]).some((n) => String(n.Id) === String(noteId));
-  if (del.status >= 300 || left || after.status !== 200) {
-    console.error(`DELETE NOT CONFIRMED for note ${String(noteId)} (HTTP ${del.status}, still listed: ${left}). Remove it in the web app; its text starts "${NOTE_PREFIX}".`);
+  if (!isSuccess(del) || left || after.status !== 200) {
+    console.error(`DELETE NOT CONFIRMED for note ${String(noteId)} (${describeStatus(del)}, still listed: ${after.status === 200 ? left : 'unknown'}). Remove it in the web app; its text starts "${NOTE_PREFIX}".`);
     return 1;
   }
   console.log(`Deleted note ${String(noteId)} (HTTP ${del.status}); a re-read no longer lists it.`);

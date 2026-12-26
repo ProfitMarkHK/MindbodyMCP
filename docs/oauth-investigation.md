@@ -185,7 +185,8 @@ the v6 record names its author, clients never see them, and the API can delete t
 Guards, all before the write: on a production site the client's first or last name must contain
 the word "test" (the sandbox holds only fixtures, so any client there will do); an
 OAuth token's `SubscriberId` claim must equal the `SiteId` the note is written to; the `SiteId`
-header must be sent. The note text starts `MCP OAuth attribution probe`, so one left behind by a
+header must be sent. The delete is sent once even when the read-back request fails, and a delete that
+cannot be confirmed is reported as `DELETE NOT CONFIRMED`. The note text starts `MCP OAuth attribution probe`, so one left behind by a
 failed delete can be found and removed in the web app. Output prints the author fields only, never
 the note's text or the client's name.
 
