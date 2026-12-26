@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `scripts/seed-platform-secrets.ts azure` can seed Azure Key Vault from Linux and WSL. `az` could not open `/dev/stdin`, so it stopped at the first key. The value still travels on standard input only.
 - `scripts/secret-scan.sh` now leaves nested linked worktrees out of the scan under Git Bash on Windows too, where the path formats never matched. A worktree that shares its name with a directory of the checkout is scanned with it, so that directory is no longer skipped on any platform.
 - The staged `.env` guard no longer blocks the commit that removes a tracked `.env` file. Adding, changing or renaming to one is still refused.
 - A documentation-only commit or pull request now runs the gates that read Markdown (links, documented names, the Markdown secret check, deviation records and the pinned OAuth sentences) through `scripts/docs-gates.sh`, in the pre-commit hook and in a new `Documentation gates` CI job. It used to skip every gate.
