@@ -88,7 +88,7 @@ async function startRecorder(responder?: (index: number) => RecorderAnswer): Pro
     peakInFlight = Math.max(peakInFlight, inFlight);
     const answer: RecorderAnswer = responder?.(requests.length) ?? {
       status: 200,
-      body: { Clients: [], PaginationResponse: { TotalResults: 0 } },
+      body: { Clients: [{ Id: '1', AccountBalance: 0 }], PaginationResponse: { TotalResults: 1 } },
     };
     if (answer.delayMs) await new Promise((resolve) => setTimeout(resolve, answer.delayMs));
     inFlight -= 1;
@@ -318,7 +318,7 @@ describe('per-user credentials on outbound tool calls', () => {
   it('keeps two concurrent callers on their own tokens', async () => {
     const recorder = await startRecorder(() => ({
       status: 200,
-      body: { Clients: [], PaginationResponse: { TotalResults: 0 } },
+      body: { Clients: [{ Id: '1', AccountBalance: 0 }], PaginationResponse: { TotalResults: 1 } },
       delayMs: 100,
     }));
     try {
@@ -355,7 +355,7 @@ describe('per-user credentials on outbound tool calls', () => {
     const recorder = await startRecorder((index) =>
       index === 1
         ? { status: 401, body: {} }
-        : { status: 200, body: { Clients: [], PaginationResponse: { TotalResults: 0 } } }
+        : { status: 200, body: { Clients: [{ Id: '1', AccountBalance: 0 }], PaginationResponse: { TotalResults: 1 } } }
     );
     try {
       store.set('alice@example.com', storedToken('alice-token'));

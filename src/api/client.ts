@@ -4,8 +4,10 @@ import { usesCallerTokens } from './authMode.js';
 import { errorMessage } from '../utils/errors.js';
 import { assertMethodAllowed, isReadOnlyMode } from '../readOnly.js';
 import { PageReadAhead } from './pageReadAhead.js';
+import { UnknownWriteOutcomeError } from './unknownWriteOutcomeError.js';
+import { mayHaveReachedMindbodyUnanswered } from './writeOutcome.js';
 import { classifyFailure, isReplayableMethod, nextStep, type RetryState } from './retryPolicy.js';
-import { PAGED_GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
+import { PAGED_GET_PATHS, type DeletePath, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
 
 export interface PageRequestConfig extends AxiosRequestConfig {
   params: { Limit: number; Offset: number; [name: string]: unknown };
@@ -15,6 +17,7 @@ export interface IMindbodyClient {
   get<T>(url: SingleGetPath, config?: AxiosRequestConfig): Promise<T>;
   get<T>(url: PagedGetPath, config: PageRequestConfig): Promise<T>;
   post<T>(url: PostPath, data?: unknown, config?: AxiosRequestConfig): Promise<T>;
+  delete<T>(url: DeletePath, config?: AxiosRequestConfig): Promise<T>;
 }
 
 const PAGED_PATHS: ReadonlySet<string> = new Set(PAGED_GET_PATHS);
@@ -43,6 +46,11 @@ function requestPath(config: AxiosRequestConfig): string {
   return String(config.url ?? '').split('?')[0];
 }
 
+function isEmptyContactLogDeletion(config: AxiosRequestConfig, response: AxiosResponse): boolean {
+  return config.method === 'DELETE' && config.url === '/client/deletecontactlog' &&
+    response.status === 200 && response.data === '';
+}
+
 function isUnreadableReply(data: unknown): boolean {
   return typeof data === 'string' || data === undefined;
 }
@@ -54,7 +62,7 @@ function unreadableReplyError(config: AxiosRequestConfig, status: number): Error
   if (isReplayableMethod(method)) {
     return new Error(`${base}; refusing to return an empty or partial result`);
   }
-  return new Error(
+  return new UnknownWriteOutcomeError(
     `${base}. The ${method} ${path} was NOT retried: the write may already have been applied by the server, ` +
       `and Mindbody's public API v6 documents no idempotency key that would make a replay safe. ` +
       `Reconcile before retrying: read the record back (appointments, visits, sales, client) and repeat the write only if it did not land.`
@@ -71,6 +79,10 @@ function headerValue(headers: Record<string, unknown> | undefined, name: string)
 function bearerToken(headers: Record<string, unknown> | undefined): string {
   const header = headerValue(headers, 'authorization');
   return header.toLowerCase().startsWith('bearer ') ? header.slice('bearer '.length) : '';
+}
+
+function withoutWriteRedirects(config: AxiosRequestConfig): AxiosRequestConfig {
+  return isReplayableMethod(config.method) ? config : { ...config, maxRedirects: 0 };
 }
 
 async function attachAuthHeaders<C extends AxiosRequestConfig>(config: C): Promise<C> {
@@ -107,7 +119,7 @@ export class MindbodyApiClient implements IMindbodyClient {
     for (;;) {
       let response: AxiosResponse<T>;
       try {
-        response = await this.client.request<T>(config);
+        response = await this.client.request<T>(withoutWriteRedirects(config));
       } catch (error: unknown) {
         const step = nextStep(classifyFailure(error), state, config.method);
         if (step === 'reauth') {
@@ -116,12 +128,13 @@ export class MindbodyApiClient implements IMindbodyClient {
         } else if (step === 'backoff') {
           await this.delay(this.retryDelay * Math.pow(2, state.backoffs));
           state.backoffs += 1;
-        } else if (step === 'fail-unreconciled') {
-          throw this.unreconciledError(config, error);
         } else {
-          throw this.formatError(error);
+          throw this.terminalError(config, error);
         }
         continue;
+      }
+      if (isEmptyContactLogDeletion(config, response)) {
+        return undefined;
       }
       if (isUnreadableReply(response.data)) {
         throw unreadableReplyError(config, response.status);
@@ -139,8 +152,13 @@ export class MindbodyApiClient implements IMindbodyClient {
     await mindbodyAuth.renewCallerToken(bearerToken(failedHeaders as Record<string, unknown> | undefined));
   }
 
-  private unreconciledError(config: AxiosRequestConfig, error: unknown): Error {
-    return new Error(
+  private terminalError(config: AxiosRequestConfig, error: unknown): Error {
+    const outcomeUnknown = !isReplayableMethod(config.method) && mayHaveReachedMindbodyUnanswered(error);
+    return outcomeUnknown ? this.unreconciledError(config, error) : this.formatError(error);
+  }
+
+  private unreconciledError(config: AxiosRequestConfig, error: unknown): UnknownWriteOutcomeError {
+    return new UnknownWriteOutcomeError(
       `${this.formatError(error).message}. The ${requestMethod(config)} ${requestPath(config)} was NOT retried: ` +
       `the server may already have applied it, and Mindbody's public API v6 documents no idempotency key ` +
       `that would make a replay safe. Reconcile before retrying: read the record back ` +
@@ -185,6 +203,10 @@ export class MindbodyApiClient implements IMindbodyClient {
 
   async post<T>(url: PostPath, data?: unknown, config?: AxiosRequestConfig): Promise<T> {
     return this.request<T>({ ...config, method: 'POST', url, data });
+  }
+
+  async delete<T>(url: DeletePath, config?: AxiosRequestConfig): Promise<T> {
+    return this.request<T>({ ...config, method: 'DELETE', url });
   }
 }
 

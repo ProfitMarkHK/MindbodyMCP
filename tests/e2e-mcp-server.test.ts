@@ -8,6 +8,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import {
   CANCELLATION_FIXTURES,
+  CONTACT_LOG_FIXTURES,
   ENROLLMENT_FIXTURES,
   LATE_CANCEL_FIXTURES,
   MindbodyStub,
@@ -19,6 +20,7 @@ import {
 import { addDays } from '../src/utils/dates.js';
 import { siteDateString } from '../src/utils/siteTime.js';
 import { WRITE_TOOL_NAMES } from '../src/readOnly.js';
+import { CONTACT_LOG_END_DATE, CONTACT_LOG_START_DATE } from '../src/tools/clientContactLogs.js';
 
 setDefaultTimeout(30_000);
 
@@ -35,6 +37,9 @@ const SITE_SITES_PATH = '/public/v6/site/sites';
 const CLASSES_PATH = '/public/v6/class/classes';
 const STAFF_PATH = '/public/v6/staff/staff';
 const CLIENT_SCHEDULE_PATH = '/public/v6/client/clientschedule';
+const CONTACT_LOGS_PATH = '/public/v6/client/contactlogs';
+const ADD_CONTACT_LOG_PATH = '/public/v6/client/addcontactlog';
+const DELETE_CONTACT_LOG_PATH = '/public/v6/client/deletecontactlog';
 
 function cancellationFixture(id: number): Record<string, unknown> {
   const found = CANCELLATION_FIXTURES.appointments.find((appointment) => appointment.Id === id);
@@ -66,6 +71,9 @@ const EXPECTED_TOOL_NAMES = [
   'getClientFormulaNotes',
   'getClientCompleteInfo',
   'getClientPurchases',
+  'getClientContactLogs',
+  'addContactLog',
+  'deleteContactLog',
   'getServices',
   'resolveCheckoutService',
   'getPricingMap',
@@ -352,6 +360,7 @@ describe('tools/list', () => {
       addAppointment: 'boolean',
       addClientToClass: 'boolean',
       addClientToEnrollment: 'boolean',
+      addContactLog: 'boolean',
       cancelAppointments: 'boolean',
       checkoutShoppingCart: 'boolean',
       updateAppointment: 'boolean',
@@ -978,6 +987,235 @@ describe('domain — clients (read and write)', () => {
     expect(posts).toHaveLength(1);
     expect(posts[0].body).toEqual({ ClientId: STUB_FIXTURES.clientId, LocationId: 1 });
   });
+
+  itE2E('B131: addClientArrival reports a failure when Mindbody adds no arrival', async () => {
+    stub.setFault('POST', '/public/v6/client/addarrival', { status: 200, body: { ArrivalAdded: false } });
+    try {
+      const result = await client.callTool({
+        name: 'addClientArrival',
+        arguments: { clientId: STUB_FIXTURES.clientId, locationId: 1 },
+      });
+      expect(resultJson(result)).toEqual({
+        success: false,
+        arrivalAdded: false,
+        message: 'Mindbody added no arrival. The client was not checked in.',
+      });
+    } finally {
+      stub.clearFaults();
+    }
+  });
+
+  itE2E('B131: addClientArrival reports an unknown outcome when Mindbody does not say whether the arrival was added', async () => {
+    stub.resetLog();
+    stub.setFault('POST', '/public/v6/client/addarrival', { status: 200, body: {} });
+    try {
+      const result = await client.callTool({
+        name: 'addClientArrival',
+        arguments: { clientId: STUB_FIXTURES.clientId, locationId: 1 },
+      });
+      expect(resultJson(result)).toEqual({
+        success: false,
+        message:
+          'Mindbody did not say whether the arrival was added, so the outcome is unknown. ' +
+          'Check in Mindbody whether the client was checked in before retrying.',
+      });
+      expect(stub.requestsTo('/public/v6/client/addarrival', 'POST')).toHaveLength(1);
+    } finally {
+      stub.clearFaults();
+    }
+  });
+
+  itE2E('B131: addClientArrival reports an unknown outcome when Mindbody answers 500, and posts once', async () => {
+    stub.resetLog();
+    stub.setFault('POST', '/public/v6/client/addarrival', {
+      status: 500,
+      body: { Error: { Message: 'boom', Code: 'ServerError' } },
+    });
+    try {
+      const result = await client.callTool({
+        name: 'addClientArrival',
+        arguments: { clientId: STUB_FIXTURES.clientId, locationId: 1 },
+      });
+      const reported = resultJson(result) as Record<string, unknown>;
+      expect(Object.keys(reported).sort()).toEqual(['message', 'success']);
+      expect(reported.success).toBe(false);
+      expect(reported.message).toContain('the outcome is unknown');
+      expect(reported.message).toContain('Mindbody API Error: boom (Code: ServerError)');
+      expect(stub.requestsTo('/public/v6/client/addarrival', 'POST')).toHaveLength(1);
+    } finally {
+      stub.clearFaults();
+    }
+  });
+});
+
+describe('domain — contact logs (read and write)', () => {
+  itE2E('getClientContactLogs returns every page, with createdBy staff ID and name on each row', async () => {
+    stub.resetLog();
+
+    const result = await client.callTool({
+      name: 'getClientContactLogs',
+      arguments: { clientId: STUB_FIXTURES.clientId },
+    });
+    expect(result.isError).toBeFalsy();
+
+    const payload = resultJson(result);
+    expect(payload.totalContactLogs).toBe(CONTACT_LOG_FIXTURES.ids.length);
+    expect(payload.contactLogs.map((row: any) => row.id)).toEqual([...CONTACT_LOG_FIXTURES.ids]);
+    expect(payload.contactLogs[0]).toEqual({
+      id: CONTACT_LOG_FIXTURES.ids[0],
+      text: `Contact log ${CONTACT_LOG_FIXTURES.ids[0]}`,
+      contactMethod: 'Email',
+      contactName: 'Grace Hopper',
+      createdDateTime: '2026-03-01T09:00:00',
+      followupByDate: '2026-03-11T09:00:00',
+      createdBy: { id: 42, name: 'Ada Lovelace' },
+    });
+    expect(payload.contactLogs[1].createdBy).toEqual({ id: 43, name: 'Charles Babbage' });
+    for (const row of payload.contactLogs) {
+      expect(Number.isInteger(row.createdBy.id)).toBe(true);
+      expect(typeof row.createdBy.name).toBe('string');
+      expect(row.createdBy.name.length).toBeGreaterThan(0);
+    }
+    expect(payload.contactLogs.map((row: any) => row.id)).not.toContain(
+      CONTACT_LOG_FIXTURES.otherClientLogId
+    );
+
+    const requests = stub.requestsTo(CONTACT_LOGS_PATH, 'GET');
+    expect(requests.map((request) => request.query.Offset)).toEqual([
+      '0',
+      String(STUB_PAGE_CAPS.contactLogs),
+    ]);
+    for (const request of requests) {
+      expect(request.query.ClientId).toBe(STUB_FIXTURES.clientId);
+      expect(request.query.StartDate).toBe(CONTACT_LOG_START_DATE);
+      expect(request.query.EndDate).toBe(CONTACT_LOG_END_DATE);
+      expect(request.query.Limit).toBe('200');
+    }
+  });
+
+  itE2E('addContactLog sends the documented body, returns the new log ID, and the log reads back with its CreatedBy', async () => {
+    stub.resetLog();
+    const result = await client.callTool({
+      name: 'addContactLog',
+      arguments: {
+        clientId: STUB_FIXTURES.clientId,
+        contactMethod: 'Phone',
+        text: 'Follow up about the class pack',
+        isComplete: true,
+      },
+    });
+    expect(result.isError).toBeFalsy();
+    const payload = resultJson(result);
+    expect(payload.success).toBe(true);
+    expect(Number.isInteger(payload.id)).toBe(true);
+    expect(payload.id).toBeGreaterThan(CONTACT_LOG_FIXTURES.otherClientLogId);
+    expect(payload.dryRun).toBeUndefined();
+
+    const posts = stub.requestsTo(ADD_CONTACT_LOG_PATH, 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toEqual({
+      ClientId: STUB_FIXTURES.clientId,
+      ContactMethod: 'Phone',
+      Text: 'Follow up about the class pack',
+      IsComplete: true,
+    });
+
+    const readBack = await client.callTool({
+      name: 'getClientContactLogs',
+      arguments: { clientId: STUB_FIXTURES.clientId },
+    });
+    const added = resultJson(readBack).contactLogs.find((row: any) => row.id === payload.id);
+    expect(added).toMatchObject({
+      id: payload.id,
+      text: 'Follow up about the class pack',
+      contactMethod: 'Phone',
+      createdBy: { id: 42, name: 'Ada Lovelace' },
+    });
+
+    const cleanup = await client.callTool({
+      name: 'deleteContactLog',
+      arguments: { clientId: STUB_FIXTURES.clientId, contactLogId: payload.id },
+    });
+    expect(resultJson(cleanup).success).toBe(true);
+  });
+
+  itE2E('addContactLog with test: true sends Test: true, returns dryRun: true and no ID, and saves nothing', async () => {
+    stub.resetLog();
+    const result = await client.callTool({
+      name: 'addContactLog',
+      arguments: {
+        clientId: STUB_FIXTURES.clientId,
+        contactMethod: 'Email',
+        text: 'Dry run only',
+        test: true,
+      },
+    });
+    expect(result.isError).toBeFalsy();
+    const payload = resultJson(result);
+    expect(payload.success).toBe(true);
+    expect(payload.dryRun).toBe(true);
+    expect('id' in payload).toBe(false);
+    expect(payload.message).toContain('CreatedBy');
+
+    const posts = stub.requestsTo(ADD_CONTACT_LOG_PATH, 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0].body).toEqual({
+      ClientId: STUB_FIXTURES.clientId,
+      ContactMethod: 'Email',
+      Text: 'Dry run only',
+      Test: true,
+    });
+
+    const readBack = await client.callTool({
+      name: 'getClientContactLogs',
+      arguments: { clientId: STUB_FIXTURES.clientId },
+    });
+    expect(resultJson(readBack).contactLogs.map((row: any) => row.text)).not.toContain('Dry run only');
+  });
+
+  itE2E('deleteContactLog refuses a log that is not on the given client, with no DELETE sent', async () => {
+    stub.resetLog();
+    const result = await client.callTool({
+      name: 'deleteContactLog',
+      arguments: {
+        clientId: STUB_FIXTURES.clientId,
+        contactLogId: CONTACT_LOG_FIXTURES.otherClientLogId,
+      },
+    });
+    expect(result.isError).toBeFalsy();
+    const payload = resultJson(result);
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain('not on client');
+    expect(stub.requestsTo(CONTACT_LOGS_PATH, 'GET').length).toBeGreaterThan(0);
+    expect(stub.requestsTo(DELETE_CONTACT_LOG_PATH, 'DELETE')).toHaveLength(0);
+  });
+
+  itE2E('deleteContactLog deletes a log found on the client, and a re-read no longer lists it', async () => {
+    stub.resetLog();
+    const targetId = CONTACT_LOG_FIXTURES.ids[2];
+    const result = await client.callTool({
+      name: 'deleteContactLog',
+      arguments: { clientId: STUB_FIXTURES.clientId, contactLogId: targetId },
+    });
+    expect(result.isError).toBeFalsy();
+    expect(resultJson(result)).toEqual({
+      success: true,
+      deleted: true,
+      contactLogId: targetId,
+      message: `Deleted contact log ${targetId} for client ${STUB_FIXTURES.clientId}`,
+    });
+
+    const deletes = stub.requestsTo(DELETE_CONTACT_LOG_PATH, 'DELETE');
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0].query.ClientId).toBe(STUB_FIXTURES.clientId);
+    expect(deletes[0].query.ContactLogId).toBe(String(targetId));
+
+    const readBack = await client.callTool({
+      name: 'getClientContactLogs',
+      arguments: { clientId: STUB_FIXTURES.clientId },
+    });
+    expect(resultJson(readBack).contactLogs.map((row: any) => row.id)).not.toContain(targetId);
+  });
 });
 
 describe('domain — orders (read and write)', () => {
@@ -1602,6 +1840,33 @@ describe('domain — appointments (read and write)', () => {
     });
   });
 
+  itE2E('B152: addAppointment reports success and asks for a lookup when Mindbody sends no appointment details', async () => {
+    stub.resetLog();
+    stub.setFault('POST', '/public/v6/appointment/addappointment', { status: 200, body: {} });
+    try {
+      const result = await client.callTool({
+        name: 'addAppointment',
+        arguments: {
+          clientId: STUB_FIXTURES.clientId,
+          staffId: 42,
+          locationId: 1,
+          sessionTypeId: 9,
+          startDateTime: '2026-03-06T09:00:00',
+        },
+      });
+      expect(resultJson(result)).toEqual({
+        success: true,
+        message:
+          'Mindbody accepted the booking request but sent no appointment details. ' +
+          'Do not repeat the booking yet: that could book the client twice. ' +
+          'First look the appointment up with getStaffAppointments, using the clientId and the booking date as startDate and endDate.',
+      });
+      expect(stub.requestsTo('/public/v6/appointment/addappointment', 'POST')).toHaveLength(1);
+    } finally {
+      stub.clearFaults();
+    }
+  });
+
   itE2E('addAppointment sends Test and returns no appointment on a dry run', async () => {
     stub.resetLog();
 
@@ -1664,6 +1929,33 @@ describe('domain — appointments (read and write)', () => {
       StartDateTime: '2026-03-07T14:00:00',
       Notes: 'Moved to afternoon',
     });
+  });
+
+  itE2E('B152: updateAppointment reports success and asks for a lookup when Mindbody sends no appointment details', async () => {
+    stub.resetLog();
+    stub.setFault('POST', UPDATE_APPOINTMENT_PATH, { status: 200, body: {} });
+    try {
+      const result = await client.callTool({
+        name: 'updateAppointment',
+        arguments: {
+          clientId: CANCELLATION_FIXTURES.clientId,
+          appointmentId: CANCELLATION_FIXTURES.futureBookedA,
+          notes: 'Moved to afternoon',
+        },
+      });
+      expect(resultJson(result)).toEqual({
+        success: true,
+        rejected: [],
+        message:
+          'Mindbody accepted the update request but sent no appointment details. ' +
+          'Do not repeat the update yet: it may already be applied. ' +
+          'First look the appointment up with getStaffAppointments, using the clientId, the appointmentId in appointmentIds, ' +
+          'and a startDate and endDate that cover its date before and after the update.',
+      });
+      expect(stub.requestsTo(UPDATE_APPOINTMENT_PATH, 'POST')).toHaveLength(1);
+    } finally {
+      stub.clearFaults();
+    }
   });
 
   itE2E("updateAppointment refuses another client's appointment and makes no write", async () => {
@@ -2739,6 +3031,8 @@ const WRITE_TOOL_CALLS: Record<string, Record<string, unknown>> = {
   cancelEnrollmentVisits: { clientId: STUB_FIXTURES.clientId, visitIds: [1] },
   setStylistTier: { staffId: 1, tier: 'senior' },
   setSessionTypeService: { sessionTypeId: 1, tier: 'senior', serviceId: 2 },
+  addContactLog: { clientId: STUB_FIXTURES.clientId, contactMethod: 'Email', test: true },
+  deleteContactLog: { clientId: STUB_FIXTURES.clientId, contactLogId: 1 },
 };
 
 function snapshotDir(dir: string): Record<string, string> {

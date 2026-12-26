@@ -209,7 +209,7 @@ async function startRecorder(
 const clientFor = (api: RecordingApi): MindbodyApiClient =>
   new MindbodyApiClient({ apiUrl: api.url, readOnly: false, retryDelayMs: 1 });
 
-const emptyBalances = { status: 200, body: { Clients: [], PaginationResponse: { TotalResults: 0 } } };
+const zeroBalance = { status: 200, body: { Clients: [{ Id: '1', AccountBalance: 0 }], PaginationResponse: { TotalResults: 1 } } };
 
 beforeEach(() => {
   envSnapshot = Object.fromEntries(MANAGED_ENV.map((key) => [key, process.env[key]]));
@@ -234,7 +234,7 @@ afterEach(async () => {
 describe('renewal before a request', () => {
   it('refreshes a token within the expiry margin, then sends the tool request with the new token', async () => {
     const idp = await startIdentityProvider();
-    const api = await startRecorder(() => emptyBalances);
+    const api = await startRecorder(() => zeroBalance);
     const tokens = new InMemoryTokenStore();
     tokens.set(CALLER, tokenFor({ expiresAt: new Date(clock + EXPIRY_MARGIN_MS - 1_000).toISOString() }));
     idp.respond(() => tokenAnswer(staffClaims({ marker: 'renewed' })));
@@ -301,7 +301,7 @@ describe('renewal after a 401', () => {
     tokens.set(CALLER, initial);
     idp.respond(() => tokenAnswer(staffClaims({ marker: 'renewed' })));
     const api = await startRecorder((request) =>
-      request.authorization === `Bearer ${initial.accessToken}` ? { status: 401, body: {} } : emptyBalances
+      request.authorization === `Bearer ${initial.accessToken}` ? { status: 401, body: {} } : zeroBalance
     );
 
     await runWithCaller(contextFor(tokens, renewalFor(idp, tokens)), () =>
@@ -336,7 +336,7 @@ describe('renewal after a 401', () => {
     tokens.set(CALLER, initial);
     idp.respond(() => ({ ...tokenAnswer(staffClaims({ marker: 'renewed' })), delayMs: 30 }));
     const api = await startRecorder((request) =>
-      request.authorization === `Bearer ${initial.accessToken}` ? { status: 401, body: {} } : emptyBalances
+      request.authorization === `Bearer ${initial.accessToken}` ? { status: 401, body: {} } : zeroBalance
     );
     const renewal = renewalFor(idp, tokens);
 
@@ -405,7 +405,7 @@ describe('rotated refresh tokens', () => {
     let storeDuringRequest: StoredMindbodyToken | undefined;
     const api = await startRecorder(() => {
       storeDuringRequest = tokens.get(CALLER);
-      return emptyBalances;
+      return zeroBalance;
     });
     const renewal = renewalFor(idp, tokens);
 
@@ -648,7 +648,7 @@ describe('shared mode', () => {
         return { status: 200, body: { TokenType: 'Bearer', AccessToken: 'shared-token', Expires: '2099-01-01T00:00:00Z' } };
       }
       balanceHits += 1;
-      return balanceHits === 1 ? { status: 401, body: {} } : emptyBalances;
+      return balanceHits === 1 ? { status: 401, body: {} } : zeroBalance;
     });
     const realPost = axios.post;
     const post = spyOn(axios, 'post').mockImplementation(((url: string, ...rest: unknown[]) => {

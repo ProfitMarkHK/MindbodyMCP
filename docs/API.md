@@ -11,8 +11,8 @@ Retrieves a teacher's class schedule for a specified date range.
 | Parameter | Type | Required | Description | Default |
 |-----------|------|----------|-------------|---------|
 | `teacherName` | string | Yes | Full name of the teacher | - |
-| `startDate` | string | No | Start date (YYYY-MM-DD) | Today |
-| `endDate` | string | No | End date (YYYY-MM-DD) | 7 days from start |
+| `startDate` | string | No | Start date (YYYY-MM-DD) | Only when omitted: `endDate` if given, else today at the site |
+| `endDate` | string | No | End date (YYYY-MM-DD) | Only when omitted: `startDate` if given, else 7 days after today at the site |
 
 #### Response
 
@@ -74,7 +74,7 @@ await getTeacherSchedule("Sarah Johnson", nextMonday, nextSunday);
 
 ### getStaffAppointments
 
-View appointments. Every parameter is optional. Dates default to today through seven days out, using the site's calendar date (see [Dates and Timezones](#dates-and-timezones)).
+View appointments. Every parameter is optional. With neither date, it covers today through seven days out, using the site's calendar date (see [Dates and Timezones](#dates-and-timezones)).
 
 #### Parameters
 
@@ -82,8 +82,8 @@ View appointments. Every parameter is optional. Dates default to today through s
 |-----------|------|----------|-------------|---------|
 | `staffIds` | number[] | No | Staff IDs to filter by | - |
 | `locationIds` | number[] | No | Location IDs to filter by | - |
-| `startDate` | string | No | Start date (YYYY-MM-DD) | Today |
-| `endDate` | string | No | End date (YYYY-MM-DD) | 7 days from today |
+| `startDate` | string | No | Start date (YYYY-MM-DD) | Only when omitted: `endDate` if given, else today |
+| `endDate` | string | No | End date (YYYY-MM-DD) | Only when omitted: `startDate` if given, else 7 days from today |
 | `appointmentIds` | number[] | No | Specific appointment IDs | - |
 | `clientId` | string | No | A single client ID (not a list) | - |
 
@@ -129,6 +129,10 @@ interface StaffAppointmentsResponse {
 | Error | Description | Solution |
 |-------|-------------|----------|
 | Mindbody error | Thrown by the API client and returned as an error result (`isError: true`) with Mindbody's message | Check the dates, IDs and credentials |
+
+### addAppointment
+
+Wraps `POST /appointment/addappointment` and returns `appointment` from the response's `Appointment`. If a 200 has no appointment details (`Appointment` is missing, `null`, or has no positive integer `Id`, as in `{}`), the booking may still be saved, so the tool returns `success: true` with no `appointment` and a message telling the caller to look the appointment up with `getStaffAppointments` before booking again. That reply has not been observed. A refused call returns `success: false` and the error text.
 
 ### updateAppointment
 
@@ -197,6 +201,8 @@ interface UpdateAppointmentResponse {
   dryRun?: true; // only on a successful test call; appointment is then absent
 }
 ```
+
+If a 200 has no appointment details (`Appointment` is missing, `null`, or has no positive integer `Id`, as in `{}`), the update may still be applied, so the tool returns `success: true` with no `appointment` and a message telling the caller to look the appointment up with `getStaffAppointments` before repeating the update. That reply has not been observed. A refused call returns `success: false` and the error text.
 
 #### Dry run
 
@@ -679,8 +685,8 @@ Treat `bookableitems` as narrowing the search space, never as a pre-flight that 
 | `sessionTypeIds` | number[] | **Yes in practice** | Session types to find availability for. The spec marks it optional; `-99` answers `SessionTypeIds is a required parameter.` (`MissingRequiredFields`) without it. On `-99`, 66 of 95 session types are `Type: "Appointment"`; the live tier filters to those, since the other types (e.g. `Type: "Enrollment"`) are not what an appointment booking needs. | - |
 | `locationIds` | number[] | No | Locations. Leave it out when discovering: filtering can narrow to nothing (`locationIds=98` → `0` rows for session type 23, while the same unfiltered query reports `TotalResults: 125`). | all |
 | `staffIds` | number[] | No | Restrict to specific staff | all |
-| `startDate` | string | No | Window start (`YYYY-MM-DD`) | today |
-| `endDate` | string | No | Window end (`YYYY-MM-DD`) | - |
+| `startDate` | string | No | Window start (`YYYY-MM-DD`) | Only when omitted: `endDate` if given, else today |
+| `endDate` | string | No | Window end (`YYYY-MM-DD`) | Only when omitted: `startDate` if given, else 7 days from today |
 | `limit`, `offset` | number | No | Pagination — see `PaginationResponse` (`TotalResults` counts beyond the returned page) | 100 |
 
 #### Use case summary
@@ -697,7 +703,7 @@ The cap is Mindbody's: the spec's `request.clientIDs` notes "maximum 20 clients 
 
 ### addClientArrival
 
-Wraps `POST /client/addarrival` with `ClientId` and `LocationId`. The spec's `AddArrivalResponse` has only `ArrivalAdded` and `ClientService`, no `Message`, so on success the tool returns `arrivalAdded` from the response and the fixed message "Client checked in successfully". A refused call returns `success: false`, `arrivalAdded: false` and the error text.
+Wraps `POST /client/addarrival` with `ClientId` and `LocationId`. The spec's `AddArrivalResponse` has only `ArrivalAdded` and `ClientService`, no `Message`, so on success the tool returns `arrivalAdded` from the response and the fixed message "Client checked in successfully". A 200 with `ArrivalAdded: false` returns `success: false`, `arrivalAdded: false` and "Mindbody added no arrival. The client was not checked in."; that reply has not been observed for a real call. A 200 whose `ArrivalAdded` is missing or not a boolean (`null`, or a string such as `"false"`) returns `success: false` with no `arrivalAdded` and a message saying the outcome is unknown and to check in Mindbody before retrying; that reply has not been observed either. A 5xx, a timeout, a request that got no response (including a refused connection), a 2xx whose body was cut off or is not valid JSON, and a 3xx also return `success: false` with no `arrivalAdded`: the message says the outcome is unknown and to check in Mindbody before retrying, followed by the error detail. The client marks these with `UnknownWriteOutcomeError` (`src/api/unknownWriteOutcomeError.ts`). A refused call (a 4xx), or an error before the request is sent, such as read-only mode, a failed sign-in or a request axios rejects without opening a connection (an unsupported protocol, an invalid option), returns `success: false`, `arrivalAdded: false` and the error text.
 
 ### updateClient
 
@@ -732,8 +738,8 @@ Reads `GET /client/clientschedule` with `ClientId`, `StartDate`, `EndDate` and `
 | Parameter | Type | Required | Description | Default |
 |-----------|------|----------|-------------|---------|
 | `clientId` | string | Yes | Client to look up | - |
-| `startDate` | string | No | Start date (YYYY-MM-DD), sent unchanged | Today at the site |
-| `endDate` | string | No | End date (YYYY-MM-DD), sent unchanged | 30 days after today at the site |
+| `startDate` | string | No | Start date (YYYY-MM-DD), sent unchanged | Only when omitted: `endDate` if given, else today at the site |
+| `endDate` | string | No | End date (YYYY-MM-DD), sent unchanged | Only when omitted: `startDate` if given, else 30 days after today at the site |
 
 #### `kind`
 
@@ -899,8 +905,8 @@ The endpoint's own defaults are `StartDate: now` and `EndDate: end of today`, so
 | Parameter | Type | Required | Description | Default |
 |-----------|------|----------|-------------|---------|
 | `clientId` | string | Yes | Client to read | - |
-| `startDate` | string | No | Site-local date (YYYY-MM-DD). Sent as `StartDate` `T00:00:00` | 365 days before today, site zone |
-| `endDate` | string | No | Site-local date (YYYY-MM-DD). Sent as `EndDate` `T23:59:59` | Today, site zone |
+| `startDate` | string or null | No | Site-local date (YYYY-MM-DD). Sent as `StartDate` `T00:00:00`; a timestamp keeps its own time. Its date part must be a valid calendar date, not after the day of `endDate`, or the call is refused before any request. On one day, two offset-free `YYYY-MM-DDTHH:MM:SS` timestamps (fraction optional) must also be in time order; any other pair on one day is sent unchanged. Without `endDate` it must be in the years 1900 to 2100, and a `T24` time on today or a later day is refused. The time part is not validated and an offset is not interpreted. `null` counts as omitted; an empty string is refused | 365 days before `endDate`; without `endDate`, 365 days before today, site zone |
+| `endDate` | string or null | No | Site-local date (YYYY-MM-DD). Sent as `EndDate` `T23:59:59`; a timestamp keeps its own time, so one at noon stops at noon. Its date part must be a valid calendar date, or the call is refused before any request; without `startDate`, that date part is used to count back, and both it and the start it gives must be in the years 1900 to 2100. The time part is not validated and an offset is not interpreted. `null` counts as omitted; an empty string is refused | Today, site zone, or the day of `startDate` when that is later. When `startDate` is a timestamp on that last day, `EndDate` is the following midnight, because the spec describes the end as exclusive |
 | `saleId` | number | No | Sent as `SaleId`: only the record for that sale | - |
 
 #### Response
@@ -1214,6 +1220,7 @@ Mindbody takes and returns every date and time as the site's local time with no 
   - The record has a usable `TimeZone` and the override names a different zone: the write is refused (`... disagrees with the site record's TimeZone ...`). Read tools ignore the override and use the record's zone.
 - **No site configured.** If `MINDBODY_SITE_ID` is unset or blank, no `SiteId` header is sent (never the string `undefined`) and Mindbody applies the key's default; a multi-site key is then refused as above.
 - **Default date ranges** are the site's calendar date, not the host machine's. For example, `getStaffAppointments` defaults to the site's today through seven days out.
+- **One date only.** A read tool given only one of `startDate` and `endDate` covers that one day; its default window applies only when neither is given. There are two exceptions. In `getClientEnrollments` the missing side keeps its own default. In `getClientPurchases` a lone `startDate` runs through today, or through its own day when that is later, and a lone `endDate` starts 365 days before it.
 - **Cancellation guard.** `cancelAppointments` compares each start time with now in the site zone. If the zone cannot be resolved, it refuses to write. The same comparison bounds `lateCancel` by `MINDBODY_LATE_CANCEL_WINDOW_HOURS`.
 - **Read tools.** If the zone cannot be resolved, read tools with a default date range fall back to UTC and print one warning to stderr per process.
 - **DST.** An ambiguous wall time (fall back; e.g. 01:30 in Los Angeles on the night the clocks go back) resolves to the earlier instant. A nonexistent wall time (spring forward; e.g. 02:30) moves forward by the gap, to 03:30.
@@ -1240,7 +1247,7 @@ A POST (`checkoutshoppingcart`, `updateappointment`, `addclienttoclass`, ...) th
 ... The POST /sale/checkoutshoppingcart was NOT retried: the server may already have applied it, and Mindbody's public API v6 documents no idempotency key that would make a replay safe. Reconcile before retrying: read the record back (appointments, visits, sales, client) and repeat the write only if it did not land.
 ```
 
-A 4xx on a POST is a definitive answer and is reported unchanged. The one replay a POST still gets is after a 401: the token is refreshed and the request is sent once more, which is safe because a 401 means nothing was applied. Covered by `tests/api-client-retry.test.ts`.
+A 2xx whose body is cut off before it can be read is treated the same way, and so is a 3xx: redirects are followed for a GET but never for a POST, because following one would send the write again or replace its answer with the target's. A 4xx on a POST is a definitive answer and is reported unchanged, unless its body stalls until the timeout, which counts as a lost response. An error raised before the request is sent, such as an unsupported protocol or an invalid axios option, is also a definite failure (`src/api/writeOutcome.ts`). The one replay a POST still gets is after a 401: the token is refreshed and the request is sent once more, which is safe because a 401 means nothing was applied. Covered by `tests/api-client-retry.test.ts` and `tests/clientArrivalOutcome.test.ts`.
 
 ### Unreadable 2xx replies are errors
 

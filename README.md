@@ -158,7 +158,10 @@ The server provides the tools below, grouped by category:
 - `getClientAccountBalances` - View account balances
 - `getClientContracts` - View contracts
 - `getClientFormulaNotes` - Read a client's formula notes, by client and/or appointment (read-only)
-- `getClientPurchases` - A client's purchase history with prices (read-only): price, amount paid, discount, tax, account-payment flag, and the sale's items and payments. Default window: the last 365 days through today in the site timezone; `saleId` reads one sale back. Sale times are site-local; do not convert them
+- `getClientContactLogs` - Read a client's contact logs (read-only), every page fetched, each row with `createdBy` (staff ID and name)
+- `addContactLog` - Add one contact log to a client (`contactMethod`, `text`, `isComplete`); `test: true` is a dry run (result has `dryRun: true` and no `id`; Mindbody does not fill `CreatedBy` on a dry run)
+- `deleteContactLog` - Delete one contact log by ID for one client; the log must be found on that client first, otherwise the call is refused and no DELETE is sent
+- `getClientPurchases` - A client's purchase history with prices (read-only): price, amount paid, discount, tax, account-payment flag, and the sale's items and payments. Default window: the last 365 days through today in the site timezone; a lone `endDate` starts 365 days before it, and a lone `startDate` runs through today or its own day if later; `saleId` reads one sale back. Sale times are site-local; do not convert them
 - `getClientCompleteInfo` - A client's whole wallet in one call: account balance, services, contracts, memberships and arrivals. Optional sandbox-verified parameters: `requiredClientData` (subset of collections), `showActiveOnly` (services that can pay now), `startDate` (include expired purchase history)
 
 ### 💰 Sales & Commerce
@@ -344,7 +347,7 @@ bun run src/index.ts --transport sse --port 8080
 
 #### Docker Deployment
 
-Building the image is supported; running it with real credentials is not. `docker run -e` and Compose `environment:` store resolved values in the container configuration (`docker inspect`), even when `op run` supplies them. Use [Railway](docs/RAILWAY.md) or [Kubernetes](docs/SSE_DEPLOYMENT.md#3-kubernetes-deployment), which keep values in platform secret stores.
+Building the image is supported; running it with real credentials is not. `docker run -e` and Compose `environment:` store resolved values in the container configuration (`docker inspect`), even when `op run` supplies them. The image also refuses to start with SSE. To host it, use [Railway](docs/RAILWAY.md), which keeps values in a platform secret store and serves Streamable HTTP at `/mcp`, not SSE.
 
 #### Production Configuration
 
@@ -392,19 +395,12 @@ Deploying to Railway — including the cost model, the Access setup and the part
 # Run all tests
 bun run test
 
-# Test SSE connection (token resolved from 1Password refs, never typed)
-# Add MCP_AUTH_TOKEN=op://<vault>/<item>/<field> to .env.op-refs first
-op run --env-file .env.op-refs -- bun run test:sse
-
 # Test specific tool (add --env-file .env.op-refs if the references are in a file)
 op run -- bun run test:tool
 
 # Read-only sandbox smoke: credentials, staff token and representative tools;
 # writes no Mindbody records and no credential file
 op run --env-file .env.op-refs -- ./scripts/beta-smoke.sh --client-id 12345
-
-# Run benchmarks
-bun run benchmark
 
 # Type checking
 bun run typecheck

@@ -230,6 +230,14 @@ complete and unassigned, read back by ID and deleted (HTTP 200; a re-read no lon
 | Source user, `/usertoken/issue` (the owner login) | `Id` 0, no `CreatedBy` | staff 2, the owner |
 | Test staff login, OAuth (`MindbodyAccountStaff`) | `Id` 0, no `CreatedBy` | staff 100000018, the test login |
 
+On 2026-12-26, the MCP server on sandbox `-99` used the shared source login for #188.
+`/usertoken/issue` returned `User.Id` 100000348. A dry run returned no log ID.
+The first deletion took effect but the client rejected the empty response. A fresh read confirmed
+the log was gone. After accepting the documented empty HTTP 200 for this endpoint, a new
+`addContactLog` followed by `getClientContactLogs` returned the unique test text and
+`CreatedBy.Id` 100000348. `deleteContactLog` reported success and a final read confirmed
+the log was gone. This verifies shared credentials through MCP. Staff OAuth was unavailable.
+
 The dry run never fills `CreatedBy`, so the test needs a real add. The add response gives the
 creator's staff ID with empty names; the read-back gives the names. **Mindbody credits a write made
 with a staff OAuth token to the signed-in staff member**, which is the condition the beta deployment model names for

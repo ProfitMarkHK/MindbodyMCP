@@ -1,4 +1,5 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
+import { UnknownWriteOutcomeError } from '../api/unknownWriteOutcomeError.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { errorMessage } from '../utils/errors.js';
 import { resolveReadTimeZone, siteLocalToEpochMs, withDefaultDates } from '../utils/siteTime.js';
@@ -7,6 +8,13 @@ import { locationNames, staffNames } from './lookups.js';
 
 const DEFAULT_VISIT_LOOKBACK_DAYS = -30;
 const FIXED_ARRIVAL_SUCCESS_MESSAGE = 'Client checked in successfully';
+const NO_ARRIVAL_ADDED_MESSAGE = 'Mindbody added no arrival. The client was not checked in.';
+const ARRIVAL_OUTCOME_UNKNOWN_MESSAGE =
+  'Mindbody did not say whether the arrival was added, so the outcome is unknown. ' +
+  'Check in Mindbody whether the client was checked in before retrying.';
+const ARRIVAL_REQUEST_LOST_MESSAGE =
+  'The request failed after it may have reached Mindbody, so the outcome is unknown. ' +
+  'Check in Mindbody whether the client was checked in before retrying.';
 
 export function nameFor(index: Map<number, string>, id: unknown): string | undefined {
   return typeof id === 'number' && Number.isFinite(id) ? index.get(id) : undefined;
@@ -132,7 +140,7 @@ export async function addClientArrivalTool(
   client: IMindbodyClient = mindbodyClient
 ): Promise<{
   success: boolean;
-  arrivalAdded: boolean;
+  arrivalAdded?: boolean;
   message: string;
 }> {
   try {
@@ -141,12 +149,23 @@ export async function addClientArrivalTool(
       LocationId: locationId,
     });
 
+    const arrivalAdded = response?.ArrivalAdded;
+    if (typeof arrivalAdded !== 'boolean') {
+      return { success: false, message: ARRIVAL_OUTCOME_UNKNOWN_MESSAGE };
+    }
+    if (!arrivalAdded) {
+      return { success: false, arrivalAdded: false, message: NO_ARRIVAL_ADDED_MESSAGE };
+    }
+
     return {
       success: true,
-      arrivalAdded: response.ArrivalAdded,
+      arrivalAdded,
       message: FIXED_ARRIVAL_SUCCESS_MESSAGE,
     };
   } catch (error: unknown) {
+    if (error instanceof UnknownWriteOutcomeError) {
+      return { success: false, message: `${ARRIVAL_REQUEST_LOST_MESSAGE} Details: ${error.message}` };
+    }
     return {
       success: false,
       arrivalAdded: false,
