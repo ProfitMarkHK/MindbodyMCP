@@ -13,11 +13,11 @@ The Mindbody MCP Server supports two transport mechanisms:
 The SSE transport runs every tool with the server's own Mindbody credentials, so it authenticates inbound clients with a shared bearer token, `MCP_AUTH_TOKEN`.
 
 - Every request except `GET /health` and CORS preflight (`OPTIONS`) must send `Authorization: Bearer <MCP_AUTH_TOKEN>`. Anything else gets `401` with `WWW-Authenticate: Bearer`, before a session is created and before the DNS-rebinding check.
-- **Required off loopback.** If the server binds to anything other than `127.0.0.1`, `::1` or `localhost`, and `MCP_AUTH_TOKEN` is unset or empty, it exits non-zero before listening. There is no opt-out. For an open endpoint, bind to loopback behind your own proxy.
-- On loopback, an unset token is allowed for local development, and the server prints one warning.
+- **Required off loopback.** If the server binds to anything other than `127.0.0.1`, `::1` or `localhost`, and `MCP_AUTH_TOKEN` is unset or empty, it exits non-zero before listening. There is no opt-out.
+- On loopback, an unset token is allowed for local development only, and the server prints one warning. Do not forward remote traffic to a server started that way: a proxy in front of it would expose every tool with no authentication.
 - The token is compared in constant time and never logged or returned.
 
-Generate a token and keep it in the environment file or secret store, never in a unit file or the repository:
+Generate a token and store it in a 1Password item, never in a file. Launch with an `op://` reference to it ([Local SSE with a client token](#local-sse-with-a-client-token)):
 
 ```bash
 openssl rand -hex 32
@@ -48,9 +48,23 @@ MCP_TRANSPORT=sse MCP_PORT=3000 bun run start
 bun run src/index.ts --transport sse --host 127.0.0.1
 ```
 
+### Local SSE with a client token
+
+To run SSE on your own machine with a client token, start it yourself through the 1Password CLI. `op run` resolves the references at launch, so no value is written to a file. This is an interactive, local launch, not a hosting procedure: the repository has no supported way to start SSE unattended, at boot or after a crash.
+
+1. Create the gitignored references file `.env.op-refs` with the four `MINDBODY_*` references ([SETUP.md, Step 3](SETUP.md#step-3-configure-credentials)).
+2. Add a reference to the client token: `MCP_AUTH_TOKEN=op://<vault>/<item>/<field>`.
+3. From the repository root, start the server on loopback and keep the terminal open:
+
+```bash
+op run --env-file .env.op-refs -- bun run src/index.ts --transport sse --host 127.0.0.1 --port 3000
+```
+
+The server connects to the site the references name and is read-only unless you [opt in to writes](CONFIGURATION.md).
+
 ### Docker Deployment: not supported with real credentials
 
-Building the image is fine; the container runs `bun src/index.ts` directly (Bun executes the TypeScript source; there is no build step). Running it yourself with real credentials is **not supported**: `docker run -e`, `--env-file`, and Compose `environment:` all store the resolved values in the container configuration, visible in `docker inspect` even when `op run` supplied them. Use [Railway](RAILWAY.md) or Kubernetes (below), which keep values in platform secret stores.
+Building the image is fine; the container runs `bun src/index.ts` directly (Bun executes the TypeScript source; there is no build step). Running it yourself with real credentials is **not supported**: `docker run -e`, `--env-file`, and Compose `environment:` all store the resolved values in the container configuration, visible in `docker inspect` even when `op run` supplied them. The image also refuses to start with SSE: it is built for Streamable HTTP. To host it, use [Railway](RAILWAY.md), which keeps values in a platform secret store and serves Streamable HTTP at `/mcp`, not SSE.
 
 ## Configuration Options
 
@@ -94,10 +108,16 @@ Put a space between a flag and its value. The server refuses to start on `--flag
 This repository has no systemd setup that supplies credentials without writing
 them to a plain-text file, and that is not allowed (see
 [SECRETS.md](SECRETS.md)). Do not deploy with
-`deploy/mindbody-mcp-sse.service`. Use a platform with built-in secrets
-management, such as [Railway](RAILWAY.md) or Kubernetes (below).
+`deploy/mindbody-mcp-sse.service`. For an unattended deployment use
+[Railway](RAILWAY.md), which has built-in secrets management. It serves
+Streamable HTTP at `/mcp`, not SSE, so the rest of this guide does not apply to it.
 
 ### 2. Nginx Reverse Proxy
+
+To host the server, use [Railway](RAILWAY.md) (Streamable HTTP at `/mcp`). This repository has no supported way to run an SSE backend unattended with real credentials, and `deploy/nginx.conf` does not provide one: it only forwards to an SSE backend that is already listening on `127.0.0.1:3000`, and requests fail while no backend is available. The backend behind it must:
+
+- have `MCP_AUTH_TOKEN` set. On loopback the server starts without a token and only prints a warning, and nginx would then expose it with no authentication.
+- have `MCP_ALLOWED_HOSTS` set to the `server_name` in the nginx configuration, or every proxied SSE request gets `403`.
 
 ```bash
 # Copy nginx configuration
@@ -113,51 +133,6 @@ sudo nginx -t
 # Reload nginx
 sudo systemctl reload nginx
 ```
-
-### 3. Kubernetes Deployment
-
-A Kubernetes Secret is the platform's built-in secrets management. It is encrypted at rest only if the cluster is configured for that, so turn encryption at rest on first. The manifest applies only the namespace, ConfigMap and Deployment; the Secret is applied separately so re-applying the manifest cannot overwrite live values.
-
-```bash
-# Create namespace, ConfigMap and Deployment
-kubectl apply -f deploy/k8s-deployment.yaml
-
-# Fill the Secret from 1Password. The heredoc holds only op:// references, so
-# shell history and any temporary heredoc file hold no values; op inject puts
-# resolved values only into the pipe. Literal block scalars preserve quotes,
-# backslashes and spaces. Run this signed in to 1Password (or with the SAT set).
-op inject <<'EOF' | kubectl apply --server-side -f -
-apiVersion: v1
-kind: Secret
-metadata:
-  name: mindbody-mcp-secrets
-  namespace: mindbody-mcp
-type: Opaque
-stringData:
-  MINDBODY_API_KEY: |-
-    {{ op://<vault>/<item>/<api-key-field> }}
-  MINDBODY_SITE_ID: |-
-    {{ op://<vault>/<item>/<site-id-field> }}
-  MINDBODY_SOURCE_NAME: |-
-    {{ op://<vault>/<item>/<source-name-field> }}
-  MINDBODY_SOURCE_PASSWORD: |-
-    {{ op://<vault>/<item>/<source-password-field> }}
-  MCP_AUTH_TOKEN: |-
-    {{ op://<vault>/<item>/<auth-token-field> }}
-EOF
-
-# Check deployment
-kubectl get pods -n mindbody-mcp
-kubectl get svc -n mindbody-mcp
-kubectl get ingress -n mindbody-mcp
-
-# View logs
-kubectl logs -f deployment/mindbody-mcp-sse -n mindbody-mcp
-```
-
-### 4. Docker Compose: not supported with real credentials
-
-`docker-compose.yml` is a non-secret template; its credential interpolations have been removed. Compose writes every resolved environment value into the container configuration (`docker inspect`), so passing real `MINDBODY_*` or `MCP_AUTH_TOKEN` values through the shell, `--env-file` or `op run` is not supported. Use [Railway](RAILWAY.md) or Kubernetes (above) for hosted deployments.
 
 ## SSE Endpoints
 
@@ -180,7 +155,7 @@ Each `GET /sse` gets its own MCP server instance and a fresh `sessionId`. The se
 | `Host` (or a configured `Origin`) not on the allowlist | `403`; the message is not dispatched |
 | No or wrong bearer token | `401` |
 
-Sessions live in one process's memory, so behind a load balancer with several replicas (for example the Kubernetes Deployment), every request for a session must reach the replica that opened its stream: use sticky sessions, or run one replica.
+Sessions live in one process's memory, so behind a load balancer with several replicas, every request for a session must reach the replica that opened its stream: use sticky sessions, or run one replica.
 
 ## Client Connection
 
@@ -317,13 +292,7 @@ done
 
 ### Logging
 
-```bash
-# View Docker logs
-docker logs -f mindbody-mcp-sse
-
-# View Kubernetes logs
-kubectl logs -f deployment/mindbody-mcp-sse -n mindbody-mcp
-```
+The server logs to stderr, in the terminal that started it.
 
 ### Metrics
 
@@ -334,14 +303,14 @@ The server has no metrics endpoint. Monitor `/health` and the logs.
 ### Common Issues
 
 1. **Connection refused**:
-   - Check if server is running: `kubectl get pods -n mindbody-mcp` (Docker with real credentials is unsupported; see above)
+   - Check if server is running: `curl http://127.0.0.1:3000/health` on the server itself (`https://` if it serves TLS)
    - Verify port is not blocked: `sudo netstat -tlnp | grep 3000`
    - Check firewall rules: `sudo ufw status`
 
 2. **CORS errors**:
    - Set `MCP_CORS_ORIGIN` to the client's origin (one origin or `*`)
    - A `403 Invalid Host header` means `MCP_ALLOWED_HOSTS` lacks the Host the client sends; `403 Invalid Origin header` means `MCP_ALLOWED_ORIGINS` lacks its Origin
-   - Add no `Access-Control-*` header in nginx and no CORS annotation on the Kubernetes ingress: the server sends them all and answers `OPTIONS`, and a proxy-added header either doubles `Access-Control-Allow-Origin` (which a browser rejects) or overrides the app's origin with `*`
+   - Add no `Access-Control-*` header in nginx: the server sends them all and answers `OPTIONS`, and a proxy-added header either doubles `Access-Control-Allow-Origin` (which a browser rejects) or overrides the app's origin with `*`
    - A browser "CORS error" on a `502`, `503` or `504` usually means the server is down or the proxy rate limit was hit: responses the proxy generates itself carry no CORS header
 
 3. **SSL certificate errors**, or the server exits with "Refusing to start the SSE transport without TLS":
@@ -381,17 +350,9 @@ sudo sysctl -w net.core.somaxconn=1024
 sudo sysctl -w net.ipv4.tcp_tw_reuse=1
 ```
 
-### Horizontal Scaling
-
-```yaml
-# Kubernetes HPA will auto-scale based on CPU/memory
-kubectl autoscale deployment mindbody-mcp-sse \
-  --min=2 --max=10 --cpu-percent=70
-```
-
 ### Load Balancing
 
-The nginx configuration includes upstream load balancing with health checks and automatic failover.
+The nginx configuration defines an upstream with a second, backup server on `127.0.0.1:3001`. Nginx stops sending to a server after repeated failed requests; it does not probe health, and this guide starts nothing on port 3001.
 
 ## Backup and Recovery
 
@@ -400,17 +361,13 @@ The nginx configuration includes upstream load balancing with health checks and 
 ```bash
 # Back up configuration that contains no values
 tar -czf mcp-config-backup.tar.gz deploy/
-
-# Back up Kubernetes configs (get secrets from the platform's secret store)
-kubectl get all -n mindbody-mcp -o yaml > k8s-backup.yaml
 ```
 
 ### Disaster Recovery
 
 1. Keep configuration and gitignored `op://` reference files in version control or a safe backup; never back up plain-text credential values
-2. Use Kubernetes ConfigMaps/Secrets for configuration
-3. Rotate credentials from their 1Password items with the seed tool
-4. Document all customizations and deployments
+2. Rotate credentials from their 1Password items with the seed tool
+3. Document all customizations and deployments
 
 ## Support
 
