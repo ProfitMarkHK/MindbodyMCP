@@ -153,7 +153,6 @@ Ownership, status and timing are verified before anything is written, and none o
 | `resourceIds` | number[] | No | Resource IDs | - |
 | `notes` | string | No | Notes | - |
 | `execute` | string | No | One of `confirm`, `unconfirm`, `arrive`, `unarrive`, `complete`. `cancel` and `latecancel` are refused client-side with no API call. `complete` additionally requires the appointment to have started. | - |
-| `executePayment` | boolean | No | Deprecated and ignored: not part of the Mindbody API | - |
 | `sendEmail` | boolean | No | Send email | - |
 | `applyPayment` | boolean | No | Apply a current applicable client service from that client's account. Refused alongside a reschedule, and on a `Completed` or `NoShow` appointment. | - |
 | `test` | boolean | No | Dry run, sent as `Test`. Every guard still runs. Mindbody validates the update and saves nothing; the result has `dryRun: true` and no `appointment`. See "Dry run". A non-boolean is refused before any request. | `false` (`Test` omitted) |

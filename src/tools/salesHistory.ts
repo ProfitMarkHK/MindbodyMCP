@@ -2,7 +2,6 @@ import { DEFAULT_PAGE_SIZE, LONG_READ_PAGES_AHEAD, fetchAllPages, mindbodyClient
 import { classCache, SimpleCache } from '../cache/index.js';
 import { Sale } from '../types/mindbody.js';
 import { explicitDateRange } from '../utils/dates.js';
-import { getStaffNames, nameFor } from '../utils/referenceData.js';
 import { resolveReadTimeZone, saleStampConverter, siteDateString } from '../utils/siteTime.js';
 
 export interface GetSalesOptions {
@@ -118,7 +117,7 @@ function summarise(
     for (const staffId of staffFor(sale)) {
       const row = byStaff.get(staffId) ?? {
         staffId,
-        staffName: nameFor(names, staffId),
+        staffName: names.get(staffId) ?? String(staffId),
         saleCount: 0,
         productItemCount: 0,
         productTotal: 0,
@@ -211,6 +210,31 @@ function appointmentStaffFor(sale: MappedSale, staffDays: Map<string, Set<number
   return [...(staffDays.get(clientDayKey(sale.clientId, sale.saleDateTime)) ?? [])];
 }
 
+interface StaffNameRow {
+  Id?: number;
+  Name?: string;
+  DisplayName?: string;
+  FirstName?: string;
+  LastName?: string;
+}
+
+async function salesStaffNames(client: IMindbodyClient, cache: SimpleCache): Promise<ReadonlyMap<number, string>> {
+  const cached = cache.get<ReadonlyMap<number, string>>('sales-staff-names');
+  if (cached) return cached;
+  const names = new Map<number, string>();
+  try {
+    const { items } = await fetchAllPages<StaffNameRow>(client, '/staff/staff', {}, 'StaffMembers');
+    for (const row of items) {
+      const name = row.Name || row.DisplayName || [row.FirstName, row.LastName].filter(Boolean).join(' ').trim();
+      if (name) names.set(Number(row.Id), name);
+    }
+  } catch {
+    return names;
+  }
+  cache.set('sales-staff-names', names, 60);
+  return names;
+}
+
 export async function getSalesTool(
   options: GetSalesOptions = {},
   client: IMindbodyClient = mindbodyClient,
@@ -231,7 +255,7 @@ export async function getSalesTool(
   const saleTime = await saleStampConverter(rows.map((s) => s.SaleDateTime), client, cache);
   const sales = mappedSales(rows, saleTime, options);
 
-  const names = await getStaffNames({ client, cache });
+  const names = await salesStaffNames(client, cache);
   const bySalesRep = summarise(
     sales,
     (s) => (s.salesRepId === undefined || s.salesRepId === null ? [] : [s.salesRepId]),

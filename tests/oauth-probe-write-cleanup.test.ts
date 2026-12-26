@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
-import { loadConfig, NOTE_PREFIX, runContactLogTest, runNoteTest, type Http } from '../scripts/oauth-probe.ts';
+import { loadConfig, NOTE_PREFIX, runContactLogTest, type Http } from '../scripts/oauth-probe.ts';
 import { STUB_FIXTURES } from './support/mindbody-stub.ts';
 
 const CFG = loadConfig({ MB_OAUTH_CLIENT_ID: 'client-123', MINDBODY_API_KEY: STUB_FIXTURES.apiKey });
@@ -21,7 +21,7 @@ function mindbodyThatDrops(dropped: Step[]) {
     if (step === 'delete') deleteSent = true;
     if (dropped.includes(step)) throw new Error('ECONNRESET');
     const rows = step === 'read-back' ? [{ Id: RECORD_ID }] : [];
-    return json({ FormulaNotes: rows, ContactLogs: rows });
+    return json({ ContactLogs: rows });
   };
   return { http, sent };
 }
@@ -42,49 +42,37 @@ afterEach(() => {
   while (spies.length) spies.pop()!.mockRestore();
 });
 
-const PROBES = [
-  {
-    record: 'note',
-    deletePath: 'DELETE /client/clientformulanote',
-    run: (http: Http) => runNoteTest(CFG, STUB_FIXTURES.accessToken, '42', 'test', undefined, undefined, http),
-  },
-  {
-    record: 'contact log',
-    deletePath: 'DELETE /client/deletecontactlog',
-    run: (http: Http) => runContactLogTest(CFG, STUB_FIXTURES.accessToken, '42', 'test', undefined, true, undefined, http),
-  },
-];
+const DELETE_CONTACT_LOG = 'DELETE /client/deletecontactlog';
+const run = (http: Http) => runContactLogTest(CFG, STUB_FIXTURES.accessToken, '42', 'test', undefined, true, undefined, http);
 
-for (const { record, deletePath, run } of PROBES) {
-  describe(`oauth-probe clean-up of its own ${record}`, () => {
-    it('deletes the record and exits 0 when every request is answered', async () => {
-      capture();
-      const { http, sent } = mindbodyThatDrops([]);
-      expect(await run(http)).toBe(0);
-      expect(sent.filter((call) => call === deletePath)).toHaveLength(1);
-      expect(output.join('\n')).toContain(`Deleted ${record} ${RECORD_ID} (HTTP 200)`);
-    });
-
-    it('still deletes the record when the read-back request fails, and exits 1', async () => {
-      capture();
-      const { http, sent } = mindbodyThatDrops(['read-back']);
-      expect(await run(http)).toBe(1);
-      expect(sent.filter((call) => call === deletePath)).toHaveLength(1);
-      const text = output.join('\n');
-      expect(text).toContain(`Read-back did not find ${record} ${RECORD_ID}: request failed: ECONNRESET`);
-      expect(text).toContain(`Deleted ${record} ${RECORD_ID} (HTTP 200)`);
-    });
-
-    for (const step of ['delete', 're-read'] satisfies Step[]) {
-      it(`says how to remove the record by hand when the ${step} request fails, and sends one DELETE only`, async () => {
-        capture();
-        const { http, sent } = mindbodyThatDrops([step]);
-        expect(await run(http)).toBe(1);
-        expect(sent.filter((call) => call === deletePath)).toHaveLength(1);
-        const text = output.join('\n');
-        expect(text).toContain(`DELETE NOT CONFIRMED for ${record} ${RECORD_ID}`);
-        expect(text).toContain(`Remove it in the web app; its text starts "${NOTE_PREFIX}"`);
-      });
-    }
+describe('oauth-probe clean-up of its own contact log', () => {
+  it('deletes the record and exits 0 when every request is answered', async () => {
+    capture();
+    const { http, sent } = mindbodyThatDrops([]);
+    expect(await run(http)).toBe(0);
+    expect(sent.filter((call) => call === DELETE_CONTACT_LOG)).toHaveLength(1);
+    expect(output.join('\n')).toContain(`Deleted contact log ${RECORD_ID} (HTTP 200)`);
   });
-}
+
+  it('still deletes the record when the read-back request fails, and exits 1', async () => {
+    capture();
+    const { http, sent } = mindbodyThatDrops(['read-back']);
+    expect(await run(http)).toBe(1);
+    expect(sent.filter((call) => call === DELETE_CONTACT_LOG)).toHaveLength(1);
+    const text = output.join('\n');
+    expect(text).toContain(`Read-back did not find contact log ${RECORD_ID}: request failed: ECONNRESET`);
+    expect(text).toContain(`Deleted contact log ${RECORD_ID} (HTTP 200)`);
+  });
+
+  for (const step of ['delete', 're-read'] satisfies Step[]) {
+    it(`says how to remove the record by hand when the ${step} request fails, and sends one DELETE only`, async () => {
+      capture();
+      const { http, sent } = mindbodyThatDrops([step]);
+      expect(await run(http)).toBe(1);
+      expect(sent.filter((call) => call === DELETE_CONTACT_LOG)).toHaveLength(1);
+      const text = output.join('\n');
+      expect(text).toContain(`DELETE NOT CONFIRMED for contact log ${RECORD_ID}`);
+      expect(text).toContain(`Remove it in the web app; its text starts "${NOTE_PREFIX}"`);
+    });
+  }
+});

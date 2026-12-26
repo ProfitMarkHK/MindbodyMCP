@@ -660,10 +660,10 @@ describe("cancelAppointmentsTool — execution", () => {
 describe("updateAppointmentTool — request-shape guards make no calls at all", () => {
   it("requires a non-empty clientId and a positive integer appointmentId", async () => {
     const client = new RecordingClient([row(1)]);
-    expect((await updateAppointmentTool("  ", 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache)).rejected)
+    expect((await updateAppointmentTool("  ", 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache)).rejected)
       .toEqual([{ id: -1, reason: "clientId must be a non-empty string" }]);
     for (const bad of [0, -3, 2.5, "5", null, undefined]) {
-      const result = await updateAppointmentTool(CLIENT, bad as any, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+      const result = await updateAppointmentTool(CLIENT, bad as any, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
       expect(result.success).toBe(false);
       expect(result.rejected[0].id).toBe(-1);
       expect(result.rejected[0].reason).toContain("not a positive integer");
@@ -674,7 +674,7 @@ describe("updateAppointmentTool — request-shape guards make no calls at all", 
   for (const value of ["cancel", "latecancel", "CANCEL", "explode"]) {
     it(`refuses execute ${value} and makes no call`, async () => {
       const client = new RecordingClient([row(1)]);
-      const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, value as any, undefined, undefined, client, client.cache);
+      const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, value as any, undefined, undefined, client, client.cache);
       expect(result.success).toBe(false);
       expect(result.rejected[0].id).toBe(-1);
       expect(result.message).toContain("cancelAppointments");
@@ -684,7 +684,7 @@ describe("updateAppointmentTool — request-shape guards make no calls at all", 
 
   it("refuses applyPayment combined with a reschedule, with no call", async () => {
     const client = new RecordingClient([row(1)]);
-    const result = await updateAppointmentTool(CLIENT, 1, undefined, "2030-01-01T10:00:00", undefined, undefined, undefined, undefined, undefined, true, undefined, undefined, undefined, client, client.cache);
+    const result = await updateAppointmentTool(CLIENT, 1, undefined, "2030-01-01T10:00:00", undefined, undefined, undefined, undefined, true, undefined, undefined, undefined, client, client.cache);
     expect(result.success).toBe(false);
     expect(result.rejected[0].reason).toContain("cannot be combined with a reschedule");
     expect(client.callCount).toBe(0);
@@ -694,7 +694,7 @@ describe("updateAppointmentTool — request-shape guards make no calls at all", 
 describe("updateAppointmentTool — ownership is verified before any write", () => {
   it("looks the appointment up by id and the single ClientId, over a window that reaches both ways", async () => {
     const client = new RecordingClient([row(1)]);
-    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
     expect(result.success).toBe(true);
     expect(client.gets.map((get) => get.url)).toEqual(["/site/sites", "/appointment/staffappointments"]);
     const { params } = client.gets[1];
@@ -708,7 +708,7 @@ describe("updateAppointmentTool — ownership is verified before any write", () 
 
   it("reports another client's appointment as not found, without naming the owner", async () => {
     const client = new RecordingClient([row(1, { ClientId: "C-200" })]);
-    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "overwrite their notes", undefined, undefined, undefined, "complete", undefined, undefined, client, client.cache);
+    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "overwrite their notes", undefined, undefined, "complete", undefined, undefined, client, client.cache);
     expect(result.success).toBe(false);
     expect(result.rejected).toEqual([{ id: 1, reason: "not found for this client" }]);
     expect(JSON.stringify(result)).not.toContain("C-200");
@@ -717,26 +717,26 @@ describe("updateAppointmentTool — ownership is verified before any write", () 
 
   it("compares ClientId as strings, strictly", async () => {
     const numeric = new RecordingClient([row(1, { ClientId: 100 })]);
-    expect((await updateAppointmentTool("100", 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, numeric, numeric.cache)).success).toBe(true);
+    expect((await updateAppointmentTool("100", 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, numeric, numeric.cache)).success).toBe(true);
     const prefixClient = new RecordingClient([row(1, { ClientId: 100 })]);
-    const prefix = await updateAppointmentTool("10", 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, prefixClient, prefixClient.cache);
+    const prefix = await updateAppointmentTool("10", 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, prefixClient, prefixClient.cache);
     expect(prefix.rejected).toEqual([{ id: 1, reason: "not found for this client" }]);
     expect(prefixClient.posts).toHaveLength(0);
   });
 
   it("reads ownership off Client.Id when ClientId is absent", async () => {
     const client = new RecordingClient([{ Id: 1, Status: "Booked", StartDateTime: siteLocal(2 * DAY_MS), Client: { Id: CLIENT } }]);
-    expect((await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache)).success).toBe(true);
+    expect((await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache)).success).toBe(true);
   });
 
   it("refuses an id the lookup did not return, and one it returned twice", async () => {
     const missing = new RecordingClient([row(1)]);
-    expect((await updateAppointmentTool(CLIENT, 9, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, missing, missing.cache)).rejected)
+    expect((await updateAppointmentTool(CLIENT, 9, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, missing, missing.cache)).rejected)
       .toEqual([{ id: 9, reason: "not found for this client" }]);
     expect(missing.posts).toHaveLength(0);
 
     const twice = new RecordingClient([row(1), row(1)]);
-    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, twice, twice.cache);
+    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, twice, twice.cache);
     expect(result.rejected[0].reason).toContain("more than once");
     expect(twice.posts).toHaveLength(0);
   });
@@ -748,7 +748,7 @@ describe("updateAppointmentTool — ownership is verified before any write", () 
       if (url === "/site/sites") return realGet<T>(url, config);
       throw new Error("Mindbody API Error: down (Code: 500)");
     };
-    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
     expect(result.success).toBe(false);
     expect(result.rejected[0].reason).toContain("appointment lookup failed");
     expect(client.posts).toHaveLength(0);
@@ -757,7 +757,7 @@ describe("updateAppointmentTool — ownership is verified before any write", () 
   it("fails closed without a site timezone, with no lookup and no write", async () => {
     const client = new RecordingClient([row(1)]);
     client.siteZone = null;
-    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
     expect(result.success).toBe(false);
     expect(result.rejected[0].reason).toStartWith("site timezone unavailable:");
     expect(client.dataGets).toHaveLength(0);
@@ -769,7 +769,7 @@ describe("updateAppointmentTool — status guards make no writes", () => {
   for (const status of ["None", "Mystery"]) {
     it(`refuses every update, notes included, to an appointment whose status is ${status}`, async () => {
       const client = new RecordingClient([row(1, { Status: status })]);
-      const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "a note", undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+      const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "a note", undefined, undefined, undefined, undefined, undefined, client, client.cache);
       expect(result.success).toBe(false);
       expect(result.rejected[0].reason).toContain(status);
       expect(client.posts).toHaveLength(0);
@@ -779,7 +779,7 @@ describe("updateAppointmentTool — status guards make no writes", () => {
   for (const status of ["Cancelled", "LateCancelled"]) {
     it(`refuses every update to a ${status} appointment`, async () => {
       const client = new RecordingClient([row(1, { Status: status })]);
-      const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "a note", undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+      const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "a note", undefined, undefined, undefined, undefined, undefined, client, client.cache);
       expect(result.success).toBe(false);
       expect(result.rejected[0].reason).toContain(`appointment status is ${status}, which is final`);
       expect(client.posts).toHaveLength(0);
@@ -790,33 +790,33 @@ describe("updateAppointmentTool — status guards make no writes", () => {
     it(`refuses every execute on a ${status} appointment, confirm/unconfirm included (#101), but still allows a note`, async () => {
       for (const verb of ["confirm", "unconfirm", "arrive", "unarrive", "complete"]) {
         const client = new RecordingClient([row(1, { Status: status })]);
-        const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, verb as any, undefined, undefined, client, client.cache);
+        const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, verb as any, undefined, undefined, client, client.cache);
         expect(result.success).toBe(false);
         expect(result.rejected[0].reason).toContain(`appointment status is ${status}, which has settled`);
         expect(client.posts).toHaveLength(0);
       }
 
       const noted = new RecordingClient([row(1, { Status: status })]);
-      const ok = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "late note", undefined, undefined, undefined, undefined, undefined, undefined, noted, noted.cache);
+      const ok = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "late note", undefined, undefined, undefined, undefined, undefined, noted, noted.cache);
       expect(ok.success).toBe(true);
       expect(noted.posts).toHaveLength(1);
     });
 
     it(`refuses applyPayment, a reschedule and a session type change on a ${status} appointment`, async () => {
       const paid = new RecordingClient([row(1, { Status: status })]);
-      const paidResult = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, true, undefined, undefined, undefined, paid, paid.cache);
+      const paidResult = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, true, undefined, undefined, undefined, paid, paid.cache);
       expect(paidResult.success).toBe(false);
       expect(paidResult.rejected[0].reason).toContain("a payment cannot be applied");
       expect(paid.posts).toHaveLength(0);
 
       const moved = new RecordingClient([row(1, { Status: status })]);
-      const movedResult = await updateAppointmentTool(CLIENT, 1, undefined, siteLocal(3 * DAY_MS), undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, moved, moved.cache);
+      const movedResult = await updateAppointmentTool(CLIENT, 1, undefined, siteLocal(3 * DAY_MS), undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, moved, moved.cache);
       expect(movedResult.success).toBe(false);
       expect(movedResult.rejected[0].reason).toContain("cannot be rescheduled");
       expect(moved.posts).toHaveLength(0);
 
       const retyped = new RecordingClient([row(1, { Status: status })]);
-      const retypedResult = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 42, undefined, retyped, retyped.cache);
+      const retypedResult = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 42, undefined, retyped, retyped.cache);
       expect(retypedResult.success).toBe(false);
       expect(retypedResult.rejected[0].reason).toContain("session type cannot be changed");
       expect(retyped.posts).toHaveLength(0);
@@ -827,13 +827,13 @@ describe("updateAppointmentTool — status guards make no writes", () => {
 describe("updateAppointmentTool — the complete guard uses the SITE's zone", () => {
   it("refuses to complete an appointment that has not started, and allows one that has", async () => {
     const future = new RecordingClient([row(1, { StartDateTime: siteLocal(2 * DAY_MS) })]);
-    const refused = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "complete", undefined, undefined, future, future.cache);
+    const refused = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "complete", undefined, undefined, future, future.cache);
     expect(refused.success).toBe(false);
     expect(refused.rejected[0].reason).toContain("needs the appointment to have started");
     expect(future.posts).toHaveLength(0);
 
     const started = new RecordingClient([row(2, { StartDateTime: siteLocal(-2 * HOUR_MS) })]);
-    const allowed = await updateAppointmentTool(CLIENT, 2, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "complete", undefined, undefined, started, started.cache);
+    const allowed = await updateAppointmentTool(CLIENT, 2, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "complete", undefined, undefined, started, started.cache);
     expect(allowed.success).toBe(true);
     expect(started.posts[0].data.Execute).toBe("complete");
   });
@@ -844,12 +844,12 @@ describe("updateAppointmentTool — the complete guard uses the SITE's zone", ()
         await withProcessTz(processTz, async () => {
           const notYet = new RecordingClient([row(1, { StartDateTime: siteLocal(2 * HOUR_MS, siteTz) })]);
           notYet.siteZone = siteTz;
-          expect((await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "complete", undefined, undefined, notYet, notYet.cache)).success).toBe(false);
+          expect((await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "complete", undefined, undefined, notYet, notYet.cache)).success).toBe(false);
           expect(notYet.posts).toHaveLength(0);
 
           const underway = new RecordingClient([row(2, { StartDateTime: siteLocal(-2 * HOUR_MS, siteTz) })]);
           underway.siteZone = siteTz;
-          expect((await updateAppointmentTool(CLIENT, 2, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "complete", undefined, undefined, underway, underway.cache)).success).toBe(true);
+          expect((await updateAppointmentTool(CLIENT, 2, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "complete", undefined, undefined, underway, underway.cache)).success).toBe(true);
           expect(underway.posts).toHaveLength(1);
         });
       });
@@ -858,21 +858,21 @@ describe("updateAppointmentTool — the complete guard uses the SITE's zone", ()
 
   it("refuses an unparseable start time rather than comparing it", async () => {
     const client = new RecordingClient([row(1, { StartDateTime: "not a date" })]);
-    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "complete", undefined, undefined, client, client.cache);
+    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "complete", undefined, undefined, client, client.cache);
     expect(result.rejected[0].reason).toBe("appointment start time could not be parsed");
     expect(client.posts).toHaveLength(0);
   });
 
   it("does not time-gate arrive: a future booking can still be checked in", async () => {
     const client = new RecordingClient([row(1, { StartDateTime: siteLocal(6 * DAY_MS) })]);
-    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "arrive", undefined, undefined, client, client.cache);
+    const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, "arrive", undefined, undefined, client, client.cache);
     expect(result.success).toBe(true);
     expect(client.posts[0].data.Execute).toBe("arrive");
   });
 
   it("does not time-gate a reschedule or a confirm of a future booking", async () => {
     const client = new RecordingClient([row(1)]);
-    const result = await updateAppointmentTool(CLIENT, 1, undefined, siteLocal(4 * DAY_MS), undefined, undefined, undefined, undefined, false, undefined, "confirm", undefined, undefined, client, client.cache);
+    const result = await updateAppointmentTool(CLIENT, 1, undefined, siteLocal(4 * DAY_MS), undefined, undefined, undefined, false, undefined, "confirm", undefined, undefined, client, client.cache);
     expect(result.success).toBe(true);
     expect(client.posts[0].data.StartDateTime).toBe(siteLocal(4 * DAY_MS));
   });
@@ -883,7 +883,7 @@ describe("updateAppointmentTool — the write", () => {
 
   it("sends exactly the given fields and never ExecutePayment", async () => {
     const client = new RecordingClient([row(5)], updated);
-    const result = await updateAppointmentTool(CLIENT, 5, 42, undefined, undefined, undefined, "n", true, true, true, "arrive", undefined, undefined, client, client.cache);
+    const result = await updateAppointmentTool(CLIENT, 5, 42, undefined, undefined, undefined, "n", true, true, "arrive", undefined, undefined, client, client.cache);
     expect(result.success).toBe(true);
     expect(result.rejected).toEqual([]);
     expect(result.appointment?.status).toBe("Arrived");
@@ -901,14 +901,14 @@ describe("updateAppointmentTool — the write", () => {
 
   it("omits Execute when not given", async () => {
     const client = new RecordingClient([row(5)], updated);
-    await updateAppointmentTool(CLIENT, 5, 42, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+    await updateAppointmentTool(CLIENT, 5, 42, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
     expect(client.posts[0].data.Execute).toBeUndefined();
   });
 
   it("B152: reports success and asks for a lookup when Mindbody sends no appointment details", async () => {
     for (const reply of [{}, { Appointment: null }, null]) {
       const client = new RecordingClient([row(5)], () => reply);
-      const result = await updateAppointmentTool(CLIENT, 5, undefined, undefined, undefined, undefined, "n", undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+      const result = await updateAppointmentTool(CLIENT, 5, undefined, undefined, undefined, undefined, "n", undefined, undefined, undefined, undefined, undefined, client, client.cache);
       expect(result.success).toBe(true);
       expect(result.rejected).toEqual([]);
       expect("appointment" in result).toBe(false);
@@ -922,7 +922,7 @@ describe("updateAppointmentTool — the write", () => {
   it("B152: treats an appointment without a positive integer Id as no appointment details", async () => {
     for (const appointment of [{}, { Id: null }, { Id: 0 }, { Id: -1 }, { Id: 1.5 }, { Id: true }, { Id: [1] }, { Id: "1" }, { Status: "Booked" }]) {
       const client = new RecordingClient([row(5)], () => ({ Appointment: appointment }));
-      const result = await updateAppointmentTool(CLIENT, 5, undefined, undefined, undefined, undefined, "n", undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+      const result = await updateAppointmentTool(CLIENT, 5, undefined, undefined, undefined, undefined, "n", undefined, undefined, undefined, undefined, undefined, client, client.cache);
       expect(result.success).toBe(true);
       expect(result.rejected).toEqual([]);
       expect("appointment" in result).toBe(false);
@@ -933,7 +933,7 @@ describe("updateAppointmentTool — the write", () => {
 
   it("reports an upstream failure", async () => {
     const client = new RecordingClient([row(5)], () => { throw new Error("Mindbody API Error: nope (Code: 400)"); });
-    const result = await updateAppointmentTool(CLIENT, 5, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
+    const result = await updateAppointmentTool(CLIENT, 5, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, client, client.cache);
     expect(result.success).toBe(false);
     expect(result.message).toContain("nope");
   });
@@ -944,7 +944,7 @@ describe("updateAppointmentTool — sessionTypeId (issue #29)", () => {
     Appointment: { Id: data.AppointmentId, Status: "Arrived", SessionTypeId: data.SessionTypeId, StartDateTime: "s", EndDateTime: "e-new", Staff: { Name: "Ada" } },
   });
   const changeType = (client: RecordingClient, sessionTypeId: unknown, applyPayment?: boolean) =>
-    updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, undefined, applyPayment, undefined, sessionTypeId as any, undefined, client, client.cache);
+    updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, undefined, undefined, applyPayment, undefined, sessionTypeId as any, undefined, client, client.cache);
 
   it("sends SessionTypeId on an owned Arrived appointment and returns the response's sessionTypeId and endDateTime", async () => {
     const client = new RecordingClient([row(1, { Status: "Arrived" })], changed);
@@ -1038,7 +1038,7 @@ describe("updateAppointmentTool — test (dry run, issue #30)", () => {
     client: RecordingClient,
     opts: { notes?: string; startDateTime?: string; applyPayment?: boolean; test?: unknown }
   ) =>
-    updateAppointmentTool(CLIENT, 1, undefined, opts.startDateTime, undefined, undefined, opts.notes, undefined, undefined, opts.applyPayment, undefined, undefined, opts.test as any, client, client.cache);
+    updateAppointmentTool(CLIENT, 1, undefined, opts.startDateTime, undefined, undefined, opts.notes, undefined, opts.applyPayment, undefined, undefined, opts.test as any, client, client.cache);
 
   it("sends Test: true and labels the result a dry run that saved nothing", async () => {
     const client = new RecordingClient([row(1)], echoed);
@@ -1108,7 +1108,7 @@ describe("updateAppointmentTool — test (dry run, issue #30)", () => {
   it("B153: refuses a dry run with sendEmail or applyPayment, with no call at all", async () => {
     for (const [sendEmail, applyPayment, flag] of [[true, false, "sendEmail"], [false, true, "applyPayment"]] as const) {
       const client = new RecordingClient([row(1)], echoed);
-      const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "note", undefined, sendEmail, applyPayment, undefined, undefined, true, client, client.cache);
+      const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "note", sendEmail, applyPayment, undefined, undefined, true, client, client.cache);
       expect(result.success).toBe(false);
       expect(result.rejected[0].reason).toContain(`test cannot be combined with ${flag}`);
       expect(client.callCount).toBe(0);
@@ -1129,9 +1129,9 @@ describe("updateAppointmentTool — test (dry run, issue #30)", () => {
 describe("addAppointmentTool", () => {
   const start = "2030-01-01T10:00:00";
 
-  it("never sends ExecutePayment, even when the caller passes it", async () => {
+  it("never sends ExecutePayment", async () => {
     const client = new RecordingClient([], () => ({ Appointment: { Id: 1, Status: "Booked" } }));
-    const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, true, false, undefined, undefined, client);
+    const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, false, undefined, undefined, client);
     expect(result.success).toBe(true);
     expect("ExecutePayment" in client.posts[0].data).toBe(false);
   });
@@ -1139,7 +1139,7 @@ describe("addAppointmentTool", () => {
   it("B152: reports success and asks for a lookup when Mindbody sends no appointment details", async () => {
     for (const reply of [{}, { Appointment: null }, null]) {
       const client = new RecordingClient([], () => reply);
-      const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, undefined, false, undefined, undefined, client);
+      const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, false, undefined, undefined, client);
       expect(result.success).toBe(true);
       expect("appointment" in result).toBe(false);
       expect(result.message).toContain("sent no appointment details");
@@ -1152,7 +1152,7 @@ describe("addAppointmentTool", () => {
   it("B152: treats an appointment without a positive integer Id as no appointment details", async () => {
     for (const appointment of [{}, { Id: null }, { Id: 0 }, { Id: -1 }, { Id: 1.5 }, { Id: true }, { Id: [1] }, { Id: "1" }, { Status: "Booked" }]) {
       const client = new RecordingClient([], () => ({ Appointment: appointment }));
-      const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, undefined, false, undefined, undefined, client);
+      const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, false, undefined, undefined, client);
       expect(result.success).toBe(true);
       expect("appointment" in result).toBe(false);
       expect(result.message).toContain("sent no appointment details");
@@ -1162,7 +1162,7 @@ describe("addAppointmentTool", () => {
 
   it("sends Test: true on a dry run and returns no appointment", async () => {
     const client = new RecordingClient([], () => ({ Appointment: { Id: 1, Status: "Booked" } }));
-    const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, undefined, false, false, true, client);
+    const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, false, false, true, client);
     expect(client.posts).toHaveLength(1);
     expect(client.posts[0].data.Test).toBe(true);
     expect(result).toMatchObject({ success: true, dryRun: true });
@@ -1183,7 +1183,7 @@ describe("addAppointmentTool", () => {
       },
     };
     const client = new RecordingClient([], () => bookedResponseWithIdsAndNoNameObjects);
-    const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, undefined, false, false, false, client);
+    const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, false, false, false, client);
     expect("Test" in client.posts[0].data).toBe(false);
     expect(result.appointment?.id).toBe(8003);
     expect(result.dryRun).toBeUndefined();
@@ -1191,7 +1191,7 @@ describe("addAppointmentTool", () => {
 
   it("refuses a non-boolean test, with no POST", async () => {
     const client = new RecordingClient([], () => ({}));
-    const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, undefined, false, false, "true" as any, client);
+    const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, false, false, "true" as any, client);
     expect(result.success).toBe(false);
     expect(result.message).toContain("is not a boolean");
     expect(client.posts).toHaveLength(0);
@@ -1202,7 +1202,7 @@ describe("addAppointmentTool", () => {
       const client = new RecordingClient([], () => ({}));
       const result = await addAppointmentTool(
         CLIENT, 42, 1, 9, start, undefined, undefined, undefined,
-        undefined, sendEmail, applyPayment, true, client
+        sendEmail, applyPayment, true, client
       );
       expect(result.success).toBe(false);
       expect(result.message).toContain("dry run");
@@ -1214,7 +1214,7 @@ describe("addAppointmentTool", () => {
     const client = new RecordingClient([], () => {
       throw new Error("Mindbody API Error: Test mode is not allowed for this endpoint (Code: 400)");
     });
-    const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, undefined, false, false, true, client);
+    const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, false, false, true, client);
     expect(result.success).toBe(false);
     expect(result.dryRun).toBeUndefined();
     expect(result.message).toContain("Test mode is not allowed");
@@ -1699,7 +1699,7 @@ describe("addAppointmentTool — maps the spec's Appointment model (C-2)", () =>
   it("returns sessionTypeId and locationId, because the response carries no names", async () => {
     const client = new RecordingValidatingClient(bookedResponseWithIdsAndNoNameObjects);
     const result = await addAppointmentTool(
-      "c-1001", 42, 1, 9, "2026-03-06T09:00:00", undefined, undefined, undefined, undefined, false, undefined, undefined, client
+      "c-1001", 42, 1, 9, "2026-03-06T09:00:00", undefined, undefined, undefined, false, undefined, undefined, client
     );
 
     expect(result).toEqual({
@@ -1730,7 +1730,7 @@ describe("addAppointmentTool — maps the spec's Appointment model (C-2)", () =>
     for (const [index, appointment] of rows.entries()) {
       const client = new RecordingValidatingClient({ ...bookedResponseWithIdsAndNoNameObjects, Appointment: appointment });
       const result = await addAppointmentTool(
-        "c-1001", 42, 1, 9, "2026-03-06T09:00:00", undefined, undefined, undefined, undefined, false, undefined, undefined, client
+        "c-1001", 42, 1, 9, "2026-03-06T09:00:00", undefined, undefined, undefined, false, undefined, undefined, client
       );
       expect(result.appointment?.staffName).toBe(index === 0 ? "Ada Lovelace" : undefined);
       expect(result.appointment?.sessionTypeId).toBe(9);

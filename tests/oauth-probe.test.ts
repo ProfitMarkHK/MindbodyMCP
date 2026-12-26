@@ -9,7 +9,6 @@ import {
   isAllowedWriteTarget,
   isTestClient,
   loadConfig,
-  noteAuthor,
   makeAuthorizeUrl,
   parseArgs,
   pawprint,
@@ -96,8 +95,8 @@ describe('oauth-probe arguments', () => {
   });
 
   it('takes --note-client only with --code or --control, and only a positive ID', () => {
-    expect(parseArgs(['--code', 'abc', '--note-client', '42'])).toEqual({ urlOnly: false, code: 'abc', noteClientId: '42' });
-    expect(parseArgs(['--control', '--note-client', '42'])).toEqual({ urlOnly: false, code: undefined, noteClientId: '42', control: true });
+    expect(parseArgs(['--code', 'abc', '--note-client', '42', '--contact-log'])).toEqual({ urlOnly: false, code: 'abc', noteClientId: '42' });
+    expect(parseArgs(['--control', '--note-client', '42', '--contact-log'])).toEqual({ urlOnly: false, code: undefined, noteClientId: '42', control: true });
     expect(() => parseArgs(['--note-client', '42'])).toThrow(/needs --code, --stored or --control/);
     expect(() => parseArgs(['--url', '--note-client', '42'])).toThrow(UsageError);
     expect(() => parseArgs(['--control'])).toThrow(/needs --note-client/);
@@ -108,7 +107,7 @@ describe('oauth-probe arguments', () => {
 
   it('keeps a token only from --code, and runs --stored or --forget-token alone', () => {
     expect(parseArgs(['--code', 'abc', '--keep-token'])).toMatchObject({ code: 'abc', keepToken: true });
-    expect(parseArgs(['--stored', '--note-client', '42', '--contact-log'])).toMatchObject({ stored: true, noteClientId: '42', contactLog: true });
+    expect(parseArgs(['--stored', '--note-client', '42', '--contact-log'])).toMatchObject({ stored: true, noteClientId: '42' });
     expect(parseArgs(['--forget-token'])).toMatchObject({ forgetToken: true });
     expect(() => parseArgs(['--keep-token'])).toThrow(/needs --code/);
     expect(() => parseArgs(['--stored', '--keep-token'])).toThrow(UsageError);
@@ -132,22 +131,18 @@ describe('oauth-probe arguments', () => {
     expect(() => parseArgs(['--stored', '--no-reuse'])).toThrow(/--no-reuse needs --code/);
   });
 
-  it('takes --note-appointment only with --note-client, and only a positive ID', () => {
-    expect(parseArgs(['--control', '--note-client', '42', '--note-appointment', '7'])).toMatchObject({ noteClientId: '42', noteAppointmentId: '7' });
-    expect(() => parseArgs(['--code', 'abc', '--note-appointment', '7'])).toThrow(/needs --note-client/);
-    expect(() => parseArgs(['--control', '--note-client', '42', '--note-appointment', '0'])).toThrow(/positive appointment ID/);
-  });
-
-  it('takes --contact-log only with --note-client, and --commit only with --contact-log', () => {
-    expect(parseArgs(['--control', '--note-client', '42', '--contact-log'])).toMatchObject({ contactLog: true });
-    expect(parseArgs(['--code', 'abc', '--note-client', '42', '--contact-log', '--commit'])).toMatchObject({ contactLog: true, commit: true });
+  it('takes --contact-log and --note-client only together, and --commit only with --contact-log', () => {
+    expect(parseArgs(['--control', '--note-client', '42', '--contact-log'])).toMatchObject({ noteClientId: '42', control: true });
+    expect(parseArgs(['--code', 'abc', '--note-client', '42', '--contact-log', '--commit'])).toMatchObject({ noteClientId: '42', commit: true });
     expect(() => parseArgs(['--code', 'abc', '--contact-log'])).toThrow(/needs --note-client/);
     expect(() => parseArgs(['--control', '--note-client', '42', '--commit'])).toThrow(/needs --contact-log/);
-    expect(() => parseArgs(['--control', '--note-client', '42', '--contact-log', '--note-appointment', '7'])).toThrow(/no --note-appointment/);
+    for (const mode of [['--code', 'abc'], ['--stored'], ['--control']]) {
+      expect(() => parseArgs([...mode, '--note-client', '42'])).toThrow(/--note-client needs --contact-log/);
+    }
   });
 });
 
-describe('oauth-probe note test guards', () => {
+describe('oauth-probe contact log test guards', () => {
   it('treats every site but -99 as production', () => {
     expect(isProductionSite('-99')).toBe(false);
     expect(isProductionSite('123456')).toBe(true);
@@ -169,12 +164,6 @@ describe('oauth-probe note test guards', () => {
     expect(isAllowedWriteTarget('-99', { FirstName: 'Pat', LastName: 'Lee' })).toBe(true);
     expect(isAllowedWriteTarget('12345', { FirstName: 'Pat', LastName: 'Lee' })).toBe(false);
     expect(isAllowedWriteTarget('12345', { FirstName: 'MCP', LastName: 'Test' })).toBe(true);
-  });
-
-  it('keeps the author fields of a note and drops its text', () => {
-    const out = noteAuthor({ Id: 7, Note: 'private formula', StaffDisplayName: 'A B', StaffFirstName: 'A', StaffLastName: 'B', ClientId: '42' });
-    expect(out).toMatchObject({ Id: 7, StaffDisplayName: 'A B', StaffFirstName: 'A', StaffLastName: 'B' });
-    expect(JSON.stringify(out)).not.toContain('private formula');
   });
 
   it('reads contact logs back from the day before, so a site west of UTC is covered while UTC is already tomorrow', () => {

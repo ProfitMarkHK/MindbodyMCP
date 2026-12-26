@@ -12,7 +12,6 @@ import {
   LOGIN_ENV,
   DEPLOYMENT_ENV,
   parseAuthSetup,
-  REMOVED_AUTH_MODE_ENV,
   type AuthSetup,
   type TransportChoice,
 } from '../src/api/authMode.js';
@@ -140,14 +139,6 @@ describe('deployment and credential settings', () => {
     expect(() => parseAuthSetup({ [LOGIN_ENV]: 'per-user' })).toThrow(
       /MINDBODY_CREDENTIAL must be shared or oauth; got "per-user"/
     );
-  });
-
-  it('refuses the removed MINDBODY_AUTH_MODE whatever its value, naming the new settings', () => {
-    for (const value of ['shared', 'per-user', 'anything']) {
-      expect(() => parseAuthSetup({ [REMOVED_AUTH_MODE_ENV]: value, ...REMOTE_OAUTH_ENV })).toThrow(
-        /MINDBODY_AUTH_MODE was removed.*MINDBODY_DEPLOYMENT=local\|remote.*MINDBODY_CREDENTIAL=shared\|oauth/
-      );
-    }
   });
 });
 
@@ -410,11 +401,6 @@ describe('startup refuses invalid auth mode combinations', () => {
       title: 'an unknown credential',
       env: { [LOGIN_ENV]: 'per-user' },
       expected: 'MINDBODY_CREDENTIAL must be shared or oauth',
-    },
-    {
-      title: 'the removed MINDBODY_AUTH_MODE',
-      env: { [REMOVED_AUTH_MODE_ENV]: 'shared' },
-      expected: 'MINDBODY_AUTH_MODE was removed',
     },
     {
       title: 'remote + shared',
