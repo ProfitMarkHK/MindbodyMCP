@@ -571,6 +571,7 @@ async function reportCancellation(
   }
 
   const outcome = await reconcileBooking(req, context, booking, client, cache);
+  if (outcome.failed || !stillBooked(outcome.reconcile.booking)) cache.clear();
   if (outcome.failed) {
     return {
       success: false,
