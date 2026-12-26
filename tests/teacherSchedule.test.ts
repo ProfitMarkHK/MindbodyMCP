@@ -1,11 +1,9 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { SpecValidatingClient } from "./spec-validating-client.js";
 import { findTeacherByName, getTeacherScheduleTool } from "../src/tools/teacherSchedule.js";
 import { SimpleCache } from "../src/cache/index.js";
-import { addDays } from "../src/utils/dates.js";
-import { siteDateString } from "../src/utils/siteTime.js";
 
 const spec = JSON.parse(
   readFileSync(resolve(__dirname, "../docs/openapi.json"), "utf-8")
@@ -92,7 +90,12 @@ describe("findTeacherByName (issue #4)", () => {
 });
 
 describe("getTeacherScheduleTool date range", () => {
+  afterEach(() => {
+    setSystemTime();
+  });
+
   it("B106: keeps endDate when startDate is omitted, starting today at the site", async () => {
+    setSystemTime(new Date("2026-12-26T03:00:00Z"));
     const client = new SpecValidatingClient(spec, {
       StaffMembers: [staff(1, "Maria", "Garcia")],
       Classes: [],
@@ -100,10 +103,10 @@ describe("getTeacherScheduleTool date range", () => {
     });
     const rangeFor = async (startDate?: string, endDate?: string) =>
       (await getTeacherScheduleTool("Maria Garcia", startDate, endDate, client, new SimpleCache(5), new SimpleCache(5))).dateRange;
-    const today = siteDateString(new Date(), "America/Los_Angeles");
+    const today = "2026-12-25";
 
     expect(await rangeFor(undefined, "2099-01-31")).toEqual({ start: today, end: "2099-01-31" });
-    expect(await rangeFor()).toEqual({ start: today, end: addDays(today, 7) });
+    expect(await rangeFor()).toEqual({ start: today, end: "2027-01-01" });
     expect(await rangeFor("2026-12-01")).toEqual({ start: "2026-12-01", end: "2026-12-08" });
   });
 });
