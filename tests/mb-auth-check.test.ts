@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import axios, { AxiosError, type AxiosAdapter, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import type { IMindbodyClient } from '../src/api/client.ts';
-import { parseArgs, runProbe } from '../scripts/mb-auth-check.ts';
+import { HELP, parseArgs, runProbe } from '../scripts/mb-auth-check.ts';
 
 type Reply = { status: number; data?: unknown } | { timeout: true } | { cutOffAfter: number };
 
@@ -246,6 +246,13 @@ describe('mb-auth-check probe', () => {
     expect(code).toBe(1);
     expect(calls).toEqual([]);
     expect(lines.join('\n')).toContain('MINDBODY_SOURCE_PASSWORD');
+  });
+});
+
+describe('mb-auth-check help', () => {
+  it('states both token issues of a full run: the direct one and the one the server client makes for the search', () => {
+    expect(HELP).toContain('two token issues');
+    expect(HELP).not.toContain('one token issue');
   });
 });
 

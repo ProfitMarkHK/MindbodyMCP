@@ -13,8 +13,9 @@ export const USAGE = 'usage: mb-auth-check [--client-id <numeric client ID>]';
 export const HELP = [
   USAGE,
   '',
-  'Names the broken Mindbody credential. Read-only: one activation-code read, one token issue,',
-  'one client record read and one client search. Run it under 1Password:',
+  'Names the broken Mindbody credential. Read-only. A full run makes one activation-code read,',
+  'two token issues (one direct, one by the server client for the search), one client record',
+  'read and one client search. Run it under 1Password:',
   '  op run --env-file .env.op-refs -- ./scripts/mb-auth-check.sh --client-id 12345',
   '  op run --env-file .env.op-refs -- pwsh -NoProfile -File ./scripts/mb-auth-check.ps1 --client-id 12345',
   '',

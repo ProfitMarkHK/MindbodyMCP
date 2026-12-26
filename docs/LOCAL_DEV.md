@@ -125,7 +125,7 @@ op run --env-file .env.op-refs -- pwsh -NoProfile -File ./scripts/mb-auth-check.
 op run --env-file .env.op-refs -- ./scripts/mb-auth-check.sh --client-id 12345
 ```
 
-Two read-only requests and a token issue, each with explicit headers, then two client reads for
+Two read-only requests and a token issue (the final search makes the server client issue a second token), each with explicit headers, then two client reads for
 `--client-id`: `GET /site/activationcode` (API key and `SiteId`), `POST /usertoken/issue` (source
 name and password), `GET /client/clientcompleteinfo` (API key only: is that client on this site?),
 and `GET /client/clients`, searched by that client's first name (last name when the first is
