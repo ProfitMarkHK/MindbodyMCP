@@ -430,6 +430,8 @@ function updateOptionRefusal(
       'applyPayment cannot be combined with a reschedule; move the appointment first, then apply the payment in a second call'
     );
   }
+  const dryRunRefusal = appointmentFlagRefusal(test, sendEmail, applyPayment);
+  if (dryRunRefusal) return updateRefusal(-1, dryRunRefusal);
   const sessionRefusal = sessionTypeIdRefusal(sessionTypeId);
   if (sessionRefusal) return sessionRefusal;
   return null;

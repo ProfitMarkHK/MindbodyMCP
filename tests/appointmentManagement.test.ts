@@ -1071,6 +1071,16 @@ describe("updateAppointmentTool — test (dry run, issue #30)", () => {
     expect(client.callCount).toBe(0);
   });
 
+  it("B153: refuses a dry run with sendEmail or applyPayment, with no call at all", async () => {
+    for (const [sendEmail, applyPayment, flag] of [[true, false, "sendEmail"], [false, true, "applyPayment"]] as const) {
+      const client = new RecordingClient([row(1)], echoed);
+      const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "note", undefined, sendEmail, applyPayment, undefined, undefined, true, client, client.cache);
+      expect(result.success).toBe(false);
+      expect(result.rejected[0].reason).toContain(`test cannot be combined with ${flag}`);
+      expect(client.callCount).toBe(0);
+    }
+  });
+
   it("returns a Mindbody refusal of a dry run as success: false, not a dry-run success", async () => {
     const client = new RecordingClient([row(1)], () => {
       throw new Error("Mindbody API Error: Test mode is not allowed for this endpoint (Code: 400)");

@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `updateAppointment` refuses `test: true` with `sendEmail` or `applyPayment` before any request, as `addAppointment` does. It used to send both, so a dry run relied on Mindbody ignoring them.
 - `getBookableItems` rows no longer carry `isAvailable`, which was always `true`, or `isSingleSessionBookable`, which was always empty: Mindbody sends neither. They now carry `bookableEndDateTime`, the last permitted start.
 - `getScheduleItems` returned the number of staff members as `totalItems`. It now counts the appointments, availabilities and unavailabilities returned.
 - Write tools also refuse a non-boolean `requirePayment`, `waitlist`, `inStore`, `staffRequested` or `useAccountCredit` before any request. `addClientToEnrollment` read `waitlist: "false"` as true, which skipped its duplicate-booking guard.

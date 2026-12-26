@@ -999,7 +999,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
               type: 'boolean',
               description:
                 'Dry run (default false): sent as Test. Every guard still runs, so a dry run is refused wherever ' +
-                'a real call would be. Mindbody validates the update and saves nothing; the result carries ' +
+                'a real call would be. Refused with sendEmail or applyPayment. Mindbody validates the update and saves nothing; the result carries ' +
                 'dryRun: true and no appointment. Repeat without test to apply it.',
             },
           },
