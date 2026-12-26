@@ -260,7 +260,10 @@ be delivered even if a sandbox ignores `SendAccountEmails`.
 
 ## Cleanup — read this
 
-Two resources are written. They are cleaned up differently:
+A default run writes one client, one appointment, one comp-paid sale, one custom-paid
+sale, one account-credit contract and two class seats. The run cancels both class seats
+itself. The sales and the contract stay: see "Comp-paid checkout and on-account contracts
+run by default" below. The client and the appointment are cleaned up differently:
 
 - **Clients cannot be deleted.** v6 exposes no delete or archive endpoint. The
   full endpoint list has `client/mergeclients`, `client/terminatecontract` and
@@ -288,8 +291,8 @@ Two resources are written. They are cleaned up differently:
 cancel path, and the only one the cleanup uses.
 
 `afterAll` prints every leftover id on every run that actually started. For the two
-sales it prints the shopping cart id, because `checkoutShoppingCart` does not return
-the sale id: find the sales with `getSales` for the printed client. It also prints how
+sales it prints the shopping cart id, because the `checkoutShoppingCart` tool does not
+surface the sale id: find the sales with `getSales` for the printed client. It also prints how
 many class seats were booked and cancelled, and names any class still booked.
 
 ## Comp-paid checkout and on-account contracts run by default

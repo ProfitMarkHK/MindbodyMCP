@@ -841,7 +841,8 @@ describe('live tier — booking-cancel resolver', () => {
     expect(impact.caveats.length).toBeGreaterThan(0);
     if (impact.observed) expect(Number.isInteger(impact.consumed)).toBe(true);
     else expect(typeof impact.reason).toBe('string');
-    expect(impact.accountBalanceDelta).toBe(Math.round((impact.accountBalanceAfter - impact.accountBalanceBefore) * 100) / 100);
+    const { accountBalanceBefore = NaN, accountBalanceAfter = NaN } = impact;
+    expect(impact.accountBalanceDelta).toBe(Math.round((accountBalanceAfter - accountBalanceBefore) * 100) / 100);
     console.log(
       `\n LIVE cancel impact: class ${classId}, observed ${impact.observed}` +
         `${impact.observed ? `, consumed ${impact.consumed}` : ` (${impact.reason})`}, balance delta ${impact.accountBalanceDelta}.\n`
