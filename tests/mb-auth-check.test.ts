@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import axios, { type AxiosAdapter, type AxiosRequestConfig, type AxiosResponse } from 'axios';
+import axios, { AxiosError, type AxiosAdapter, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import type { IMindbodyClient } from '../src/api/client.ts';
 import { parseArgs, runProbe } from '../scripts/mb-auth-check.ts';
 
-type Reply = { status: number; data?: unknown };
+type Reply = { status: number; data?: unknown } | { timeout: true } | { cutOffAfter: number };
 
 function fakeMindbody(replies: Record<string, Reply>) {
   const calls: string[] = [];
@@ -11,6 +11,11 @@ function fakeMindbody(replies: Record<string, Reply>) {
     const key = `${(config.method ?? 'get').toUpperCase()} ${config.url ?? ''}`;
     calls.push(key);
     const reply = replies[key] ?? { status: 404, data: { Error: { Message: `no reply for ${key}` } } };
+    if ('timeout' in reply) throw new AxiosError('timeout of 30000ms exceeded', 'ECONNABORTED', config);
+    if ('cutOffAfter' in reply) {
+      const partial = { data: undefined, status: reply.cutOffAfter, statusText: '', headers: {}, config } as AxiosResponse;
+      throw new AxiosError('aborted', 'ERR_BAD_RESPONSE', config, {}, partial);
+    }
     return { data: reply.data ?? {}, status: reply.status, statusText: '', headers: {}, config, request: {} } as AxiosResponse;
   };
   const http = axios.create({ baseURL: 'https://example.invalid/public/v6', adapter, validateStatus: () => true });
@@ -138,6 +143,48 @@ describe('mb-auth-check probe', () => {
     expect(text).not.toContain('this is MINDBODY_SOURCE_NAME or MINDBODY_SOURCE_PASSWORD');
     expect(calls).not.toContain('GET /client/clientcompleteinfo');
   });
+
+  const noAnswerAboutTheCredentials: Array<[string, Reply, string]> = [
+    ['a timeout', { timeout: true }, 'no response timeout of 30000ms exceeded'],
+    ['a rate limit', { status: 429 }, '429'],
+    ['a server error', { status: 500 }, '500'],
+    ['a reply cut off part-way', { cutOffAfter: 200 }, 'HTTP 200 reply could not be read: aborted'],
+    ['a reply that is not JSON', { status: 200, data: '{"AccessTo' }, 'HTTP 200 reply could not be read: the body is not a JSON object'],
+    ['a reply with no token', { status: 200, data: {} }, '200 with no AccessToken in the answer'],
+  ];
+  for (const [name, reply, shown] of noAnswerAboutTheCredentials) {
+    it(`does not blame the source credentials when the token request gets ${name}`, async () => {
+      const { http } = fakeMindbody({ ...allGood, 'POST /usertoken/issue': reply });
+      const lines: string[] = [];
+      const code = await runProbe({ env, clientId: '42', http, client: fakeServerClient([{ Id: 42 }]).client, out: (line) => lines.push(line) });
+      const text = lines.join('\n');
+
+      expect(code).toBe(1);
+      expect(lines).toContain(`FAIL  POST /usertoken/issue -> ${shown}`);
+      expect(text).toContain('Verdict: inconclusive');
+      expect(text).not.toContain('this is MINDBODY_SOURCE_NAME or MINDBODY_SOURCE_PASSWORD');
+      expect(text).not.toContain('auth is broken');
+    });
+  }
+
+  for (const [name, reply] of [
+    ['cut off', { cutOffAfter: 200 }],
+    ['refused by a server error', { status: 503 }],
+  ] satisfies Array<[string, Reply]>) {
+    it(`calls a client record read that is ${name} inconclusive, not a missing client or broken auth`, async () => {
+      const { http } = fakeMindbody({ ...allGood, 'GET /client/clientcompleteinfo': reply });
+      const { client, searches } = fakeServerClient([{ Id: 42 }]);
+      const lines: string[] = [];
+      const code = await runProbe({ env, clientId: '42', http, client, out: (line) => lines.push(line) });
+      const text = lines.join('\n');
+
+      expect(code).toBe(1);
+      expect(searches).toHaveLength(0);
+      expect(text).toContain('Verdict: inconclusive');
+      expect(text).not.toContain('is not on this site');
+      expect(text).not.toContain('auth is broken');
+    });
+  }
 
   it('refuses a token that is accepted but does not unlock the client data', async () => {
     const { http } = fakeMindbody(allGood);

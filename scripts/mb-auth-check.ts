@@ -20,7 +20,7 @@ export const HELP = [
   '',
   'Exit codes:',
   `  ${EXIT_ALL_PASSED}  every step passed`,
-  `  ${EXIT_CREDENTIAL_FAILED}  a credential or the token read failed`,
+  `  ${EXIT_CREDENTIAL_FAILED}  a credential or the token read failed, or Mindbody gave no usable answer`,
   `  ${EXIT_USAGE}  no --client-id, that client is not on this site, or it has no name to search by`,
 ].join('\n');
 
@@ -34,7 +34,8 @@ export interface ProbeOptions {
 
 export type ParsedArgs = { clientId?: string } | { error: string };
 
-const NO_RESPONSE_STATUS = 0;
+const NO_USABLE_REPLY_STATUS = 0;
+const CREDENTIAL_REFUSAL_STATUSES: ReadonlySet<number> = new Set([400, 401, 403]);
 
 interface MindbodyAnswerOrTransportFailure {
   status: number;
@@ -47,7 +48,8 @@ interface Report {
   fail: (text: string, hint?: string) => void;
 }
 
-type ClientStepOutcome = 'passed' | 'failed' | 'not-on-site' | 'not-run';
+type TokenStepOutcome = 'issued' | 'refused' | 'inconclusive';
+type ClientStepOutcome = 'passed' | 'failed' | 'inconclusive' | 'not-on-site' | 'not-run';
 
 function mindbodyErrorCodeAndMessage(data: unknown): string {
   const error = (data as { Error?: { Code?: unknown; Message?: unknown } } | null | undefined)?.Error;
@@ -58,13 +60,15 @@ function mindbodyErrorCodeAndMessage(data: unknown): string {
 }
 
 function describe(answer: MindbodyAnswerOrTransportFailure): string {
-  const noResponse = answer.status === NO_RESPONSE_STATUS;
-  const detail = noResponse ? String(answer.data) : mindbodyErrorCodeAndMessage(answer.data);
-  return [noResponse ? 'no response' : String(answer.status), detail].filter(Boolean).join(' ');
+  if (answer.status === NO_USABLE_REPLY_STATUS) return String(answer.data);
+  return [String(answer.status), mindbodyErrorCodeAndMessage(answer.data)].filter(Boolean).join(' ');
 }
 
 function tokenRefusalHint(issuedStatus: number, siteStatus: number): string | undefined {
   if (siteStatus !== 200) return undefined;
+  if (!CREDENTIAL_REFUSAL_STATUSES.has(issuedStatus)) {
+    return 'Mindbody neither accepted nor refused the source credentials, so do not change them. Re-run this probe.';
+  }
   if (issuedStatus === 403) {
     return 'the API key and site are valid, so the source user most likely needs a web sign-in: ' +
       'run `bun run mb:web-login` (scripts/mb-web-login.ts) at a screen, then re-run this probe. ' +
@@ -72,6 +76,17 @@ function tokenRefusalHint(issuedStatus: number, siteStatus: number): string | un
   }
   return 'the API key is fine, so this is MINDBODY_SOURCE_NAME or MINDBODY_SOURCE_PASSWORD. ' +
     'Fix the 1Password item, then restart the sidecar: the values are read at launch.';
+}
+
+const isSuccess = (status: number): boolean => status >= 200 && status < 300;
+
+function unreadableReply(status: number, reason: string): MindbodyAnswerOrTransportFailure {
+  return { status: NO_USABLE_REPLY_STATUS, data: `HTTP ${status} reply could not be read: ${reason}` };
+}
+
+function requireJsonObject(answer: MindbodyAnswerOrTransportFailure): MindbodyAnswerOrTransportFailure {
+  const isObject = typeof answer.data === 'object' && answer.data !== null;
+  return isSuccess(answer.status) && !isObject ? unreadableReply(answer.status, 'the body is not a JSON object') : answer;
 }
 
 async function send(
@@ -82,9 +97,10 @@ async function send(
     return { status: response.status, data: response.data };
   } catch (error: unknown) {
     if (axios.isAxiosError(error) && error.response) {
+      if (isSuccess(error.response.status)) return unreadableReply(error.response.status, error.message);
       return { status: error.response.status, data: error.response.data };
     }
-    return { status: NO_RESPONSE_STATUS, data: error instanceof Error ? error.message : String(error) };
+    return { status: NO_USABLE_REPLY_STATUS, data: `no response ${error instanceof Error ? error.message : String(error)}` };
   }
 }
 
@@ -132,27 +148,28 @@ async function checkSourceCredentialsIssueToken(
   keyHeaders: Record<string, string>,
   siteStatus: number,
   report: Report
-): Promise<boolean> {
-  const issued = await send(() =>
-    http.post(
-      '/usertoken/issue',
-      { Username: env.MINDBODY_SOURCE_NAME, Password: env.MINDBODY_SOURCE_PASSWORD },
-      { headers: { ...keyHeaders, 'Content-Type': 'application/json' } }
+): Promise<TokenStepOutcome> {
+  const issued = requireJsonObject(
+    await send(() =>
+      http.post(
+        '/usertoken/issue',
+        { Username: env.MINDBODY_SOURCE_NAME, Password: env.MINDBODY_SOURCE_PASSWORD },
+        { headers: { ...keyHeaders, 'Content-Type': 'application/json' } }
+      )
     )
   );
   const token = issued.status === 200 ? (issued.data as { AccessToken?: unknown } | null)?.AccessToken : undefined;
-  const tokenIssued = typeof token === 'string' && token.length > 0;
-  if (tokenIssued) {
+  if (typeof token === 'string' && token.length > 0) {
     report.pass('POST /usertoken/issue -> 200 (source credentials authenticate)');
-  } else {
-    const reason = issued.status === 200 ? '200 with no AccessToken in the answer' : describe(issued);
-    report.fail(`POST /usertoken/issue -> ${reason}`, tokenRefusalHint(issued.status, siteStatus));
+    return 'issued';
   }
-  return tokenIssued;
+  const reason = issued.status === 200 ? '200 with no AccessToken in the answer' : describe(issued);
+  report.fail(`POST /usertoken/issue -> ${reason}`, tokenRefusalHint(issued.status, siteStatus));
+  return CREDENTIAL_REFUSAL_STATUSES.has(issued.status) ? 'refused' : 'inconclusive';
 }
 
 type ClientRecordRead =
-  | { outcome: 'not-on-site' | 'failed' }
+  | { outcome: 'not-on-site' | 'failed' | 'inconclusive' }
   | { outcome: 'found'; firstName?: unknown; lastName?: unknown };
 
 async function readClientRecordWithApiKeyOnly(
@@ -161,8 +178,8 @@ async function readClientRecordWithApiKeyOnly(
   keyHeaders: Record<string, string>,
   report: Report
 ): Promise<ClientRecordRead> {
-  const record = await send(() =>
-    http.get('/client/clientcompleteinfo', { params: { ClientId: clientId }, headers: keyHeaders })
+  const record = requireJsonObject(
+    await send(() => http.get('/client/clientcompleteinfo', { params: { ClientId: clientId }, headers: keyHeaders }))
   );
   const client = (record.data as { Client?: { Id?: unknown; FirstName?: unknown; LastName?: unknown } } | null)
     ?.Client;
@@ -174,7 +191,7 @@ async function readClientRecordWithApiKeyOnly(
   }
   if (!isThisClient) {
     report.fail(`GET /client/clientcompleteinfo -> ${describe(record)}`);
-    return { outcome: 'failed' };
+    return { outcome: CREDENTIAL_REFUSAL_STATUSES.has(record.status) ? 'failed' : 'inconclusive' };
   }
   report.pass(`GET /client/clientcompleteinfo -> client ${clientId} exists on this site`);
   return { outcome: 'found', firstName: client?.FirstName, lastName: client?.LastName };
@@ -238,6 +255,7 @@ async function checkClientSteps(
 
 function verdict(
   credentialFailed: boolean,
+  tokenOutcome: TokenStepOutcome,
   clientOutcome: ClientStepOutcome,
   clientId: string | undefined,
   report: Report
@@ -245,6 +263,10 @@ function verdict(
   report.line('');
   if (credentialFailed || clientOutcome === 'failed') {
     report.line('Verdict: auth is broken. Correcting 1Password alone changes nothing for a running sidecar: restart it.');
+    return EXIT_CREDENTIAL_FAILED;
+  }
+  if (tokenOutcome === 'inconclusive' || clientOutcome === 'inconclusive') {
+    report.line('Verdict: inconclusive. Mindbody gave no usable answer to a step above, which says nothing about the credentials. Re-run before changing 1Password.');
     return EXIT_CREDENTIAL_FAILED;
   }
   if (clientOutcome === 'not-on-site') {
@@ -277,10 +299,10 @@ export async function runProbe(options: ProbeOptions): Promise<number> {
   const keyHeaders = { 'Api-Key': env.MINDBODY_API_KEY!, SiteId: env.MINDBODY_SITE_ID!, Accept: 'application/json' };
 
   const site = await checkApiKeyAndSiteId(http, keyHeaders, report);
-  const tokenIssued = await checkSourceCredentialsIssueToken(http, env, keyHeaders, site.status, report);
-  const clientOutcome = await checkClientSteps(options, http, keyHeaders, tokenIssued, report);
+  const tokenOutcome = await checkSourceCredentialsIssueToken(http, env, keyHeaders, site.status, report);
+  const clientOutcome = await checkClientSteps(options, http, keyHeaders, tokenOutcome === 'issued', report);
 
-  return verdict(site.status !== 200 || !tokenIssued, clientOutcome, options.clientId, report);
+  return verdict(site.status !== 200 || tokenOutcome === 'refused', tokenOutcome, clientOutcome, options.clientId, report);
 }
 
 export function parseArgs(argv: string[]): ParsedArgs {
