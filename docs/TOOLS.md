@@ -556,6 +556,8 @@ Get detailed schedule availability.
 - `startDate` (optional): Start date
 - `endDate` (optional): End date
 
+**Returns:** `{ appointments, availabilities, unavailabilities, totalItems }`. `totalItems` is the number of rows in the three lists together, not Mindbody's `TotalResults`, which counts staff members on this endpoint.
+
 ## 🎓 Enrollments (Courses/Workshops)
 
 Mindbody has no enrollment record of its own. An enrollment is a class schedule whose program has `ScheduleType: Enrollment`; each session is a class on that schedule; a client's seat in a session is a visit on the client's schedule. The visit record carries no enrollment marker (`VisitType`/`TypeGroup` are identical for enrollment and drop-in visits on the sandbox), so the tools resolve each visit's class and keep it only when the class's program is an enrollment program. Changing a client's dates has no API operation: cancel the sessions with `cancelEnrollmentVisits`, then `addClientToEnrollment` again with `enrollOpenDates` or `enrollDateForward`.

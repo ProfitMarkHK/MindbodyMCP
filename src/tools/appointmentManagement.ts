@@ -993,7 +993,7 @@ export async function getScheduleItemsTool(
   totalItems: number;
 }> {
   const dates = await withDefaultDates(startDate, endDate, 7, client, cache);
-  const { items: scheduleRows, totalResults } = await fetchAllPages<any>(
+  const { items: scheduleRows } = await fetchAllPages<any>(
     client,
     '/appointment/scheduleitems',
     {
@@ -1057,6 +1057,6 @@ export async function getScheduleItemsTool(
     appointments,
     availabilities,
     unavailabilities,
-    totalItems: totalResults || appointments.length,
+    totalItems: appointments.length + availabilities.length + unavailabilities.length,
   };
 }

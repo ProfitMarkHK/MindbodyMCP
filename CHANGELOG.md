@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `getScheduleItems` returned the number of staff members as `totalItems`. It now counts the appointments, availabilities and unavailabilities returned.
 - Write tools also refuse a non-boolean `requirePayment`, `waitlist`, `inStore`, `staffRequested` or `useAccountCredit` before any request. `addClientToEnrollment` read `waitlist: "false"` as true, which skipped its duplicate-booking guard.
 - An invalid `MINDBODY_LATE_CANCEL_WINDOW_HOURS` (`24h`, `0`) was treated as unset, so `cancelClientBooking` with `lateCancel` omitted sent a normal cancel inside the intended window. It is now refused before any request, as invalid rules are; `lateCancel: false` still works.
 - The duplicate-booking guard of `addClientToEnrollment` missed a session the client already held when `enrollOpenDates` was not in the exact `YYYY-MM-DDTHH:mm:ss` text form. Seconds may now be left out, and a date with an offset, `Z` or fractional seconds is refused before any request.
