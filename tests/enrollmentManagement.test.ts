@@ -284,6 +284,23 @@ describe("addClientToEnrollmentTool", () => {
     expect(client.callCount).toBe(0);
   });
 
+  it("B140: clears the class cache after a booking, but not after a dry run or a failed POST", async () => {
+    const cachedAfter = async (test: boolean, onPost: () => unknown) => {
+      const client = new RecordingClient(onPost);
+      client.cache.set("classes-read-earlier", 1);
+      await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, undefined, undefined, false, false, test, undefined, client, client.cache);
+      expect(client.posts).toHaveLength(1);
+      return client.cache.get("classes-read-earlier");
+    };
+    const booked = () => ({ Id: SCHEDULE_ID, Classes: [] });
+    const lost = () => {
+      throw new Error("timeout of 30000ms exceeded");
+    };
+    expect(await cachedAfter(true, booked)).toBe(1);
+    expect(await cachedAfter(false, booked)).toBeNull();
+    expect(await cachedAfter(false, lost)).toBe(1);
+  });
+
   it("reports an upstream error as success: false", async () => {
     const client = new RecordingClient(() => {
       throw new Error("Mindbody API Error: Enrollment is full (Code: EnrollmentFull)");
