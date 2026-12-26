@@ -614,7 +614,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   - **Refresh on 401** (`src/api/client.ts` response interceptor) is covered only
     for the replay-once step (`tests/api-client-retry.test.ts`, no source
     credentials); the token re-issue itself is covered by
-    `tests/auth-fail-closed.test.ts`.
+    `tests/token-renewal.test.ts`.
   - **Per-property `description` coverage** in `inputSchema` is not asserted:
     `updateClient.updates` and its 13 nested properties carry no `description`, so
     a universal check would fail on the current source. Tool-level descriptions

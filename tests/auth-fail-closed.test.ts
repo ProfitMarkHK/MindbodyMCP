@@ -57,15 +57,6 @@ describe("user token fail-close: no call goes out with the API key alone", () =>
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("sends the bearer token when one is issued", async () => {
-    post.mockResolvedValue({ data: { AccessToken: "tok-1", Expires: new Date(Date.now() + 3_600_000).toISOString() } });
-
-    const headers = await mindbodyAuth.getAuthHeaders();
-
-    expect(headers.Authorization).toBe("Bearer tok-1");
-    expect(headers["Api-Key"]).toBe(STUB_FIXTURES.apiKey);
-  });
-
   it("throws, with Mindbody's message, when the issue is refused", async () => {
     post.mockImplementation(refuseIssue(403, "Stub refused to issue a token"));
 
@@ -110,16 +101,6 @@ describe("user token fail-close: no call goes out with the API key alone", () =>
 
     expect(tokens).toEqual(["tok-3", "tok-3", "tok-3"]);
     expect(post).toHaveBeenCalledTimes(1);
-  });
-
-  it("issues again once the cached token has expired", async () => {
-    post
-      .mockResolvedValueOnce({ data: { AccessToken: "old", Expires: new Date(Date.now() - 1_000).toISOString() } })
-      .mockResolvedValueOnce({ data: { AccessToken: "new", Expires: new Date(Date.now() + 3_600_000).toISOString() } });
-
-    await mindbodyAuth.getUserToken();
-    await expect(mindbodyAuth.getUserToken()).resolves.toBe("new");
-    expect(post).toHaveBeenCalledTimes(2);
   });
 });
 

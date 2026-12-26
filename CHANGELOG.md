@@ -169,6 +169,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dead code with no caller: unused request and response types, date helpers, the unused general cache, two unread error marker fields, an unused constant, the `rimraf` dev dependency, the root `.npmignore`, `docs/swagger-ui.html` and `tests/test-bun-compat.ts`. No tool changes behaviour.
 - The copy of the DNS-rebinding settings passed to the MCP SDK's SSE transport. The server's own Host and Origin check runs first on every `GET /sse` and `POST /sse` with the same settings, so the SDK's check could never reject anything. Requests are accepted and refused as before.
 - The secret scan repeated in each of the four publish jobs of the release workflow. The `preflight` job still runs it on the same commit, and no publish job starts unless `preflight` passes.
+- Two token tests in `tests/auth-fail-closed.test.ts` (bearer attached, expired token re-issued) that repeated the OAuth tests in `tests/e2e-mcp-server.test.ts`.
 
 ### Security
 - The SSE transport authenticates inbound clients with `MCP_AUTH_TOKEN` (constant-time compare). Every request except `GET /health` and `OPTIONS` without the token gets `401`, before a session is created and before the DNS-rebinding check. Previously anyone who could reach the port could open sessions with the server's Mindbody credentials (#40).
