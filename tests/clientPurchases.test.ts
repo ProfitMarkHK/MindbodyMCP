@@ -181,6 +181,26 @@ describe("getClientPurchasesTool (issue #25)", () => {
     expect(client.calls.length).toBe(0);
   });
 
+  it.each([
+    ["a future date ends on its own day", "2026-12-25", "2026-12-25T00:00:00", "2026-12-25T23:59:59"],
+    ["a future timestamp ends on its own day", "2026-12-25T10:30:00", "2026-12-25T10:30:00", "2026-12-25T23:59:59"],
+    ["tomorrow at the site, already today in UTC, ends on its own day", "2026-11-01", "2026-11-01T00:00:00", "2026-11-01T23:59:59"],
+    ["today at the site ends today", "2026-10-31", "2026-10-31T00:00:00", "2026-10-31T23:59:59"],
+    ["a past date still runs through today", "2024-06-15", "2024-06-15T00:00:00", "2026-10-31T23:59:59"],
+  ])("a lone startDate never sends an inverted range: %s", async (_case, startDate, StartDate, EndDate) => {
+    const client = purchasesClient([]);
+    await getClientPurchasesTool("c-1", { startDate }, client, client.cache, new Date("2026-11-01T05:00:00Z"));
+    const { params } = client.purchaseCalls()[0];
+    expect(params).toMatchObject({ StartDate, EndDate });
+    expect(String(params.StartDate) <= String(params.EndDate)).toBe(true);
+  });
+
+  it.each(["2025-02-29", "2026-13-01", "yesterday"])("refuses a lone startDate that is not a real calendar day: %s", async (startDate) => {
+    const client = purchasesClient([]);
+    await expect(getClientPurchasesTool("c-1", { startDate }, client, client.cache)).rejects.toThrow("a valid calendar date");
+    expect(client.calls.length).toBe(0);
+  });
+
   it("maps every listed field, including the nested sale items and payments", async () => {
     const client = purchasesClient([SANDBOX_OVERRIDDEN_PRICE_SALE]);
     const result = await getClientPurchasesTool("100000123", { startDate: "2026-10-28", endDate: "2026-10-28" }, client, client.cache);

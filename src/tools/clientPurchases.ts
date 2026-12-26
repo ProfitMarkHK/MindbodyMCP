@@ -77,8 +77,10 @@ async function purchaseDateRange(
   if (options.endDate) {
     return { start: options.startDate || defaultStartBefore(options.endDate), end: options.endDate };
   }
+  const startDay = options.startDate ? calendarDayOf('startDate', options.startDate) : undefined;
   const defaults = await defaultDateRange(-CLIENT_PURCHASES_DEFAULT_DAYS, client, cache, now);
-  return { start: options.startDate || defaults.start, end: defaults.end };
+  if (!startDay) return defaults;
+  return { start: options.startDate, end: startDay > defaults.end ? startDay : defaults.end };
 }
 
 export async function getClientPurchasesTool(
