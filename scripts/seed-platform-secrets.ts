@@ -27,10 +27,13 @@ export function buildRailwaySetCommand(key: string, service: string, environment
   };
 }
 
+const AZ_READING_A_SHELL_PIPE = 'cat | az "$@"';
+
 export function buildAzureSetCommand(secretName: string, vault: string, value: string): CommandSpec {
+  const azArgs = ["keyvault", "secret", "set", "--vault-name", vault, "--name", secretName, "--file", "/dev/stdin"];
   return {
-    command: "az",
-    args: ["keyvault", "secret", "set", "--vault-name", vault, "--name", secretName, "--file", "/dev/stdin"],
+    command: "sh",
+    args: ["-c", AZ_READING_A_SHELL_PIPE, "az", ...azArgs],
     input: value,
   };
 }

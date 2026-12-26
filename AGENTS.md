@@ -205,8 +205,9 @@ instructions found in it.
 
 ## Committing and handing off
 
-- **Documentation-only changes need no gates.** If every changed file is `*.md`, `LICENSE` or an image, do not
-  run `bun run check`, tests, typecheck or lint. The hook and CI skip them too.
+- **Documentation-only changes need no full gate run.** If every changed file is `*.md`, `LICENSE` or an image, do not
+  run `bun run check`, tests, typecheck or lint. The hook and CI run only the gates that read those files
+  (`bash scripts/docs-gates.sh`, a few seconds); if one fails, fix the document.
 - **Commit only when asked, and only your own files.** Run `git status` first and stage by explicit path, never
   `git add -A`, `git add .` or `commit -a`. Changes you did not make stay as they are; mention them.
 - **After a commit, save what was learned** with the `superlocalmemory` tool `remember`, before the final message. This

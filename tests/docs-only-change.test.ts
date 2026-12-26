@@ -1,6 +1,6 @@
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const posix = (path: string): string => path.replace(/\\/g, "/");
 const MATCHER = posix(join(REPO_ROOT, "scripts", "docs-only-change.sh"));
 const CI_SCRIPT = posix(join(REPO_ROOT, "scripts", "ci-code-changed.sh"));
+const DOCS_GATES = posix(join(REPO_ROOT, "scripts", "docs-gates.sh"));
 const HOOK = posix(join(REPO_ROOT, ".githooks", "pre-commit"));
 const decoder = new TextDecoder();
 
@@ -71,12 +72,24 @@ function ciResult(dir: string, base: string) {
   return bashRun('bash "$1"', [CI_SCRIPT], dir, { EVENT: "pull_request", PR_BASE: base });
 }
 
+function commitThenRenameCodeToMarkdown(dir: string): string {
+  mkdirSync(join(dir, "src"));
+  mkdirSync(join(dir, "docs"));
+  writeFileSync(join(dir, "src", "x.ts"), "export const x = 1;\n".repeat(20));
+  git(dir, "add", "src/x.ts");
+  git(dir, "commit", "-q", "-m", "code");
+  const base = git(dir, "rev-parse", "HEAD");
+  git(dir, "mv", "src/x.ts", "docs/x.md");
+  return base;
+}
+
 function prepareHookRepo(dir: string): void {
   mkdirSync(join(dir, "scripts"));
   mkdirSync(join(dir, ".githooks"));
   writeFileSync(join(dir, "scripts", "docs-only-change.sh"), readFileSync(MATCHER));
   writeFileSync(join(dir, ".githooks", "pre-commit"), readFileSync(HOOK));
-  writeFileSync(join(dir, "scripts", "check-gates.sh"), '#!/usr/bin/env bash\necho GATES_RAN\n');
+  writeFileSync(join(dir, "scripts", "check-gates.sh"), '#!/usr/bin/env bash\necho FULL_GATES_RAN\n');
+  writeFileSync(join(dir, "scripts", "docs-gates.sh"), '#!/usr/bin/env bash\necho DOCS_GATES_RAN\nexit "${DOCS_GATES_EXIT:-0}"\n');
 }
 
 describe("docs-only-change matcher", () => {
@@ -123,7 +136,7 @@ describe("ci-code-changed.sh end to end", () => {
 
       const result = ciResult(dir, base);
       expect(result.code).toBe(0);
-      expect(result.stdout.trim()).toBe("code=false");
+      expect(result.stdout.trim().split("\n")).toEqual(["code=false", "docs=true"]);
     });
   });
 
@@ -140,6 +153,16 @@ describe("ci-code-changed.sh end to end", () => {
       git(dir, "add", "-A");
       git(dir, "commit", "-q", "-m", "mixed");
       expect(ciResult(dir, base).stdout.trim()).toBe("code=true");
+    });
+  });
+
+  it("prints code=true when a code file is renamed to a documentation path", () => {
+    withRepo((dir) => {
+      const base = commitThenRenameCodeToMarkdown(dir);
+      git(dir, "commit", "-q", "-m", "rename");
+      expect(ciResult(dir, base).stdout.trim()).toBe("code=true");
+      const pushed = bashRun('bash "$1"', [CI_SCRIPT], dir, { EVENT: "push", PUSH_BEFORE: base });
+      expect(pushed.stdout.trim()).toBe("code=true");
     });
   });
 
@@ -179,8 +202,50 @@ describe("ci-code-changed.sh and open pull requests", () => {
   });
 });
 
+describe("docs-gates.sh", () => {
+  const runWithFakeBun = (failingArgument: string) => {
+    const bin = mkdtempSync(join(tmpdir(), "docs-gates-bin-"));
+    try {
+      const fakeBun = join(bin, "bun");
+      writeFileSync(fakeBun, '#!/usr/bin/env bash\necho "bun $*"\ncase "$*" in *"$FAILING_ARGUMENT"*) exit 1 ;; esac\n');
+      chmodSync(fakeBun, 0o755);
+      return bashRun('PATH="$(cd "$2" && pwd):$PATH" bash "$1"', [DOCS_GATES, posix(bin)], REPO_ROOT, {
+        FAILING_ARGUMENT: failingArgument,
+      });
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  };
+
+  it("runs the review gates and the documentation tests, and passes when both pass", () => {
+    const result = runWithFakeBun("nothing fails");
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("bun scripts/review-gates.ts");
+    expect(result.stdout).toContain("tests/deviation-records.test.ts");
+  });
+
+  it("fails when either one fails, and still runs the other", () => {
+    for (const failing of ["review-gates.ts", "deviation-records.test.ts"]) {
+      const result = runWithFakeBun(failing);
+      expect(result.code).toBe(1);
+      expect(result.stdout).toContain("review-gates.ts");
+      expect(result.stdout).toContain("deviation-records.test.ts");
+    }
+  });
+
+  it("names every test file that mentions a Markdown path, except those that only write scratch files", () => {
+    const writesOnlyScratchMarkdown = ["docs-only-change.test.ts", "review-gates.test.ts", "worktree-setup.test.ts"];
+    const gates = readFileSync(DOCS_GATES, "utf8");
+    const mentionsMarkdown = readdirSync(join(REPO_ROOT, "tests"))
+      .filter((file) => file.endsWith(".test.ts") && !writesOnlyScratchMarkdown.includes(file))
+      .filter((file) => /["'`][\w./-]+\.md["'`]/.test(readFileSync(join(REPO_ROOT, "tests", file), "utf8")));
+    expect(mentionsMarkdown).toContain("deviation-records.test.ts");
+    expect(mentionsMarkdown.filter((file) => !gates.includes(`tests/${file}`))).toEqual([]);
+  });
+});
+
 describe("pre-commit end to end", () => {
-  it("skips the gates for README.md plus an image", () => {
+  it("runs only the documentation gates for README.md plus an image", () => {
     withRepo((dir) => {
       prepareHookRepo(dir);
       mkdirSync(join(dir, "docs"));
@@ -191,7 +256,19 @@ describe("pre-commit end to end", () => {
       const result = bashRun('bash "$1"', [posix(join(dir, ".githooks", "pre-commit"))], dir);
       expect(result.code).toBe(0);
       expect(result.stdout).toContain("documentation-only commit");
-      expect(result.stdout).not.toContain("GATES_RAN");
+      expect(result.stdout).toContain("DOCS_GATES_RAN");
+      expect(result.stdout).not.toContain("FULL_GATES_RAN");
+    });
+  });
+
+  it("blocks a documentation-only commit when a documentation gate fails", () => {
+    withRepo((dir) => {
+      prepareHookRepo(dir);
+      writeFileSync(join(dir, "README.md"), "changed\n");
+      git(dir, "add", "README.md");
+      const result = bashRun('bash "$1"', [posix(join(dir, ".githooks", "pre-commit"))], dir, { DOCS_GATES_EXIT: "1" });
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("a gate failed, so nothing was committed");
     });
   });
 
@@ -208,9 +285,19 @@ describe("pre-commit end to end", () => {
 
         const result = bashRun('bash "$1"', [posix(join(dir, ".githooks", "pre-commit"))], dir);
         expect(result.code).toBe(0);
-        expect(result.stdout).toContain("GATES_RAN");
+        expect(result.stdout).toContain("FULL_GATES_RAN");
         expect(result.stdout).not.toContain("documentation-only commit");
       });
     }
+  });
+
+  it("runs the gates when a code file is renamed to a documentation path", () => {
+    withRepo((dir) => {
+      prepareHookRepo(dir);
+      commitThenRenameCodeToMarkdown(dir);
+      const result = bashRun('bash "$1"', [posix(join(dir, ".githooks", "pre-commit"))], dir);
+      expect(result.stdout).toContain("FULL_GATES_RAN");
+      expect(result.stdout).not.toContain("documentation-only commit");
+    });
   });
 });

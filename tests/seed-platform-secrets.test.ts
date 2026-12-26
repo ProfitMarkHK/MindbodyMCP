@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultSatContext, type CommandResult, type CommandSpec } from "../scripts/op-sat.js";
+import { defaultRunner, defaultSatContext, type CommandResult, type CommandSpec } from "../scripts/op-sat.js";
 import { REF_FILE_ENV } from "../scripts/mcp-launch.js";
 import {
   azureSecretName,
@@ -15,6 +15,8 @@ import {
 } from "../scripts/seed-platform-secrets.js";
 
 const SAT = "ops_fake";
+const AZ_READING_A_SHELL_PIPE = ["-c", 'cat | az "$@"', "az"];
+const isAzWrite = (spec: CommandSpec): boolean => spec.command === "sh" && spec.args[1] === AZ_READING_A_SHELL_PIPE[1];
 const PLATFORM_KEYS = ["MINDBODY_API_KEY", "MINDBODY_SITE_ID", "MINDBODY_SOURCE_NAME", "MINDBODY_SOURCE_PASSWORD"];
 const REFS = PLATFORM_KEYS.map((key) => `${key}=op://v/i/f`).join("\n");
 
@@ -94,8 +96,9 @@ describe("pure command builders", () => {
 
   it("builds Azure set commands that read the value from stdin, never a value in argv", () => {
     const spec = buildAzureSetCommand("prod-mindbody-api-key", "vault", SAT);
-    expect(spec.command).toBe("az");
+    expect(spec.command).toBe("sh");
     expect(spec.args).toEqual([
+      ...AZ_READING_A_SHELL_PIPE,
       "keyvault",
       "secret",
       "set",
@@ -110,6 +113,29 @@ describe("pure command builders", () => {
     expect(spec.args.join(" ")).not.toContain(SAT);
     expect(azureSecretName("MINDBODY_API_KEY", "prod")).toBe("prod-mindbody-api-key");
     expect(azureSecretName("MINDBODY_API_KEY", "prod", "custom")).toBe("custom-mindbody-api-key");
+  });
+
+  it.skipIf(process.platform === "win32")("gives az a standard input it can open as /dev/stdin, and az's exit code decides", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "seed-fake-az-"));
+    try {
+      const fakeAz = join(bin, "az");
+      writeFileSync(fakeAz, '#!/bin/sh\nfor last; do :; done\nprintf "%s|" "$@"\ncat "$last" || exit 1\nexit "${FAKE_AZ_EXIT:-0}"\n');
+      chmodSync(fakeAz, 0o755);
+      const env = { PATH: `${bin}:${process.env.PATH}` };
+      const value = `${SAT} with "quotes" and $(substitution)\n`;
+      const spec = buildAzureSetCommand("prod-mindbody-api-key", "vault", value);
+
+      const stored = await defaultRunner.run({ ...spec, env });
+      expect(stored).toEqual({
+        exitCode: 0,
+        stdout: `keyvault|secret|set|--vault-name|vault|--name|prod-mindbody-api-key|--file|/dev/stdin|${value}`,
+        stderr: "",
+      });
+      const refused = await defaultRunner.run({ ...spec, env: { ...env, FAKE_AZ_EXIT: "3" } });
+      expect(refused.exitCode).toBe(3);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
   });
 
   it("maps environment names to profiles", () => {
@@ -158,16 +184,16 @@ describe("seed", () => {
     try {
       writeRefs(home);
       const runner = recordingRunner((spec) => {
-        if (spec.command === "az") {
+        if (isAzWrite(spec)) {
           expect(spec.args[spec.args.length - 1]).toBe("/dev/stdin");
           expect(spec.args.join(" ")).not.toMatch(/ops_fake|resolved-/);
         }
       });
       captureLogs();
       expect(await seed("azure", "prod", context(home, { AZURE_KEYVAULT: "vault" }, { runner }))).toBe(0);
-      const writes = runner.calls.filter((spec) => spec.command === "az");
+      const writes = runner.calls.filter(isAzWrite);
       expect(writes).toHaveLength(4);
-      expect(writes[0].args[6]).toBe("prod-mindbody-api-key");
+      expect(writes[0].args[9]).toBe("prod-mindbody-api-key");
       expect(writes.map((spec) => spec.input)).toEqual(PLATFORM_KEYS.map(resolvedValue));
       expect(logs).toEqual(PLATFORM_KEYS.map((key) => `seeded ${key}`));
     } finally {
@@ -191,7 +217,7 @@ describe("seed", () => {
       await expect(seed("azure", "prod", context(home, { AZURE_KEYVAULT: "vault" }, { runner }))).rejects.toThrow(
         /Failed to seed MINDBODY_API_KEY/
       );
-      const azCalls = calls.filter((spec) => spec.command === "az");
+      const azCalls = calls.filter(isAzWrite);
       expect(azCalls).toHaveLength(1);
       expect(azCalls[0].args.at(-1)).toBe("/dev/stdin");
       expect(azCalls[0].input).toBe(resolvedValue("MINDBODY_API_KEY"));
