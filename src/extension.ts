@@ -10,7 +10,6 @@ export const EXTENSION_FIXED_ENV = {
 } as const;
 
 async function startExtension(): Promise<void> {
-  delete process.env.MINDBODY_AUTH_MODE;
   Object.assign(process.env, EXTENSION_FIXED_ENV);
   process.argv.splice(2);
   const { startServer } = await import('./index.js');
