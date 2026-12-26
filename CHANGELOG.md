@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `setStylistTier` and `setSessionTypeService` reported a failure when the audit log could not be written, although the new pricing map was already saved and in use. They now report success with an `auditWarning`.
 - `getTeacherSchedule` ignored `endDate` when `startDate` was omitted and returned only 7 days. It now runs from today to `endDate`.
 - `getTeacherSchedule` failed for most teachers if one staff row had no `Name`. Such a row is now matched by first and last name.
 - `getSites` with an explicit `siteId` returned the configured site's location count as that site's `totalLocations`. The field is now left out for any site other than `MINDBODY_SITE_ID`.

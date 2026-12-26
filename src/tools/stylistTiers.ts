@@ -75,7 +75,7 @@ export async function setStylistTierTool(
   staffId: number,
   tier: StylistTier | null,
   client: IMindbodyClient = mindbodyClient
-): Promise<{ status: 'updated'; staffId: number; name: string | null; old: StylistTier | null; new: StylistTier | null; mapVersion: string }> {
+): Promise<{ status: 'updated'; staffId: number; name: string | null; old: StylistTier | null; new: StylistTier | null; mapVersion: string; auditWarning?: string }> {
   assertPositiveStaffId(staffId);
   assertKnownTier(tier);
   const siteId = requiredSiteId();
@@ -91,8 +91,8 @@ export async function setStylistTierTool(
   const expected = state.status === 'ok' ? state.mapVersion : 'absent';
   const old = base.staff[key] ?? null;
 
-  const { mapVersion } = await savePricingMap(siteId, withStaffTier(base, key, tier), expected, [
+  const saved = await savePricingMap(siteId, withStaffTier(base, key, tier), expected, [
     { kind: 'staff', key, old, new: tier },
   ]);
-  return { status: 'updated', staffId, name: names.get(key) ?? null, old, new: tier, mapVersion };
+  return { status: 'updated', staffId, name: names.get(key) ?? null, old, new: tier, ...saved };
 }

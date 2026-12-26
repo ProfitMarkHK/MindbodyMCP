@@ -129,7 +129,7 @@ export async function setSessionTypeServiceTool(
 
   const next = withSessionTypeService(base, key, tier, serviceId);
 
-  const { mapVersion } = await savePricingMap(siteId, next, expected, [
+  const saved = await savePricingMap(siteId, next, expected, [
     { kind: 'sessionType', key, tier, old: oldServiceId, new: serviceId },
   ]);
   return {
@@ -139,7 +139,7 @@ export async function setSessionTypeServiceTool(
     old: oldServiceId,
     new: serviceId,
     serviceName,
-    mapVersion,
+    ...saved,
   };
 }
 
