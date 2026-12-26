@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `scripts/mcp-sidecar.sh --background` now refuses to start when `curl` is missing. It used to start a working server, wait 90 seconds for a health check that could not run, and kill it.
 - `scripts/mcp-sidecar.ps1 -Profile` now accepts `PROD` or `Sandbox` in any case. It used to pass the name on as typed, and the launcher refused it.
 - `bun run op-sat install` now refuses empty input before it touches the OS store. Pressing Enter at the prompt used to replace the working token with an empty one.
 - The OAuth probe's callback listener now refuses a `fragment` response, the default for a web client, and points at `--url` then `--code`. It used to wait for a callback that could not carry the code.

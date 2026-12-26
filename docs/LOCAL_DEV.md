@@ -69,6 +69,8 @@ is a bug.
   and exits 0 instead of starting a second copy. Anything else answering on the port is
   refused, because `/health` does not say which site it serves. On posix that check needs
   `lsof` and `ps -o`; without them a healthy port is refused.
+- On posix, `--background` needs `curl` for its health check and refuses to start without it.
+  Foreground mode does not need it.
 - Port held but unhealthy → it refuses and points at `-Stop` / `--stop`, rather than
   launching into `EADDRINUSE`.
 - On Windows, Hyper-V and WSL reserve port ranges that can cover 3000 and 3001 and can

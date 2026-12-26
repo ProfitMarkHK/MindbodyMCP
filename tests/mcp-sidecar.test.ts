@@ -1,5 +1,5 @@
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -72,6 +72,49 @@ describe("mcp-sidecar port validation", () => {
       const r = runSidecar(home, ["--port", "1@example.com"]);
       expect(r.code).toBe(2);
       expect(r.stderr).toContain("Invalid --port '1@example.com' (expected a number)");
+    });
+  }, SIDECAR_TIMEOUT_MS);
+});
+
+function writeCommand(bin: string, name: string, body: string): void {
+  writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+}
+
+function runSidecarWithOnlyTheseCommands(home: string, bin: string, args: string[]) {
+  const replacePathThenRunScript = 'PATH="$(cd "$1" && pwd)"; shift; . "$0"';
+  const result = Bun.spawnSync(
+    ["bash", "-c", replacePathThenRunScript, SIDECAR.replaceAll("\\", "/"), bin.replaceAll("\\", "/"), "--port", UNLISTENED_PORT, ...args],
+    { env: { PATH: process.env.PATH ?? "", HOME: home, MINDBODY_OP_REF_FILE: join(home, "refs.env") }, stdout: "pipe", stderr: "pipe" }
+  );
+  return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
+}
+
+function linkSystemCommands(bin: string, names: string[]): void {
+  const located = Bun.spawnSync(["bash", "-c", 'command -v "$@"', "_", ...names], { env: { PATH: process.env.PATH ?? "" }, stdout: "pipe" });
+  const paths = located.stdout.toString().trim().split("\n");
+  expect(paths).toHaveLength(names.length);
+  names.forEach((name, i) => writeCommand(bin, name, `exec "${paths[i]}" "$@"`));
+}
+
+describe("mcp-sidecar --background without curl", () => {
+  it("refuses before it starts a server whose health it could never see", () => {
+    withHome((home) => {
+      const bin = join(home, "bin");
+      mkdirSync(bin);
+      writeFileSync(join(home, "refs.env"), "");
+      linkSystemCommands(bin, ["dirname", "mkdir", "cat", "sleep", "tail", "rm", "nohup"]);
+      writeCommand(bin, "op", "exit 0");
+      writeCommand(bin, "bun", ': > "$HOME/server-started"');
+
+      const refused = runSidecarWithOnlyTheseCommands(home, bin, ["--background"]);
+      expect(refused.stderr).toContain("--background needs an HTTP client on PATH for its health check");
+      expect(refused.code).toBe(1);
+      expect(existsSync(join(home, "server-started"))).toBe(false);
+
+      const foreground = runSidecarWithOnlyTheseCommands(home, bin, []);
+      expect(foreground.stderr).toBe("");
+      expect(foreground.code).toBe(0);
+      expect(existsSync(join(home, "server-started"))).toBe(true);
     });
   }, SIDECAR_TIMEOUT_MS);
 });
