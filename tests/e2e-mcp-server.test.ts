@@ -1015,6 +1015,28 @@ describe('domain — clients (read and write)', () => {
       stub.clearFaults();
     }
   });
+
+  itE2E('B131: addClientArrival reports an unknown outcome when Mindbody answers 500, and posts once', async () => {
+    stub.resetLog();
+    stub.setFault('POST', '/public/v6/client/addarrival', {
+      status: 500,
+      body: { Error: { Message: 'boom', Code: 'ServerError' } },
+    });
+    try {
+      const result = await client.callTool({
+        name: 'addClientArrival',
+        arguments: { clientId: STUB_FIXTURES.clientId, locationId: 1 },
+      });
+      const reported = resultJson(result) as Record<string, unknown>;
+      expect(Object.keys(reported).sort()).toEqual(['message', 'success']);
+      expect(reported.success).toBe(false);
+      expect(reported.message).toContain('the outcome is unknown');
+      expect(reported.message).toContain('Mindbody API Error: boom (Code: ServerError)');
+      expect(stub.requestsTo('/public/v6/client/addarrival', 'POST')).toHaveLength(1);
+    } finally {
+      stub.clearFaults();
+    }
+  });
 });
 
 describe('domain — orders (read and write)', () => {

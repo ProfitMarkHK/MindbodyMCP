@@ -162,6 +162,8 @@ When Mindbody answers without adding an arrival, the result is `success: false`,
 
 When Mindbody's answer does not say whether the arrival was added, the result is `success: false` with no `arrivalAdded`, and the message says the outcome is unknown. Check in Mindbody whether the client was checked in before retrying.
 
+The result has the same shape when the request may have reached Mindbody but its outcome was lost: a 5xx, a timeout, no response at all, or a reply that is not valid JSON. The message then ends with the error detail. A refusal (a 4xx), or an error before the request is sent, returns `success: false`, `arrivalAdded: false` and the error text: the client was not checked in.
+
 ### `getClientAccountBalances`
 Get client's account and credit balances.
 

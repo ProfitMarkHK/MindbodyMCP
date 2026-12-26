@@ -4,6 +4,7 @@ import { usesCallerTokens } from './authMode.js';
 import { errorMessage } from '../utils/errors.js';
 import { assertMethodAllowed, isReadOnlyMode } from '../readOnly.js';
 import { PageReadAhead } from './pageReadAhead.js';
+import { UnknownWriteOutcomeError } from './unknownWriteOutcomeError.js';
 import { classifyFailure, isReplayableMethod, nextStep, type RetryState } from './retryPolicy.js';
 import { PAGED_GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
 
@@ -54,7 +55,7 @@ function unreadableReplyError(config: AxiosRequestConfig, status: number): Error
   if (isReplayableMethod(method)) {
     return new Error(`${base}; refusing to return an empty or partial result`);
   }
-  return new Error(
+  return new UnknownWriteOutcomeError(
     `${base}. The ${method} ${path} was NOT retried: the write may already have been applied by the server, ` +
       `and Mindbody's public API v6 documents no idempotency key that would make a replay safe. ` +
       `Reconcile before retrying: read the record back (appointments, visits, sales, client) and repeat the write only if it did not land.`
@@ -140,7 +141,9 @@ export class MindbodyApiClient implements IMindbodyClient {
   }
 
   private unreconciledError(config: AxiosRequestConfig, error: unknown): Error {
-    return new Error(
+    const wasSentToMindbody = axios.isAxiosError(error);
+    const ErrorType = wasSentToMindbody ? UnknownWriteOutcomeError : Error;
+    return new ErrorType(
       `${this.formatError(error).message}. The ${requestMethod(config)} ${requestPath(config)} was NOT retried: ` +
       `the server may already have applied it, and Mindbody's public API v6 documents no idempotency key ` +
       `that would make a replay safe. Reconcile before retrying: read the record back ` +
