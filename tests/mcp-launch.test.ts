@@ -113,7 +113,7 @@ describe("dev-run secret pointers", () => {
 
       const serverRunner = recordingRunner([
         { exitCode: 0, stdout: SAT, stderr: "" },
-        { exitCode: 0, stdout: SANDBOX_VALUES, stderr: "" },
+        { exitCode: 0, stdout: `${SANDBOX_VALUES}MB_OAUTH_CLIENT_ID=from-ref-file\n`, stderr: "" },
       ]);
       await launch("sandbox", context(home, { runner: serverRunner }));
       expect(serverRunner.calls[2].env?.MB_OAUTH_CLIENT_ID).toBeUndefined();
@@ -211,7 +211,7 @@ describe("dev-run client type", () => {
         { exitCode: 0, stdout: SAT, stderr: "" },
         { exitCode: 0, stdout: SANDBOX_VALUES, stderr: "" },
       ]);
-      await launch("sandbox", context(home, { runner: serverRunner }));
+      await launch("sandbox", context(home, { runner: serverRunner }, { ["MB_OAUTH_CLIENT_SECRET"]: "shell-secret" }));
       expect(serverRunner.calls[2].env?.MB_OAUTH_CLIENT_TYPE).toBeUndefined();
     } finally {
       rmSync(home, { recursive: true, force: true });
