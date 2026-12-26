@@ -85,9 +85,19 @@ server. A changed `MINDBODY_OAUTH_CLIENT_ID` makes every record miss; the server
 reports that as a mass sign-out, not as a caller who never signed in.
 
 A record file the disk refuses to read (an I/O error, a permission fault, too many
-open files) is kept, not removed. Until it can be read the server sends no token
-from it and logs one `[auth]` line with the error code; a sign-in or sign-out that
-depends on it fails and changes nothing.
+open files) is kept, not removed, and the server sends no token from it. The server
+cannot tell whose sign-in is in it, so one such file affects these people:
+
+- **Anyone whose own record can still be read** is not affected, unless they sign in again with
+  the staff login the unreadable file belongs to.
+- **Everyone else, including a person who has never signed in**, is told to sign in,
+  and then cannot: every sign-in and sign-out fails and changes nothing. Storing a
+  second record could later bring back an old staff login, so the server refuses.
+
+Each failed sign-in or sign-out logs one `[auth]` line with the file name and the
+error code. Reads log one line each time a file becomes unreadable. To recover,
+make the named file in `MINDBODY_TOKEN_STORE_DIR` readable again, or remove it;
+removing it signs out only the people who share that record. No restart is needed.
 
 A caller signs in at `https://<hostname>/oauth/start`, behind the same
 Cloudflare Access application as `/mcp`. The route redirects to Mindbody's staff

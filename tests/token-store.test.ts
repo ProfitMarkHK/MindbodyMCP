@@ -365,6 +365,80 @@ describe('encrypted file token store', () => {
       expect(store.get(OTHER_CALLER)).toEqual(token);
     });
 
+    it('after a restart, blocks only callers with no readable record, and removing the named file unblocks them', () => {
+      const directory = tempDirectory();
+      const key = newKey();
+      const writer = new EncryptedFileTokenStore(settingsFor(directory, key));
+      writer.set(CALLER, storedToken('alice-access', { subject: 'staff-a' }));
+      const aliceFile = tokenFiles(directory)[0];
+      writer.set(OTHER_CALLER, storedToken('bob-access', { subject: 'staff-b' }));
+
+      const restarted = new EncryptedFileTokenStore(settingsFor(directory, key));
+      const newcomer = storedToken('carol-access', { subject: 'staff-c' });
+      const failing = failReadsOf((file) => file.endsWith(aliceFile));
+      try {
+        expect(restarted.get(OTHER_CALLER)?.accessToken).toBe('bob-access');
+        restarted.set(OTHER_CALLER, storedToken('bob-again', { subject: 'staff-b' }));
+        expect(restarted.delete(OTHER_CALLER)).toBe(true);
+
+        expect(restarted.get(THIRD_CALLER)).toBeUndefined();
+        expect(() => restarted.set(THIRD_CALLER, newcomer)).toThrow(aliceFile);
+        expect(() => restarted.delete(THIRD_CALLER)).toThrow(aliceFile);
+        expect(tokenFiles(directory)).toEqual([aliceFile]);
+
+        rmSync(join(directory, aliceFile));
+        restarted.set(THIRD_CALLER, newcomer);
+        expect(restarted.get(THIRD_CALLER)).toEqual(newcomer);
+      } finally {
+        failing.mockRestore();
+      }
+    });
+
+    it('never leaves a caller with two records: a new staff login waits until the old record can be read', () => {
+      const directory = tempDirectory();
+      const key = newKey();
+      new EncryptedFileTokenStore(settingsFor(directory, key)).set(CALLER, storedToken('old-access', { subject: 'staff-old' }));
+      const oldFile = tokenFiles(directory)[0];
+      const newer = storedToken('new-access', { subject: 'staff-new' });
+
+      const restarted = new EncryptedFileTokenStore(settingsFor(directory, key));
+      const failing = failReadsOf((file) => file.endsWith(oldFile));
+      try {
+        expect(() => restarted.set(CALLER, newer)).toThrow('could not be read (EIO)');
+      } finally {
+        failing.mockRestore();
+      }
+      expect(tokenFiles(directory)).toEqual([oldFile]);
+
+      restarted.set(CALLER, newer);
+      expect(tokenFiles(directory)).toHaveLength(1);
+      expect(new EncryptedFileTokenStore(settingsFor(directory, key)).get(CALLER)).toEqual(newer);
+    });
+
+    it('logs one line for each failed sign-out or sign-in, and one for each time a record becomes unreadable', () => {
+      const directory = tempDirectory();
+      const store = new EncryptedFileTokenStore(settingsFor(directory));
+      store.set(CALLER, storedToken('alice-access'));
+      const file = tokenFiles(directory)[0];
+      const linesDuring = (work: () => void): string[] => {
+        logged.mockClear();
+        const failing = failReadsOf(isRecord);
+        try {
+          work();
+        } finally {
+          failing.mockRestore();
+        }
+        return logged.mock.calls.map(([line]) => String(line));
+      };
+      const line = expect.stringMatching(new RegExp(`^\\[auth\\] .*${file}.*\\(EIO\\)`));
+
+      expect(linesDuring(() => expect(() => store.delete(CALLER)).toThrow())).toEqual([line]);
+      expect(linesDuring(() => expect(() => store.set(CALLER, storedToken('newer-access'))).toThrow())).toEqual([line]);
+      expect(linesDuring(() => { store.get(CALLER); store.get(CALLER); })).toEqual([line]);
+      expect(store.get(CALLER)?.accessToken).toBe('alice-access');
+      expect(linesDuring(() => { store.get(CALLER); })).toEqual([line]);
+    });
+
     it('does not answer "nothing stored" to a sign-out when the store directory cannot be listed', () => {
       const directory = tempDirectory();
       const key = newKey();

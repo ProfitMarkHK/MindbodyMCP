@@ -134,7 +134,7 @@ function fileErrorCode(error: unknown): string {
 }
 
 export class TokenFileError extends Error {
-  constructor(path: string, failed: 'read' | 'deleted', error: unknown) {
+  constructor(readonly path: string, failed: 'read' | 'deleted', error: unknown) {
     super(
       `The token store entry ${basename(path)} could not be ${failed} (${fileErrorCode(error)}); it was kept, and any sign-in in it still stands`
     );
@@ -265,7 +265,7 @@ export class EncryptedFileTokenStore implements TokenStore {
   private readonly clientId?: string;
   private readonly byCaller = new Map<string, string>();
   private clientChangeReported = false;
-  private readonly reportedFileErrors = new Set<string>();
+  private readonly unreadablePathsReported = new Set<string>();
 
   constructor(settings: FileTokenStoreSettings) {
     this.directory = settings.directory;
@@ -283,7 +283,8 @@ export class EncryptedFileTokenStore implements TokenStore {
       return this.readToken(caller);
     } catch (error) {
       if (!(error instanceof TokenFileError)) throw error;
-      this.reportFileError(error);
+      if (!this.unreadablePathsReported.has(error.path)) this.reportFileError(error);
+      this.unreadablePathsReported.add(error.path);
       return undefined;
     }
   }
@@ -305,6 +306,10 @@ export class EncryptedFileTokenStore implements TokenStore {
   }
 
   set(caller: string, token: StoredMindbodyToken): void {
+    this.reportingFileErrors(() => this.storeToken(caller, token));
+  }
+
+  private storeToken(caller: string, token: StoredMindbodyToken): void {
     const file = this.fileForToken(token);
     const previous = this.fileForCaller(caller);
     if (previous && previous !== file) this.detach(caller, previous);
@@ -316,6 +321,10 @@ export class EncryptedFileTokenStore implements TokenStore {
   }
 
   delete(caller: string): boolean {
+    return this.reportingFileErrors(() => this.removeToken(caller));
+  }
+
+  private removeToken(caller: string): boolean {
     const file = this.fileForCaller(caller);
     if (!file) return false;
     this.detach(caller, file);
@@ -339,7 +348,9 @@ export class EncryptedFileTokenStore implements TokenStore {
   }
 
   private recordFiles(): string[] {
-    return recordFilesIn(this.directory);
+    const files = recordFilesIn(this.directory);
+    this.unreadablePathsReported.delete(this.directory);
+    return files;
   }
 
   private scan(): TokenFileError | undefined {
@@ -420,13 +431,22 @@ export class EncryptedFileTokenStore implements TokenStore {
   }
 
   private reportFileError(error: TokenFileError): void {
-    if (this.reportedFileErrors.has(error.message)) return;
-    this.reportedFileErrors.add(error.message);
     console.error(`[auth] ${error.message}`);
   }
 
+  private reportingFileErrors<T>(work: () => T): T {
+    try {
+      return work();
+    } catch (error) {
+      if (error instanceof TokenFileError) this.reportFileError(error);
+      throw error;
+    }
+  }
+
   private readRecord(file: string): TokenRecord | undefined {
-    return readRecordFile(file, this.key);
+    const record = readRecordFile(file, this.key);
+    this.unreadablePathsReported.delete(file);
+    return record;
   }
 
   private writeRecord(file: string, record: TokenRecord): void {

@@ -1,6 +1,6 @@
 import { describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import net, { type AddressInfo } from 'node:net';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import fs, { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -657,6 +657,44 @@ describe('routes behind Cloudflare Access', () => {
 });
 
 describe('sign-in logs', () => {
+  it('B096: name the record and error code when an unreadable record fails a sign-in, and nothing private', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'mindbody-oauth-sign-in-'));
+    const settings = { directory, key: randomBytes(32), siteId: SITE, clientId: CLIENT_ID };
+    const idp = await startIdentityProvider();
+    const claims = staffClaims({ sub: 'staff-alice' });
+    idp.respond(() => tokenAnswer(claims));
+    new EncryptedFileTokenStore(settings).set(BOB, {
+      accessToken: 'bob-access', refreshToken: 'bob-refresh', expiresAt: new Date().toISOString(), subject: 'staff-bob', siteId: SITE, clientId: CLIENT_ID,
+    });
+    const [bobFile] = readdirSync(directory);
+    const svc = await listen({ signIn: new OAuthSignIn(settingsFor(idp, new EncryptedFileTokenStore(settings))), verifyAccessJwt });
+    const logged = spyOn(console, 'error').mockImplementation(() => undefined);
+    const realRead = fs.readFileSync;
+    const failing = spyOn(fs, 'readFileSync').mockImplementation(((file: string, ...rest: unknown[]) => {
+      if (String(file).endsWith(bobFile)) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return (realRead as (...args: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.readFileSync);
+    try {
+      const authorize = await startSignIn(svc.base, ALICE);
+      const res = await callback(svc.base, ALICE, await idpResponse(idp, authorize, 'auth-code-1', { claims: { sub: 'staff-alice' } }));
+      expect(res.status).toBe(500);
+
+      const lines = logged.mock.calls.map((call) => call.map(String).join(' '));
+      expect(lines.filter((line) => line.includes(bobFile))).toEqual([expect.stringContaining('could not be read (EACCES)')]);
+      const everything = lines.join('\n') + (await res.text());
+      for (const secret of ['bob-access', 'bob-refresh', 'staff-bob', 'staff-alice', encodeJwt(claims), CLIENT_ID, 'auth-code-1']) {
+        expect(everything).not.toContain(secret);
+      }
+      expect(readdirSync(directory)).toEqual([bobFile]);
+    } finally {
+      failing.mockRestore();
+      logged.mockRestore();
+      svc.stop();
+      await idp.stop();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('never contain the code, tokens, secret or state', async () => {
     const idp = await startIdentityProvider();
     const tokens = new InMemoryTokenStore();
