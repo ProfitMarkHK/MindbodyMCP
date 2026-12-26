@@ -59,9 +59,11 @@ describe("mcp-sidecar refs lookup (the health probe on an unlistened port fails,
   it("honours MINDBODY_OP_REF_FILE for either profile", () => {
     withHome((home) => {
       const override = join(home, "elsewhere", "refs.env");
-      const r = runSidecar(home, ["--profile", "prod"], { MINDBODY_OP_REF_FILE: override });
-      expect(r.code).toBe(1);
-      expect(r.stderr).toContain(`Missing refs file: ${override}`);
+      for (const profile of ["sandbox", "prod"]) {
+        const r = runSidecar(home, ["--profile", profile], { MINDBODY_OP_REF_FILE: override });
+        expect(r.code, profile).toBe(1);
+        expect(r.stderr, profile).toContain(`Missing refs file: ${override}`);
+      }
     });
   }, SIDECAR_TIMEOUT_MS);
 });

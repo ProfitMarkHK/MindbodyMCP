@@ -251,7 +251,7 @@ describe('local sign-in by pasting the redirected address', () => {
     });
   }
 
-  it('refuses an address pasted into a later sign-in (the state is single use)', async () => {
+  it('refuses an address pasted into a later sign-in, which never issued its state', async () => {
     let earlier = '';
     const first = await signInWith(env, idp, async (authorize, provider) => {
       const answer = await fragmentPaste()(authorize, provider);
