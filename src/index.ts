@@ -819,7 +819,9 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'purchaseContract',
-        description: 'Purchase a contract/membership',
+        description:
+          'Purchase a contract/membership. If Mindbody reports payment processing failures the result is success: false, ' +
+          'but the contract may already exist: check getClientContracts before retrying, or the client may be sold it twice',
         inputSchema: {
           type: 'object',
           properties: {

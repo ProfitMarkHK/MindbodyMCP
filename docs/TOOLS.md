@@ -351,7 +351,11 @@ Purchase a membership/contract.
 - `locationId` (optional): Location ID
 - `useAccountCredit` (optional): Bill the client's account balance. **The only way to make this tool succeed.** The API refuses the request unless one of CreditCardInfo, StoredCardInfo, UseDirectDebit or UseAccountCredit is present, and this server deliberately exposes only the last — it takes no card or bank details. The flag is accepted against a zero balance, so the contract commits and the charge is left on the client account.
 
-Returns `clientContractId` (the id of the ClientContract that was created), `contractId`, `locationId` and `totals`. It commits for real: v6's `Test` dry-run flag is not exposed. See [`tests/live/README.md`](../tests/live/README.md) for what that leaves behind.
+Returns `success`, `message`, `clientContractId` (the id of the ClientContract that was created), `contractId`, `locationId`, `totals` and `paymentProcessingFailures`.
+
+**A payment failure is `success: false`, but the contract may already exist.** Whenever `paymentProcessingFailures` is not empty, `success` is `false`, with `clientContractId` when Mindbody returned one and `null` when it did not. Check `getClientContracts` before retrying, or the client may be sold the contract twice.
+
+This tool commits for real: v6's `Test` dry-run flag is not exposed. See [`tests/live/README.md`](../tests/live/README.md) for what that leaves behind.
 
 ## 🏢 Site & Location Management
 
