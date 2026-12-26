@@ -289,8 +289,10 @@ describe('hermeticity', () => {
 });
 
 describe('handshake', () => {
-  itE2E('reports its identity after initialize', () => {
-    expect(client.getServerVersion()).toEqual({ name: 'mindbody-mcp', version: '2.0.0' });
+  itE2E('B116: reports its name and the published package version after initialize', () => {
+    const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { version: string };
+    expect(version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(client.getServerVersion()).toEqual({ name: 'mindbody-mcp', version });
   });
 
   itE2E('negotiates an explicitly requested protocol version', async () => {
@@ -326,7 +328,9 @@ describe('handshake', () => {
   itE2E('announces tool capability and writes diagnostics to stderr, not stdout', () => {
     expect(client.getServerCapabilities()).toHaveProperty('tools');
     expect(client.getServerCapabilities()?.tools).toBeDefined();
-    expect(serverStderr.join('')).toContain('Mindbody MCP Server v2.0 started (STDIO)');
+    const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { version: string };
+    expect(serverStderr.join('')).toContain(`Starting Mindbody MCP Server v${version}\n`);
+    expect(serverStderr.join('')).toContain(`Mindbody MCP Server v${version} started (STDIO)`);
   });
 });
 
@@ -1229,6 +1233,100 @@ describe('domain — orders (read and write)', () => {
       InStore: false,
       SendEmail: true,
     });
+  });
+});
+
+describe('checkoutShoppingCart reconciling an appointment beside another item', () => {
+  const checkoutWithSecondItem = (id: number) => {
+    stub.resetLog();
+    return client.callTool({
+      name: 'checkoutShoppingCart',
+      arguments: {
+        clientId: CANCELLATION_FIXTURES.clientId,
+        items: [
+          { item: { type: 'Service', metadata: { id: 501 } }, quantity: 1, appointmentIds: [CANCELLATION_FIXTURES.futureBookedA] },
+          { item: { type: 'Product', metadata: { id } }, quantity: 2 },
+        ],
+        payments: [{ type: 'Cash', metadata: { amount: 340 } }],
+        sendEmail: false,
+      },
+    });
+  };
+
+  itE2E('returns the line for each item sold', async () => {
+    const payload = resultJson(await checkoutWithSecondItem(701));
+    expect(payload.shoppingCart.items).toMatchObject([
+      { id: 'ci-1', name: '10 Class Pack', quantity: 1, total: 220 },
+      { id: 'ci-2', name: 'Cork Yoga Mat', quantity: 2, total: 120 },
+    ]);
+  });
+
+  itE2E('fails when an item is not in the catalogue', async () => {
+    const payload = resultJson(await checkoutWithSecondItem(99999));
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain('Item 99999 not found');
+  });
+});
+
+describe('checkoutShoppingCart schema', () => {
+  itE2E('says that sendEmail defaults to true', async () => {
+    const { tools } = await client.listTools();
+    const checkout = tools.find((tool) => tool.name === 'checkoutShoppingCart');
+    const properties = checkout?.inputSchema.properties as Record<string, { description?: string }>;
+    expect(properties.sendEmail.description).toContain('default true');
+  });
+});
+
+describe('write tools refuse a non-boolean safety flag before any request', () => {
+  const checkout = {
+    clientId: STUB_FIXTURES.clientId,
+    items: [{ item: { type: 'Service', metadata: { id: 501 } }, quantity: 1 }],
+    payments: [{ type: 'Cash', metadata: { amount: 260 } }],
+  };
+  const booking = {
+    clientId: STUB_FIXTURES.clientId,
+    staffId: 42,
+    locationId: 1,
+    sessionTypeId: 9,
+    startDateTime: '2099-01-01T10:00:00',
+  };
+  const flagsByTool: Array<{ name: string; args: Record<string, unknown>; flags: string[] }> = [
+    { name: 'checkoutShoppingCart', args: checkout, flags: ['test', 'sendEmail', 'inStore'] },
+    { name: 'purchaseContract', args: { clientId: STUB_FIXTURES.clientId, contractId: 5, startDate: '2099-01-01' }, flags: ['useAccountCredit'] },
+    { name: 'addClientToClass', args: { clientId: STUB_FIXTURES.clientId, classId: 1 }, flags: ['test', 'requirePayment', 'waitlist'] },
+    { name: 'removeClientFromClass', args: { clientId: STUB_FIXTURES.clientId, classId: 1 }, flags: ['lateCancel', 'sendEmail'] },
+    { name: 'addClient', args: { firstName: 'Ada', lastName: 'Flag' }, flags: ['sendAccountEmails'] },
+    { name: 'addAppointment', args: booking, flags: ['test', 'sendEmail', 'applyPayment', 'staffRequested'] },
+    { name: 'updateAppointment', args: { clientId: STUB_FIXTURES.clientId, appointmentId: 1, notes: 'x' }, flags: ['test', 'sendEmail', 'applyPayment'] },
+    { name: 'cancelAppointments', args: { clientId: STUB_FIXTURES.clientId, appointmentIds: [1] }, flags: ['test', 'lateCancel', 'sendEmail'] },
+    { name: 'cancelClientBooking', args: { clientId: STUB_FIXTURES.clientId, appointmentId: 1 }, flags: ['lateCancel', 'sendEmail'] },
+    { name: 'addClientToEnrollment', args: { clientId: STUB_FIXTURES.clientId, classScheduleId: 1 }, flags: ['test', 'sendEmail', 'waitlist'] },
+    { name: 'cancelEnrollmentVisits', args: { clientId: STUB_FIXTURES.clientId, visitIds: [1] }, flags: ['lateCancel', 'sendEmail'] },
+  ];
+
+  const expectRefusedWithoutRequest = async (name: string, args: Record<string, unknown>, flag: string, bad: unknown) => {
+    stub.resetLog();
+    const result = await client.callTool({ name, arguments: args });
+    expect(resultJson(result).success).toBe(false);
+    expect(JSON.stringify(resultJson(result))).toContain(JSON.stringify(`${flag} ${JSON.stringify(bad)} is not a boolean`).slice(1, -1));
+    expect(stub.requests).toHaveLength(0);
+  };
+
+  for (const { name, args, flags } of flagsByTool) {
+    for (const flag of flags) {
+      itE2E(`${name} refuses a non-boolean ${flag}`, async () => {
+        for (const bad of ['true', 'false', 1, 0, null]) {
+          await expectRefusedWithoutRequest(name, { ...args, [flag]: bad }, flag, bad);
+        }
+      });
+    }
+  }
+
+  itE2E('updateClient refuses a non-boolean updates.sendAccountEmails', async () => {
+    for (const bad of ['true', 'false', 1, 0, null]) {
+      const args = { clientId: STUB_FIXTURES.clientId, updates: { firstName: 'Ada', sendAccountEmails: bad } };
+      await expectRefusedWithoutRequest('updateClient', args, 'sendAccountEmails', bad);
+    }
   });
 });
 
@@ -2516,6 +2614,23 @@ describe('tools/call — error handling', () => {
 
     const { tools } = await client.listTools();
     expect(tools, 'the connection survives an unknown tool').toHaveLength(EXPECTED_TOOL_NAMES.length);
+  });
+
+  itE2E('B114: names every object also inherits are unknown tools, not empty successes', async () => {
+    for (const name of ['toString', 'constructor', 'hasOwnProperty', '__proto__']) {
+      const result = await client.callTool({ name, arguments: {} });
+      expect(result.isError, name).toBe(true);
+      expect(resultText(result)).toBe(`Unknown tool: ${name}`);
+    }
+  });
+
+  itE2E('B112: answers a tool call that omits arguments exactly as one that sends an empty object', async () => {
+    const omitted = await client.callTool({ name: 'getClients' });
+    const empty = await client.callTool({ name: 'getClients', arguments: {} });
+    expect(resultText(omitted)).not.toContain('undefined');
+    expect(omitted.isError).toBeFalsy();
+    expect(resultJson(omitted).totalClients).toBeGreaterThan(0);
+    expect(resultJson(omitted)).toEqual(resultJson(empty));
   });
 
   itE2E('returns a clean error result when a required argument is missing', async () => {

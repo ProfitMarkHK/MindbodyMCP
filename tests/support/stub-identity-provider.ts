@@ -101,7 +101,7 @@ export async function startIdentityProvider(): Promise<StubIdentityProvider> {
 }
 
 export async function idpResponse(
-  idp: StubIdentityProvider,
+  idp: Pick<StubIdentityProvider, 'url'>,
   authorize: URL,
   code: string,
   options: IdTokenOptions = {}

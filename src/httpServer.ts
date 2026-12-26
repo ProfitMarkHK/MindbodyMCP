@@ -216,13 +216,13 @@ async function handleSignInRequest(
     json(res, 405, { error: 'Method Not Allowed' }, { Allow: 'POST' });
     return;
   }
-  const body = await readFormBody(req);
-  if ('error' in body) {
-    json(res, body.status, { error: body.error });
-    return;
-  }
   let answer: SignInPage;
   try {
+    const body = await readFormBody(req);
+    if ('error' in body) {
+      json(res, body.status, { error: body.error });
+      return;
+    }
     answer = await signIn.callback(who, body.params);
   } catch {
     console.error(`[auth] sign-in request failed client=${who}`);

@@ -103,7 +103,6 @@ In-memory caching system with:
 Cache strategies:
 - **Teacher data**: 60-minute TTL (rarely changes)
 - **Class data**: 5-minute TTL (bookings change)
-- **General data**: 10-minute TTL (default)
 
 ### Type System (`src/types/`)
 

@@ -1,6 +1,7 @@
 import { mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import type { PostPath } from '../api/specPaths.js';
 import { classCache, SimpleCache } from '../cache/index.js';
+import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
 import { errorMessage } from '../utils/errors.js';
 import {
   LATE_CANCEL_WINDOW_ENV,
@@ -14,6 +15,7 @@ import {
   type LateCancelContext,
   type LateCancelWindow,
 } from '../utils/lateCancel.js';
+import { isSiteLocalDateTime, padToSeconds } from '../utils/siteLocalDateTime.js';
 import { getSiteTimeZone, siteDateString, siteDateStringPlusDays, siteLocalToEpochMs } from '../utils/siteTime.js';
 import { cancelAppointmentsTool, lookupAppointmentsForClient, ownedAppointmentRow } from './appointmentManagement.js';
 import { buildImpact, readSnapshot, resolvePayingService, type CancelImpact, type ServiceRef } from './cancelImpact.js';
@@ -135,7 +137,6 @@ function recordingClient(inner: IMindbodyClient): { client: IMindbodyClient; pos
 }
 
 const LOCATORS = ['classId', 'appointmentId', 'visitId', 'startDateTime'] as const;
-const START_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
 
 const refused = (message: string, extra: Omit<Partial<RefusedResult>, 'success' | 'outcome' | 'message'> = {}): RefusedResult => ({
   success: false,
@@ -146,10 +147,6 @@ const refused = (message: string, extra: Omit<Partial<RefusedResult>, 'success' 
 
 function isPositiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0;
-}
-
-function padToSeconds(value: string): string {
-  return value.length === 16 ? `${value}:00` : value;
 }
 
 const ID_FIELDS = ['classId', 'appointmentId', 'visitId', 'classScheduleId'] as const;
@@ -169,7 +166,7 @@ function idFieldError(key: (typeof ID_FIELDS)[number], value: number | undefined
 
 function startDateTimeError(req: CancelClientBookingRequest): string | null {
   if (req.startDateTime === undefined) return null;
-  if (typeof req.startDateTime === 'string' && START_DATE_TIME.test(req.startDateTime)) return null;
+  if (isSiteLocalDateTime(req.startDateTime)) return null;
   return 'startDateTime must be site-local YYYY-MM-DDTHH:MM[:SS] with no offset';
 }
 
@@ -189,7 +186,8 @@ function requestErrors(req: CancelClientBookingRequest): string[] {
     const error = idFieldError(key, req[key]);
     if (error) errors.push(error);
   }
-  for (const error of [startDateTimeError(req), classScheduleIdError(req)]) {
+  const flagRefusal = nonBooleanFlagRefusal({ lateCancel: req.lateCancel, sendEmail: req.sendEmail });
+  for (const error of [startDateTimeError(req), classScheduleIdError(req), flagRefusal]) {
     if (error) errors.push(error);
   }
   return errors;

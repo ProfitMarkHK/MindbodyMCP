@@ -1,6 +1,6 @@
 import { describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
-import type { AddressInfo } from 'node:net';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import net, { type AddressInfo } from 'node:net';
+import fs, { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -40,6 +40,7 @@ const CLIENT_AUTH = 'stub-web-secret';
 const REDIRECT_URI = 'https://mcp.example.com/oauth/callback';
 const ALICE = 'alice@example.com';
 const BOB = 'bob@example.com';
+const CALLBACK_REACHES_BODY_READ_MS = 200;
 
 function settingsFor(
   idp: StubIdentityProvider,
@@ -605,6 +606,39 @@ describe('routes behind Cloudflare Access', () => {
     }
   });
 
+  it('B101: keeps serving after a caller disconnects halfway through posting the callback', async () => {
+    const idp = await startIdentityProvider();
+    const unhandled: unknown[] = [];
+    const recordUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', recordUnhandled);
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    const svc = await listen({ signIn: new OAuthSignIn(settingsFor(idp, new InMemoryTokenStore())), verifyAccessJwt });
+    try {
+      const socket = net.connect({ host: '127.0.0.1', port: Number(new URL(svc.base).port) });
+      await new Promise<void>((done) => socket.once('connect', () => done()));
+      socket.write(
+        'POST /oauth/callback HTTP/1.1\r\nHost: 127.0.0.1\r\n' +
+        `Cf-Access-Jwt-Assertion: ${accessJwt(ALICE)}\r\n` +
+        'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 1000\r\n\r\nstate=half'
+      );
+      await Bun.sleep(CALLBACK_REACHES_BODY_READ_MS);
+      socket.destroy();
+      const deadline = Date.now() + 5_000;
+      while (unhandled.length === 0 && !logged.mock.calls.flat().join('\n').includes('sign-in request failed')) {
+        if (Date.now() > deadline) throw new Error('the server never noticed the disconnect');
+        await Bun.sleep(10);
+      }
+      expect(unhandled).toEqual([]);
+      expect((await fetch(`${svc.base}/health`)).status).toBe(200);
+      expect(idp.tokenRequests).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', recordUnhandled);
+      logged.mockRestore();
+      svc.stop();
+      await idp.stop();
+    }
+  });
+
   it('answers 405 to a non-GET sign-in request', async () => {
     const idp = await startIdentityProvider();
     const svc = await listen({ signIn: new OAuthSignIn(settingsFor(idp, new InMemoryTokenStore())), verifyAccessJwt });
@@ -623,6 +657,44 @@ describe('routes behind Cloudflare Access', () => {
 });
 
 describe('sign-in logs', () => {
+  it('B096: name the record and error code when an unreadable record fails a sign-in, and nothing private', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'mindbody-oauth-sign-in-'));
+    const settings = { directory, key: randomBytes(32), siteId: SITE, clientId: CLIENT_ID };
+    const idp = await startIdentityProvider();
+    const claims = staffClaims({ sub: 'staff-alice' });
+    idp.respond(() => tokenAnswer(claims));
+    new EncryptedFileTokenStore(settings).set(BOB, {
+      accessToken: 'bob-access', refreshToken: 'bob-refresh', expiresAt: new Date().toISOString(), subject: 'staff-bob', siteId: SITE, clientId: CLIENT_ID,
+    });
+    const [bobFile] = readdirSync(directory);
+    const svc = await listen({ signIn: new OAuthSignIn(settingsFor(idp, new EncryptedFileTokenStore(settings))), verifyAccessJwt });
+    const logged = spyOn(console, 'error').mockImplementation(() => undefined);
+    const realRead = fs.readFileSync;
+    const failing = spyOn(fs, 'readFileSync').mockImplementation(((file: string, ...rest: unknown[]) => {
+      if (String(file).endsWith(bobFile)) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      return (realRead as (...args: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.readFileSync);
+    try {
+      const authorize = await startSignIn(svc.base, ALICE);
+      const res = await callback(svc.base, ALICE, await idpResponse(idp, authorize, 'auth-code-1', { claims: { sub: 'staff-alice' } }));
+      expect(res.status).toBe(500);
+
+      const lines = logged.mock.calls.map((call) => call.map(String).join(' '));
+      expect(lines.filter((line) => line.includes(bobFile))).toEqual([expect.stringContaining('could not be read (EACCES)')]);
+      const everything = lines.join('\n') + (await res.text());
+      for (const secret of ['bob-access', 'bob-refresh', 'staff-bob', 'staff-alice', encodeJwt(claims), CLIENT_ID, 'auth-code-1']) {
+        expect(everything).not.toContain(secret);
+      }
+      expect(readdirSync(directory)).toEqual([bobFile]);
+    } finally {
+      failing.mockRestore();
+      logged.mockRestore();
+      svc.stop();
+      await idp.stop();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('never contain the code, tokens, secret or state', async () => {
     const idp = await startIdentityProvider();
     const tokens = new InMemoryTokenStore();

@@ -69,6 +69,8 @@ is a bug.
   and exits 0 instead of starting a second copy. Anything else answering on the port is
   refused, because `/health` does not say which site it serves. On posix that check needs
   `lsof` and `ps -o`; without them a healthy port is refused.
+- On posix, `--background` needs `curl` for its health check and refuses to start without it.
+  Foreground mode does not need it.
 - Port held but unhealthy → it refuses and points at `-Stop` / `--stop`, rather than
   launching into `EADDRINUSE`.
 - On Windows, Hyper-V and WSL reserve port ranges that can cover 3000 and 3001 and can
@@ -125,7 +127,7 @@ op run --env-file .env.op-refs -- pwsh -NoProfile -File ./scripts/mb-auth-check.
 op run --env-file .env.op-refs -- ./scripts/mb-auth-check.sh --client-id 12345
 ```
 
-Two read-only requests and a token issue, each with explicit headers, then two client reads for
+Two read-only requests and a token issue (the final search makes the server client issue a second token), each with explicit headers, then two client reads for
 `--client-id`: `GET /site/activationcode` (API key and `SiteId`), `POST /usertoken/issue` (source
 name and password), `GET /client/clientcompleteinfo` (API key only: is that client on this site?),
 and `GET /client/clients`, searched by that client's first name (last name when the first is
@@ -135,10 +137,16 @@ client), so the probe never sends one. The search is the test that matters: a to
 but not attached gets zero rows and no error, while the record read answers the same with or
 without a token. The probe is
 `scripts/mb-auth-check.ts`; the two wrappers only start it with bun. It prints no credential or
-client name, exits `1` when a credential or the search fails, `2` when the client is not on this
+client name, exits `1` when a credential or the search fails or Mindbody gives no usable answer, `2` when the client is not on this
 site or `--client-id` was not given, and `0` when every step passes. It needs nothing running: a
 green run alongside a failing server means the server is holding values from before the fix, so
 restart the sidecar.
+
+A timeout, a 429, a server error or a reply cut off part-way is reported as `Verdict: inconclusive`.
+It says nothing about the credentials: re-run the probe before changing 1Password. This holds for
+every step, the site check and the client search included. When the search fails with a Mindbody
+error code, the server client does not pass on the HTTP status, so the verdict is also inconclusive
+and points at the code.
 
 On Windows, run the `.sh` under Git Bash, not the `bash` from WSL — WSL does not
 inherit the environment `op run` builds.

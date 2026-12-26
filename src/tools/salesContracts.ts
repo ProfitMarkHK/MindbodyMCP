@@ -1,4 +1,5 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
+import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
 import { errorMessage } from '../utils/errors.js';
 
 export async function purchaseContractTool(
@@ -21,6 +22,9 @@ export async function purchaseContractTool(
   paymentProcessingFailures?: Array<{ type: string; message: string; authenticationRedirectUrl?: string }>;
   message: string;
 }> {
+  const flagRefusal = nonBooleanFlagRefusal({ useAccountCredit });
+  if (flagRefusal) return { success: false, message: flagRefusal };
+
   try {
     const response = await client.post<any>('/sale/purchasecontract', {
       ClientId: clientId,

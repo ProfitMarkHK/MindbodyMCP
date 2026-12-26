@@ -83,6 +83,14 @@ describe('the Claude Desktop extension bundle under Node', () => {
     });
   }, 30_000);
 
+  it('B116: reports the version stamped into its manifest', async () => {
+    const { version } = JSON.parse(readFileSync(join(scratch, 'staged', 'manifest.json'), 'utf8')) as { version: string };
+    expect(version).toMatch(/^\d+\.\d+\.\d+/);
+    await withClient(entry, {}, async (client) => {
+      expect(client.getServerVersion()?.version).toBe(version);
+    });
+  }, 30_000);
+
   it('offers a sign-in prompt that names the sign-in tool, and refuses any other prompt', async () => {
     await withClient(entry, {}, async (client) => {
       expect((await client.listPrompts()).prompts).toEqual([SIGN_IN_PROMPT]);

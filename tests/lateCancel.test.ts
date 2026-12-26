@@ -131,6 +131,15 @@ describe("late-cancel windows: invalid rules fail closed, naming the entry", () 
   }
 });
 
+describe("late-cancel windows: invalid default hours", () => {
+  it("B148: is an error naming the value, with or without valid rules", () => {
+    for (const rules of [undefined, ISSUE_RULES]) {
+      const loaded = lateCancelConfig({ [LATE_CANCEL_WINDOW_ENV]: "24h", [LATE_CANCEL_RULES_ENV]: rules });
+      expect(lateCancelConfigRefusal(loaded)).toContain(`${LATE_CANCEL_WINDOW_ENV} is invalid: "24h"`);
+    }
+  });
+});
+
 describe("classLateCancelContext", () => {
   it("reads program and session type from the class and the pricing option (ProductId, not ServiceId) from the visit", () => {
     const cls = { ClassDescription: { Program: { Id: 3 }, SessionType: { Id: 7 } } };

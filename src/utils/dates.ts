@@ -15,21 +15,8 @@ export function getWeekFromDate(startDate: string): { start: string; end: string
   };
 }
 
-export function parseDateTime(dateTimeStr: string): Date {
-  return new Date(dateTimeStr);
-}
-
-export function formatTime(dateTimeStr: string): string {
-  const date = parseDateTime(dateTimeStr);
-  return date.toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  });
-}
-
 export function getDayOfWeek(dateTimeStr: string): string {
-  const date = parseDateTime(dateTimeStr);
+  const date = new Date(dateTimeStr);
   return date.toLocaleDateString('en-US', { weekday: 'long' });
 }
 
@@ -44,11 +31,4 @@ export function getDurationInMinutes(start: string, end: string): number {
 function wallClockMsIgnoringHostZone(siteLocalDateTime: string): number {
   const hasOffset = /(Z|[+-]\d{2}:?\d{2})$/i.test(siteLocalDateTime);
   return Date.parse(hasOffset ? siteLocalDateTime : `${siteLocalDateTime}Z`);
-}
-
-export function isDateInRange(date: string, start: string, end: string): boolean {
-  const dateObj = new Date(date);
-  const startObj = new Date(start);
-  const endObj = new Date(end);
-  return dateObj >= startObj && dateObj <= endObj;
 }

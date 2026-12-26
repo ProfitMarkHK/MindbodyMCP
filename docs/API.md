@@ -204,7 +204,9 @@ interface UpdateAppointmentResponse {
 
 The spec is not proof: `POST /client/addclient` on `-99` refuses `Test: true` outright. The live tier probes this endpoint (`updateAppointment test=true validates a notes change and leaves the appointment unchanged`): it sends a dry run that would change the notes, then re-reads the appointment and requires the original notes, times, staff and status. **Observed on `-99` on 2026-11-16:** Mindbody accepted the dry run and the re-read showed the original notes unchanged.
 
-`addAppointment`, `cancelAppointments` and `addClientToClass` take the same `test` argument with the same result contract: every guard still runs, `Test: true` is sent only when `test === true`, and a successful dry run returns `success: true`, `dryRun: true`, no created id and a message saying nothing was saved. A non-boolean is refused before any request. `addAppointment` refuses `test: true` with `sendEmail` or `applyPayment`; `cancelAppointments` refuses it with `sendEmail` or `lateCancel`, because those would email a client or forfeit a service if the flag were ignored. A dry-run booking leaves the class cache untouched.
+`addAppointment`, `cancelAppointments` and `addClientToClass` take the same `test` argument with the same result contract: every guard still runs, `Test: true` is sent only when `test === true`, and a successful dry run returns `success: true`, `dryRun: true`, no created id and a message saying nothing was saved. `addAppointment` refuses `test: true` with `sendEmail` or `applyPayment`; `cancelAppointments` refuses it with `sendEmail` or `lateCancel`, because those would email a client or forfeit a service if the flag were ignored. A dry-run booking leaves the class cache untouched.
+
+**Write flags must be booleans.** The MCP SDK does not check arguments against a tool's schema, so a `"true"` or `1` can arrive. Every write tool refuses a present but non-boolean `test`, `sendEmail`, `sendAccountEmails`, `lateCancel`, `applyPayment`, `requirePayment`, `waitlist`, `inStore`, `staffRequested` or `useAccountCredit` that it accepts, `null` included, before any request, naming the flag (`test "true" is not a boolean`). It never reads such a value as true or false. This covers `checkoutShoppingCart`, `purchaseContract`, `addClientToClass`, `removeClientFromClass`, `addClient`, `updateClient`, `addAppointment`, `updateAppointment`, `cancelAppointments`, `cancelClientBooking`, `addClientToEnrollment` and `cancelEnrollmentVisits`.
 
 Observed on `-99`: `addClientToClass Test: true` was accepted on 2026-11-17 (60 future classes, no visits saved). On 2026-11-27 the live tier saw all three save nothing: no visit, no appointment (the same slot then booked for real), and a cancellation dry run left the appointment `Booked` (a real cancel then removed it from the same lookup). This does not show that Mindbody refuses an invalid request in test mode. See E-6/E-7 in `docs/mindbody-spec-discrepancies.md`.
 
@@ -287,7 +289,8 @@ The `Cancelled` / `LateCancelled` status check is defence in depth. The sandbox 
 A late cancel forfeits the service, so `lateCancel: true` is bounded. The Mindbody v6 spec does not expose the site's late-cancel window: no `Site`, `Location`, `SessionType` or `Program` field states it (`Program.CancelOffset` exists but is described only as "The offset to use for the service category", with no unit or meaning, so it is not used). The operator therefore states it in `MINDBODY_LATE_CANCEL_WINDOW_HOURS`:
 
 - Set to a positive number of hours: `lateCancel: true` is honoured only for an appointment that starts within that many hours of now, compared in the site's timezone. Any appointment further out fails the all-or-nothing guard with `late cancel refused: it starts more than N hour(s) from now, outside the site's late-cancel window; cancel without lateCancel`.
-- Unset, empty, non-numeric or not positive: a `lateCancel: true` request is refused before any lookup or write, with `late cancel refused: the site's late-cancel window is unknown. Set MINDBODY_LATE_CANCEL_WINDOW_HOURS ...` (id `-1`).
+- Non-numeric or not positive (`24h`, `0`): invalid, never read as unset. A `lateCancel: true` request is refused before any lookup or write, with `late cancel refused: MINDBODY_LATE_CANCEL_WINDOW_HOURS is invalid: "24h" is not a positive number of hours; ...`, even when rules are set. `cancelClientBooking` refuses an omitted `lateCancel` the same way.
+- Unset or empty: a `lateCancel: true` request is refused before any lookup or write, with `late cancel refused: the site's late-cancel window is unknown. Set MINDBODY_LATE_CANCEL_WINDOW_HOURS ...` (id `-1`).
 - `lateCancel: false` (the default) is unaffected.
 
 ##### Per-service windows (`MINDBODY_LATE_CANCEL_WINDOW_RULES`)
@@ -358,7 +361,7 @@ interface CancelAppointmentsResponse {
 | `appointment status "<value>" is not a known Mindbody appointment status` | The status read is outside the spec's enum. Nothing is written. | Check the appointment in Mindbody |
 | `duplicate appointment id in request` | The same ID appears twice | Remove the duplicate |
 | `late cancel refused: it starts more than N hour(s) from now, ...` | `lateCancel: true` on an appointment outside `MINDBODY_LATE_CANCEL_WINDOW_HOURS`. Nothing is cancelled. | Cancel without `lateCancel` |
-| `late cancel refused: the site's late-cancel window is unknown. ...` (id `-1`) | `lateCancel: true` with `MINDBODY_LATE_CANCEL_WINDOW_HOURS` unset or invalid and no rules. Nothing is looked up or cancelled. | Set the variable, or cancel without `lateCancel` |
+| `late cancel refused: the site's late-cancel window is unknown. ...` (id `-1`) | `lateCancel: true` with `MINDBODY_LATE_CANCEL_WINDOW_HOURS` unset and no rules. Nothing is looked up or cancelled. | Set the variable, or cancel without `lateCancel` |
 | `late cancel refused: MINDBODY_LATE_CANCEL_WINDOW_RULES is invalid: ...` (id `-1`) | `lateCancel: true` with malformed rules; the message names the entry. Nothing is looked up or cancelled. | Fix the rule |
 | `late cancel refused: cannot tell whether MINDBODY_LATE_CANCEL_WINDOW_RULES[i] ... applies` | A rule ahead of the match names an id the appointment does not carry (always `serviceId`). Nothing is cancelled. | Order appointment rules first, or cancel without `lateCancel` |
 | `late cancel refused: the booking ... matches no rule ...` | Rules set, no rule matches, no default. Nothing is cancelled. | Add a rule or `MINDBODY_LATE_CANCEL_WINDOW_HOURS` |
@@ -387,7 +390,7 @@ Cancels one booking for one client and chooses late or normal. It resolves and d
 
 #### Steps
 
-1. Validate: exactly one locator, positive integer ids, `startDateTime` format. `lateCancel: true` with neither `MINDBODY_LATE_CANCEL_WINDOW_HOURS` nor rules set is refused here with the shared `late cancel refused: the site's late-cancel window is unknown ...` text, before any read. Invalid `MINDBODY_LATE_CANCEL_WINDOW_RULES` refuses `lateCancel: true` **and omitted** here too, naming the entry; only `false` proceeds.
+1. Validate: exactly one locator, positive integer ids, `startDateTime` format. `lateCancel: true` with neither `MINDBODY_LATE_CANCEL_WINDOW_HOURS` nor rules set is refused here with the shared `late cancel refused: the site's late-cancel window is unknown ...` text, before any read. An invalid `MINDBODY_LATE_CANCEL_WINDOW_HOURS` or `MINDBODY_LATE_CANCEL_WINDOW_RULES` refuses `lateCancel: true` **and omitted** here too, naming the value or entry; only `false` proceeds.
 2. Resolve the site timezone (refuse if it cannot) and read `getClientScheduleTool`: the locator's day for `startDateTime`, otherwise today through 30 days.
 3. Match the locator. Drop rows whose seat `state` is waitlisted, late-cancelled or signed in, appointments whose status refuses `cancel` in the "Appointment status table" (anything but `Booked`, `Confirmed` or `Requested`, so before any balance or appointment read), or already started. One row left proceeds; zero or several refuse with `candidates`.
 4. Resolve the booking's window: the default when no rules are set (no extra read), otherwise the first matching rule (see *Per-service windows*). An appointment's `ProgramId`/`SessionTypeId` are read with one `GET /appointment/staffappointments`, only when rules are set. Decide the mode (table below), then call the delegate with a client wrapper that records the POST body and result. The wrapper passes every call through unchanged.
@@ -549,6 +552,8 @@ Changing the catalogue price around a sale (`PUT /sale/services`) was rejected: 
 
 Every guard below runs on a dry run exactly as on a real checkout, and refuses before any request.
 
+A `test`, `sendEmail` or `inStore` that is present but not a boolean refuses the checkout, so `test: "true"` never commits a sale.
+
 A `discountAmount` that is negative or not a finite number refuses the checkout.
 
 Every `appointmentIds` entry (across all items) is verified before the sale is sent, all-or-nothing: if any one fails, nothing is charged and no partial cart is built. The check is the same ownership lookup `cancelAppointments` and `updateAppointment` use (`GET /appointment/staffappointments` filtered by `ClientId`, a year back through two years ahead). An appointment that belongs to another client, or is outside that window, is reported as `not found for this client`; the owner is never named. If the site timezone or the lookup fails, the checkout is refused (fail closed). A request with no `appointmentIds` makes no lookup.
@@ -582,6 +587,7 @@ A cart item's `name`, `price` and `taxRate` come from its nested `Item`. The spe
 | Error | Description | Solution |
 |-------|-------------|----------|
 | `Appointment(s) failed verification (<id>: not found for this client; ...); nothing was charged.` | An `appointmentIds` entry is not this client's. Nothing is charged. | Check the appointment ID and `clientId` |
+| `test "true" is not a boolean; nothing was charged.` | A non-boolean `test`, `sendEmail` or `inStore`. Nothing is sent. | Pass `true` or `false`, or omit it |
 | `discountAmount must be a non-negative number (got ...); nothing was charged.` | A negative or non-numeric `discountAmount`. Nothing is sent. | Pass a number of 0 or more; a higher price must be sold in the web app |
 | `Appointment id(s) ... are not positive integers; nothing was charged.` | A malformed ID. Nothing is charged. | Fix the ID |
 | `Could not verify the appointments (site timezone unavailable: ... / appointment lookup failed: ...); nothing was charged.` | The ownership lookup could not run. Nothing is charged. | Retry; check the site record's `TimeZone` |
@@ -703,7 +709,7 @@ Updates an existing client. The server nests the changed fields under `Client`, 
 | Parameter | Type | Required | Description | Default |
 |-----------|------|----------|-------------|---------|
 | `clientId` | string | Yes | Client to update | - |
-| `updates` | object | Yes | Any of `firstName`, `lastName`, `email`, `mobilePhone`, `birthDate`, `addressLine1`, `city`, `state`, `postalCode`, `emergencyContactName`, `emergencyContactPhone`, `sendAccountEmails`. Only the fields given are sent. | - |
+| `updates` | object | Yes | Any of `firstName`, `lastName`, `email`, `mobilePhone`, `birthDate`, `addressLine1`, `city`, `state`, `postalCode`, `emergencyContactName`, `emergencyContactPhone`, `sendAccountEmails`. Only the fields given are sent. An empty string is a given field: it is sent as `""`, not dropped. Whether Mindbody then clears the field, ignores it or refuses it is unverified, so read the client back after blanking one. | - |
 
 #### Request body
 
@@ -1283,7 +1289,8 @@ endpoint, never to assume.
 **This server never relies on that distinction.** Every request builds its
 headers through `mindbodyAuth.getAuthHeaders()` ([`src/api/client.ts`](../src/api/client.ts)),
 which awaits `getUserToken()` and throws `MindbodyAuthError` when
-`POST /usertoken/issue` is refused or the source credentials are unset. That
+`POST /usertoken/issue` is refused, does not answer within 30 seconds or answers
+without an `AccessToken`, or the source credentials are unset. That
 error is marked non-retryable, so no request is sent with the API key alone and
 the failure is loud:
 
@@ -1322,9 +1329,10 @@ Mindbody prices the same session differently by stylist title (for example "High
 
 | `status` | Meaning |
 |----------|---------|
-| `resolved` | Title and service found, and the service is still offered in the live catalogue |
+| `resolved` | Title and service found, and the service is still offered in the live catalogue as a single visit |
 | `map_absent` | `MINDBODY_PRICING_MAP_DIR` unset, or no file for this site yet |
 | `map_invalid` | File fails validation (bad title, wrong site ID, non-numeric key) |
 | `no_tier` | The staff member has no title in the map |
 | `no_service_mapping` | The title has no service for this session type |
 | `service_not_in_catalogue` | The mapped service is no longer offered for the session type |
+| `service_not_single_visit` | The mapped service is a multi-visit pack in the live catalogue, after a hand edit of the map or a change to the service. The result carries its `count` |

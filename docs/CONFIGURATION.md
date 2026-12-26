@@ -16,9 +16,8 @@ MINDBODY_SOURCE_PASSWORD=op://<vault>/<item>/<source-password-field>
 ## Optional Settings
 ```
 MINDBODY_API_URL=https://api.mindbodyonline.com/public/v6
-CACHE_TTL_MINUTES=5
 MCP_SERVER_NAME=mindbody-mcp
-MCP_SERVER_VERSION=2.0.0
+# MCP_SERVER_VERSION=  # Overrides the version the server reports; unset or empty = the version in package.json
 # MINDBODY_SITE_TIMEZONE=America/Los_Angeles  # Fallback only; normally read from the API
 # MINDBODY_PRICING_MAP_DIR=/path/outside/repo  # Holds pricing.<siteId>.json (staff titles, session-type services)
 # MINDBODY_LATE_CANCEL_WINDOW_HOURS=24  # lateCancel is refused unless set; then only within N hours of the start
@@ -43,7 +42,7 @@ Write tools are hidden and rejected, and only `GET`, `HEAD` and `OPTIONS` reach 
 The v6 API does not expose a site's late-cancel windows, so the operator states them. `MINDBODY_LATE_CANCEL_WINDOW_HOURS` is the default. `MINDBODY_LATE_CANCEL_WINDOW_RULES` is an optional JSON array checked first, in order; first match wins.
 - A rule is `{ serviceId?, programId?, sessionTypeId?, hours }`: at least one id, every named id must match, ids positive integers, `hours` positive. Unknown keys are errors.
 - `serviceId` is the pricing option (`Visit.ProductId`), not the client's purchase (`Visit.ServiceId`). Appointments carry no pricing-option id, so their rules key on `programId`/`sessionTypeId`.
-- Fail closed: a rule that names an id the booking does not reveal refuses rather than being skipped; no match and no default refuses; malformed rules refuse every `lateCancel: true` before any lookup, naming the entry. `lateCancel: false` is never affected.
+- Fail closed: a rule that names an id the booking does not reveal refuses rather than being skipped; no match and no default refuses; malformed rules refuse every `lateCancel: true` before any lookup, naming the entry. A `MINDBODY_LATE_CANCEL_WINDOW_HOURS` that is not a positive number (`24h`, `0`) refuses the same way and is not treated as unset. In `cancelClientBooking` both also refuse an omitted `lateCancel`. `lateCancel: false` is never affected.
 - With no rules set, behaviour and messages are exactly the single-window ones. Refusals and `cancelClientBooking`'s `decision.windowSource` name the rule that applied. Details: `docs/API.md`, "Per-service windows". Code: `src/utils/lateCancel.ts`.
 
 ## Dates and timezones
@@ -54,6 +53,7 @@ Mindbody takes and returns dates and times as the site's local time with no UTC 
 - DST: an ambiguous wall time (fall back) resolves to the earlier instant; a nonexistent one (spring forward) moves forward by the gap.
 
 ## Caching
+The cache times are fixed; no setting changes them.
 - Class data cached for 5 minutes
 - Static data (locations, staff) cached for 60 minutes
 - Cache clears automatically on write operations, for every site and principal
