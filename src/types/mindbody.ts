@@ -11,7 +11,6 @@ export interface Staff {
   MobilePhone?: string;
   ImageUrl?: string;
   Bio?: string;
-  isMale?: boolean;
 }
 
 export interface Location {

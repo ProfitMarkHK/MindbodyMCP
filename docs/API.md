@@ -1139,7 +1139,6 @@ interface Staff {
   MobilePhone?: string;
   ImageUrl?: string;
   Bio?: string;
-  isMale?: boolean;
 }
 
 // Location information
