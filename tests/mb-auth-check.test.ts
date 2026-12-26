@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import axios, { AxiosError, type AxiosAdapter, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import type { IMindbodyClient } from '../src/api/client.ts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { HELP, parseArgs, runProbe } from '../scripts/mb-auth-check.ts';
+import { buildStubEnv, MindbodyStub, type StubResponse } from './support/mindbody-stub.ts';
 
 type Reply = { status: number; data?: unknown } | { timeout: true } | { cutOffAfter: number };
 
@@ -144,6 +148,55 @@ describe('mb-auth-check probe', () => {
     expect(calls).not.toContain('GET /client/clientcompleteinfo');
   });
 
+  const siteCheckGotNoVerdict: Array<[string, Reply]> = [
+    ['a timeout', { timeout: true }],
+    ['a rate limit', { status: 429 }],
+    ['a server error', { status: 500 }],
+    ['a reply cut off part-way', { cutOffAfter: 200 }],
+    ['a reply that is not JSON', { status: 200, data: '<html>' }],
+  ];
+  for (const [name, reply] of siteCheckGotNoVerdict) {
+    for (const [scope, replies] of [
+      ['only the site check', { ...allGood, 'GET /site/activationcode': reply }],
+      ['every request', { 'GET /site/activationcode': reply, 'POST /usertoken/issue': reply }],
+    ] satisfies Array<[string, Record<string, Reply>]>) {
+      it(`blames no credential when ${scope} gets ${name}`, async () => {
+        const { http } = fakeMindbody(replies);
+        const lines: string[] = [];
+        const code = await runProbe({ env, clientId: '42', http, client: fakeServerClient([{ Id: 42 }]).client, out: (line) => lines.push(line) });
+        const text = lines.join('\n');
+
+        expect(code).toBe(1);
+        expect(text).toContain('FAIL  GET /site/activationcode');
+        expect(text).toContain('Verdict: inconclusive');
+        expect(text).not.toContain('check MINDBODY_API_KEY');
+        expect(text).not.toContain('auth is broken');
+      });
+    }
+  }
+
+  for (const status of [400, 401, 403]) {
+    it(`still calls auth broken when the site check answers ${status}`, async () => {
+      const { http } = fakeMindbody({ ...allGood, 'GET /site/activationcode': { status } });
+      const lines: string[] = [];
+      expect(await runProbe({ env, http, out: (line) => lines.push(line) })).toBe(1);
+      expect(lines.join('\n')).toContain('check MINDBODY_API_KEY and MINDBODY_SITE_ID');
+      expect(lines.join('\n')).toContain('Verdict: auth is broken');
+    });
+  }
+
+  it('calls a client search that timed out inconclusive, not broken auth', async () => {
+    const { http } = fakeMindbody(allGood);
+    const { client } = fakeServerClient([]);
+    client.get = async () => {
+      throw new Error('Network Error: timeout of 30000ms exceeded');
+    };
+    const lines: string[] = [];
+    expect(await runProbe({ env, clientId: '42', http, client, out: (line) => lines.push(line) })).toBe(1);
+    expect(lines.join('\n')).toContain('Verdict: inconclusive');
+    expect(lines.join('\n')).not.toContain('auth is broken');
+  });
+
   const noAnswerAboutTheCredentials: Array<[string, Reply, string]> = [
     ['a timeout', { timeout: true }, 'no response timeout of 30000ms exceeded'],
     ['a rate limit', { status: 429 }, '429'],
@@ -247,6 +300,39 @@ describe('mb-auth-check probe', () => {
     expect(calls).toEqual([]);
     expect(lines.join('\n')).toContain('MINDBODY_SOURCE_PASSWORD');
   });
+});
+
+describe('mb-auth-check client search, through the real server client against a stub', () => {
+  const cases: Array<[string, StubResponse, string]> = [
+    ['a bare 500', { status: 500, rawBody: '' }, 'Verdict: inconclusive. Mindbody gave no usable answer'],
+    ['a 500 with a Mindbody error body', { status: 500, body: { Error: { Code: 'ServerError', Message: 'try later' } } }, 'Verdict: inconclusive. The client search failed with the Mindbody error above'],
+    ['a bare 403', { status: 403, rawBody: '' }, 'Verdict: auth is broken'],
+  ];
+  for (const [name, reply, verdict] of cases) {
+    it.concurrent(`gives the right verdict for ${name}`, async () => {
+      const scratchDir = mkdtempSync(join(tmpdir(), 'mb-auth-check-'));
+      const stub = await MindbodyStub.start();
+      try {
+        stub.setFault('GET', '/public/v6/client/clientcompleteinfo', { status: 200, body: { Client: { Id: 42, FirstName: 'Ada' } } });
+        stub.setFault('GET', '/public/v6/client/clients', reply);
+        const proc = Bun.spawn([process.execPath, resolve(__dirname, '../scripts/mb-auth-check.ts'), '--client-id', '42'], {
+          cwd: scratchDir,
+          env: buildStubEnv({ apiUrl: stub.apiUrl, scratchDir }),
+          stdout: 'pipe',
+          stderr: 'pipe',
+          timeout: 25_000,
+        });
+        const output = await new Response(proc.stdout).text();
+        expect(output).toContain('ok    GET /site/activationcode -> 200');
+        expect(output).toContain('FAIL  GET /client/clients');
+        expect(output).toContain(verdict);
+        expect(await proc.exited).toBe(1);
+      } finally {
+        await stub.close();
+        rmSync(scratchDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      }
+    }, 30_000);
+  }
 });
 
 describe('mb-auth-check help', () => {

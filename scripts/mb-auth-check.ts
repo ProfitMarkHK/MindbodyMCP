@@ -49,8 +49,9 @@ interface Report {
   fail: (text: string, hint?: string) => void;
 }
 
+type SiteStepOutcome = 'valid' | 'refused' | 'inconclusive';
 type TokenStepOutcome = 'issued' | 'refused' | 'inconclusive';
-type ClientStepOutcome = 'passed' | 'failed' | 'inconclusive' | 'not-on-site' | 'no-name' | 'not-run';
+type ClientStepOutcome = 'passed' | 'failed' | 'inconclusive' | 'unclassified-error' | 'not-on-site' | 'no-name' | 'not-run';
 
 function mindbodyErrorCodeAndMessage(data: unknown): string {
   const error = (data as { Error?: { Code?: unknown; Message?: unknown } } | null | undefined)?.Error;
@@ -66,10 +67,10 @@ function describe(answer: MindbodyAnswerOrTransportFailure): string {
 }
 
 function tokenRefusalHint(issuedStatus: number, siteStatus: number): string | undefined {
-  if (siteStatus !== 200) return undefined;
   if (!CREDENTIAL_REFUSAL_STATUSES.has(issuedStatus)) {
     return 'Mindbody neither accepted nor refused the source credentials, so do not change them. Re-run this probe.';
   }
+  if (siteStatus !== 200) return undefined;
   if (issuedStatus === 403) {
     return 'the API key and site are valid, so the source user most likely needs a web sign-in: ' +
       'run `bun run mb:web-login` (scripts/mb-web-login.ts) at a screen, then re-run this probe. ' +
@@ -131,13 +132,15 @@ async function checkApiKeyAndSiteId(
   keyHeaders: Record<string, string>,
   report: Report
 ): Promise<MindbodyAnswerOrTransportFailure> {
-  const site = await send(() => http.get('/site/activationcode', { headers: keyHeaders }));
+  const site = requireJsonObject(await send(() => http.get('/site/activationcode', { headers: keyHeaders })));
   if (site.status === 200) {
     report.pass('GET /site/activationcode -> 200 (API key and SiteId are valid)');
   } else {
     report.fail(
       `GET /site/activationcode -> ${describe(site)}`,
-      'check MINDBODY_API_KEY and MINDBODY_SITE_ID and, on the sandbox, the key IP allow-list.'
+      CREDENTIAL_REFUSAL_STATUSES.has(site.status)
+        ? 'check MINDBODY_API_KEY and MINDBODY_SITE_ID and, on the sandbox, the key IP allow-list.'
+        : 'Mindbody neither accepted nor refused the API key and site, so do not change them. Re-run this probe.'
     );
   }
   return site;
@@ -204,6 +207,19 @@ function singleNamePartToSearchBy(firstName: unknown, lastName: unknown): string
     .find((part) => part !== '');
 }
 
+const SERVER_CLIENT_REFUSAL = /^Mindbody (?:Auth Error|user token request failed) \((?:400|401|403)\)/;
+const SERVER_CLIENT_ERROR_WITHOUT_ITS_STATUS = /^Mindbody API Error: .*\(Code: .*\)$/s;
+
+function searchFailureOutcome(message: string): ClientStepOutcome {
+  if (SERVER_CLIENT_REFUSAL.test(message)) return 'failed';
+  return SERVER_CLIENT_ERROR_WITHOUT_ITS_STATUS.test(message) ? 'unclassified-error' : 'inconclusive';
+}
+
+function siteOutcome(status: number): SiteStepOutcome {
+  if (status === 200) return 'valid';
+  return CREDENTIAL_REFUSAL_STATUSES.has(status) ? 'refused' : 'inconclusive';
+}
+
 async function searchClientsThroughServerClient(
   client: IMindbodyClient,
   clientId: string,
@@ -222,8 +238,9 @@ async function searchClientsThroughServerClient(
     );
     return 'failed';
   } catch (error: unknown) {
-    report.fail(`GET /client/clients (searched for client ${clientId}) -> ${error instanceof Error ? error.message : String(error)}`);
-    return 'failed';
+    const message = error instanceof Error ? error.message : String(error);
+    report.fail(`GET /client/clients (searched for client ${clientId}) -> ${message}`);
+    return searchFailureOutcome(message);
   }
 }
 
@@ -255,19 +272,23 @@ async function checkClientSteps(
 }
 
 function verdict(
-  credentialFailed: boolean,
+  siteOutcome: SiteStepOutcome,
   tokenOutcome: TokenStepOutcome,
   clientOutcome: ClientStepOutcome,
   clientId: string | undefined,
   report: Report
 ): number {
   report.line('');
-  if (credentialFailed || clientOutcome === 'failed') {
+  if (siteOutcome === 'refused' || tokenOutcome === 'refused' || clientOutcome === 'failed') {
     report.line('Verdict: auth is broken. Correcting 1Password alone changes nothing for a running sidecar: restart it.');
     return EXIT_CREDENTIAL_FAILED;
   }
-  if (tokenOutcome === 'inconclusive' || clientOutcome === 'inconclusive') {
+  if (siteOutcome === 'inconclusive' || tokenOutcome === 'inconclusive' || clientOutcome === 'inconclusive') {
     report.line('Verdict: inconclusive. Mindbody gave no usable answer to a step above, which says nothing about the credentials. Re-run before changing 1Password.');
+    return EXIT_CREDENTIAL_FAILED;
+  }
+  if (clientOutcome === 'unclassified-error') {
+    report.line('Verdict: inconclusive. The client search failed with the Mindbody error above, after credentials 1 to 3 worked. Read its code before changing 1Password.');
     return EXIT_CREDENTIAL_FAILED;
   }
   if (clientOutcome === 'not-on-site') {
@@ -307,7 +328,7 @@ export async function runProbe(options: ProbeOptions): Promise<number> {
   const tokenOutcome = await checkSourceCredentialsIssueToken(http, env, keyHeaders, site.status, report);
   const clientOutcome = await checkClientSteps(options, http, keyHeaders, tokenOutcome === 'issued', report);
 
-  return verdict(site.status !== 200 || tokenOutcome === 'refused', tokenOutcome, clientOutcome, options.clientId, report);
+  return verdict(siteOutcome(site.status), tokenOutcome, clientOutcome, options.clientId, report);
 }
 
 export function parseArgs(argv: string[]): ParsedArgs {

@@ -143,7 +143,10 @@ green run alongside a failing server means the server is holding values from bef
 restart the sidecar.
 
 A timeout, a 429, a server error or a reply cut off part-way is reported as `Verdict: inconclusive`.
-It says nothing about the credentials: re-run the probe before changing 1Password.
+It says nothing about the credentials: re-run the probe before changing 1Password. This holds for
+every step, the site check and the client search included. When the search fails with a Mindbody
+error code, the server client does not pass on the HTTP status, so the verdict is also inconclusive
+and points at the code.
 
 On Windows, run the `.sh` under Git Bash, not the `bash` from WSL — WSL does not
 inherit the environment `op run` builds.
