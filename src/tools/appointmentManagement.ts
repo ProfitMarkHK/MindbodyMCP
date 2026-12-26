@@ -832,8 +832,7 @@ function bookableItem(item: any): {
   locationName: string;
   startDateTime: string;
   endDateTime: string;
-  isAvailable: boolean;
-  isSingleSessionBookable?: boolean;
+  bookableEndDateTime?: string;
 } {
   return {
     scheduledItemId: item.ScheduledItemId ?? item.Id ?? item.ScheduledId,
@@ -842,8 +841,7 @@ function bookableItem(item: any): {
     ...bookableLocation(item),
     startDateTime: item.StartDateTime ?? item.StartTime,
     endDateTime: item.EndDateTime ?? item.EndTime,
-    isAvailable: item.IsAvailable ?? true,
-    isSingleSessionBookable: item.IsSingleSessionBookable,
+    bookableEndDateTime: item.BookableEndDateTime,
   };
 }
 
@@ -867,8 +865,7 @@ export async function getBookableItemsTool(
     locationName: string;
     startDateTime: string;
     endDateTime: string;
-    isAvailable: boolean;
-    isSingleSessionBookable?: boolean;
+    bookableEndDateTime?: string;
   }>;
   totalItems: number;
 }> {
