@@ -5,6 +5,7 @@ import { errorMessage } from '../utils/errors.js';
 import { assertMethodAllowed, isReadOnlyMode } from '../readOnly.js';
 import { PageReadAhead } from './pageReadAhead.js';
 import { UnknownWriteOutcomeError } from './unknownWriteOutcomeError.js';
+import { mayHaveReachedMindbodyUnanswered } from './writeOutcome.js';
 import { classifyFailure, isReplayableMethod, nextStep, type RetryState } from './retryPolicy.js';
 import { PAGED_GET_PATHS, type PagedGetPath, type PostPath, type SingleGetPath } from './specPaths.js';
 
@@ -117,10 +118,8 @@ export class MindbodyApiClient implements IMindbodyClient {
         } else if (step === 'backoff') {
           await this.delay(this.retryDelay * Math.pow(2, state.backoffs));
           state.backoffs += 1;
-        } else if (step === 'fail-unreconciled') {
-          throw this.unreconciledError(config, error);
         } else {
-          throw this.formatError(error);
+          throw this.terminalError(config, error);
         }
         continue;
       }
@@ -140,10 +139,13 @@ export class MindbodyApiClient implements IMindbodyClient {
     await mindbodyAuth.renewCallerToken(bearerToken(failedHeaders as Record<string, unknown> | undefined));
   }
 
-  private unreconciledError(config: AxiosRequestConfig, error: unknown): Error {
-    const wasSentToMindbody = axios.isAxiosError(error);
-    const ErrorType = wasSentToMindbody ? UnknownWriteOutcomeError : Error;
-    return new ErrorType(
+  private terminalError(config: AxiosRequestConfig, error: unknown): Error {
+    const outcomeUnknown = !isReplayableMethod(config.method) && mayHaveReachedMindbodyUnanswered(error);
+    return outcomeUnknown ? this.unreconciledError(config, error) : this.formatError(error);
+  }
+
+  private unreconciledError(config: AxiosRequestConfig, error: unknown): UnknownWriteOutcomeError {
+    return new UnknownWriteOutcomeError(
       `${this.formatError(error).message}. The ${requestMethod(config)} ${requestPath(config)} was NOT retried: ` +
       `the server may already have applied it, and Mindbody's public API v6 documents no idempotency key ` +
       `that would make a replay safe. Reconcile before retrying: read the record back ` +
