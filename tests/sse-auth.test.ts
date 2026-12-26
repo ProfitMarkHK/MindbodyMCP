@@ -377,6 +377,34 @@ describe('SSE server with MCP_AUTH_TOKEN set', () => {
     }
   });
 
+  it('B120: sends the configured Access-Control-Allow-Origin, and only that, on refusals too', async () => {
+    const configured = 'https://app.example';
+    const corsPort = await freePort();
+    const corsServer = spawnServer(['--transport', 'sse', '--host', '127.0.0.1', '--port', String(corsPort)], {
+      MCP_AUTH_TOKEN: PER_RUN_RANDOM_TOKEN,
+      MCP_CORS_ORIGIN: configured,
+    });
+    try {
+      await corsServer.waitFor('listening on');
+      const Origin = 'https://other.example';
+      const refusals = [
+        { status: 401, path: '/sse', headers: { Origin } },
+        { status: 401, path: '/nowhere', headers: { Origin } },
+        { status: 403, path: '/sse', headers: { ...auth, Origin, Host: 'evil.example' } },
+        { status: 404, path: '/nowhere', headers: { ...auth, Origin } },
+        { status: 404, path: '//', headers: { ...auth, Origin } },
+      ];
+      for (const { status, path, headers } of refusals) {
+        const res = await request(corsPort, { path, headers });
+        expect(res.status, path).toBe(status);
+        expect(res.headers['access-control-allow-origin'], `${status} ${path}`).toBe(configured);
+        expect(res.headers['access-control-allow-credentials']).toBeUndefined();
+      }
+    } finally {
+      await corsServer.stop();
+    }
+  });
+
   it('/info needs the token', async () => {
     expect((await call({ path: '/info' })).status).toBe(401);
     const info = await call({ path: '/info', headers: auth });

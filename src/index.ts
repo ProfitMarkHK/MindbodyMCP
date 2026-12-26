@@ -13,7 +13,6 @@ import {
 import dotenv from 'dotenv';
 import http from 'http';
 import https from 'https';
-import fs from 'fs';
 import { fileURLToPath } from 'node:url';
 
 dotenv.config();
@@ -21,6 +20,7 @@ dotenv.config();
 import { getTeacherScheduleTool } from './tools/teacherSchedule.js';
 import { getSignInPrompt, LOCAL_SIGN_IN_TOOLS, localSignInHandlers, SIGN_IN_PROMPT } from './tools/localSignIn.js';
 import { errorMessage } from './utils/errors.js';
+import { PACKAGE_VERSION } from './packageVersion.js';
 import {
   assertToolAllowed,
   configureReadOnlyMode,
@@ -46,6 +46,7 @@ import { OAuthSignIn, resolveOAuthSignInSettings } from './api/oauthSignIn.js';
 import { CallerTokenRenewal } from './api/tokenRenewal.js';
 import type { TokenStore } from './api/tokenStore.js';
 import { resolveSseAuthToken } from './sseAuth.js';
+import { loadSseTls, type SseTlsMaterial, type SseTlsPaths } from './sseTls.js';
 import { createSseRequestHandler, resolveDnsRebindingSettings, type DnsRebindingSettings } from './sseServer.js';
 import { startHttpServer, createAccessJwtVerifier } from './httpServer.js';
 import { cacheScopeForAuthSetup, cacheScopeForCaller } from './cache/callerScope.js';
@@ -123,7 +124,7 @@ import {
   MAX_ENROLLMENT_CANCELLATIONS_PER_REQUEST,
 } from './tools/enrollmentManagement.js';
 
-const USAGE = `Mindbody MCP Server v2.0
+const USAGE = `Mindbody MCP Server v${PACKAGE_VERSION}
 
 Usage: mindbody-mcp [options]
 
@@ -137,6 +138,8 @@ Options:
       --no-writes             Alias for --read-only
       --allow-writes          Allow writes (overrides MCP_READ_ONLY)
   -h, --help                   Show this help and exit
+
+Put a space between an option and its value: --port 3000, not --port=3000.
 
 Read-only mode:
   On by default for every site, sandbox included. The sandbox launchers
@@ -1705,17 +1708,21 @@ const toolHandlers: Record<string, ToolHandler> = {
 
 let signInHandlers: ReturnType<typeof localSignInHandlers> = {};
 
+function ownEntry<T>(table: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
 export const callToolHandler = async (request: CallToolRequest): Promise<CallToolResult> => {
   const { name, arguments: args } = request.params;
 
   try {
-    const signInHandler = signInHandlers[name];
+    const signInHandler = ownEntry(signInHandlers, name);
     if (signInHandler) return await signInHandler(args);
     assertCallerCredential();
     assertToolAllowed(name);
-    const handler = toolHandlers[name];
+    const handler = ownEntry(toolHandlers, name);
     if (!handler) return unknownToolResult(name);
-    return await handler(args as ToolArguments);
+    return await handler((args ?? {}) as ToolArguments);
   } catch (error: unknown) {
     return toolErrorResult(error);
   }
@@ -1728,7 +1735,7 @@ function createMcpServerForOneConnection(scopeToolCall?: ToolCallScope): Server 
   const server = new Server(
     {
       name: process.env.MCP_SERVER_NAME || 'mindbody-mcp',
-      version: process.env.MCP_SERVER_VERSION || '2.0.0',
+      version: process.env.MCP_SERVER_VERSION || PACKAGE_VERSION,
     },
     {
       capabilities: {
@@ -1773,10 +1780,20 @@ function nonEmpty(value: string | undefined): string | undefined {
   return value ? value : undefined;
 }
 
+function refuseInlineValue(arg: string): void {
+  const inline = /^(-[^=]*)=/.exec(arg);
+  if (!inline) return;
+  console.error(
+    `Refusing to start: ${inline[1]}= is not supported. Put a space between an option and its value, as in --port 3000; see --help.`
+  );
+  process.exit(1);
+}
+
 function parseFlags(args: string[]): ParsedFlags {
   const flags: ParsedFlags = {};
   for (let i = 0; i < args.length; i++) {
-    const flag = FLAG_NAMES[args[i]];
+    refuseInlineValue(args[i]);
+    const flag = ownEntry(FLAG_NAMES, args[i]);
     if (flag) flags[flag] = args[++i];
   }
   return flags;
@@ -1789,12 +1806,22 @@ function resolveTransport(rawTransport: string | undefined): TransportKind {
   process.exit(1);
 }
 
-function resolvePort(transport: TransportKind, rawPort: string | undefined): number | undefined {
-  if (rawPort !== undefined) return parseInt(rawPort, 10);
-  const envPort = transport === 'http'
-    ? process.env.PORT || process.env.MCP_PORT
-    : process.env.MCP_PORT;
-  return parseInt(envPort || '', 10) || undefined;
+function parsePort(raw: string, source: string): number {
+  const port = /^\d+$/.test(raw.trim()) ? Number(raw) : 0;
+  if (port >= 1 && port <= 65535) return port;
+  console.error(`Invalid port "${raw}" from ${source}; expected a whole number from 1 to 65535.`);
+  process.exit(1);
+}
+
+function resolvePort(transport: TransportKind, flags: ParsedFlags): number | undefined {
+  if (transport === 'stdio') return undefined;
+  if ('port' in flags) return parsePort(flags.port ?? '', '--port');
+  if (transport === 'http' && process.env.PORT) return parsePort(process.env.PORT, 'PORT');
+  return process.env.MCP_PORT ? parsePort(process.env.MCP_PORT, 'MCP_PORT') : undefined;
+}
+
+function tlsPath(flags: ParsedFlags, flag: 'sslCert' | 'sslKey', fromEnv: string | undefined): string | undefined {
+  return flag in flags ? flags[flag] ?? '' : nonEmpty(fromEnv);
 }
 
 function parseArgs(): { transport: TransportKind, port?: number, host?: string, sslCert?: string, sslKey?: string } {
@@ -1803,10 +1830,10 @@ function parseArgs(): { transport: TransportKind, port?: number, host?: string, 
 
   return {
     transport,
-    port: resolvePort(transport, flags.port),
+    port: resolvePort(transport, flags),
     host: flags.host ?? process.env.MCP_HOST,
-    sslCert: flags.sslCert ?? process.env.MCP_SSL_CERT,
-    sslKey: flags.sslKey ?? process.env.MCP_SSL_KEY,
+    sslCert: tlsPath(flags, 'sslCert', process.env.MCP_SSL_CERT),
+    sslKey: tlsPath(flags, 'sslKey', process.env.MCP_SSL_KEY),
   };
 }
 
@@ -1828,31 +1855,24 @@ function logDnsRebindingSettings(host: string, dnsRebinding: DnsRebindingSetting
   );
 }
 
-function createSseHttpServer(config: { sslCert?: string, sslKey?: string }, host: string, port: number): http.Server | https.Server {
-  if (!config.sslCert || !config.sslKey) {
-    console.error(`Starting HTTP SSE server on ${host}:${port}`);
-    return http.createServer();
-  }
-  try {
-    const sslOptions = {
-      cert: fs.readFileSync(config.sslCert),
-      key: fs.readFileSync(config.sslKey),
-    };
-    const server = https.createServer(sslOptions);
-    console.error(`Starting HTTPS SSE server on ${host}:${port}`);
-    return server;
-  } catch (error) {
-    console.error('Failed to load SSL certificates:', error);
-    console.error('Falling back to HTTP server');
-    return http.createServer();
-  }
+function createSseHttpServer(tls: SseTlsMaterial | undefined, host: string, port: number): http.Server | https.Server {
+  console.error(`Starting ${tls ? 'HTTPS' : 'HTTP'} SSE server on ${host}:${port}`);
+  return tls ? https.createServer(tls) : http.createServer();
 }
 
-function logSseEndpoints(host: string, port: number, sslCert: string | undefined): void {
-  const scheme = sslCert ? 'https' : 'http';
-  console.error(`Mindbody MCP Server v2.0 (SSE) listening on ${host}:${port}`);
+function logSseEndpoints(host: string, port: number, scheme: 'http' | 'https'): void {
+  console.error(`Mindbody MCP Server v${PACKAGE_VERSION} (SSE) listening on ${host}:${port}`);
   console.error(`Health check: ${scheme}://${host}:${port}/health`);
   console.error(`SSE endpoint: ${scheme}://${host}:${port}/sse`);
+}
+
+function loadSseTlsOrExit(paths: SseTlsPaths): SseTlsMaterial | undefined {
+  try {
+    return loadSseTls(paths);
+  } catch (error) {
+    console.error(errorMessage(error));
+    process.exit(1);
+  }
 }
 
 async function startSSEServer(config: { port?: number, host?: string, sslCert?: string, sslKey?: string }) {
@@ -1864,7 +1884,8 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
   const dnsRebinding = resolveDnsRebindingSettings(port);
   logDnsRebindingSettings(host, dnsRebinding);
 
-  const httpServer = createSseHttpServer(config, host, port);
+  const tls = loadSseTlsOrExit(config);
+  const httpServer = createSseHttpServer(tls, host, port);
 
   const sse = createSseRequestHandler({
     createMcpServer: () => createMcpServerForOneConnection(),
@@ -1872,13 +1893,13 @@ async function startSSEServer(config: { port?: number, host?: string, sslCert?: 
     dnsRebinding,
     corsOrigin: process.env.MCP_CORS_ORIGIN || '*',
     serverName: process.env.MCP_SERVER_NAME || 'mindbody-mcp',
-    serverVersion: process.env.MCP_SERVER_VERSION || '2.0.0',
+    serverVersion: process.env.MCP_SERVER_VERSION || PACKAGE_VERSION,
   });
   httpServer.on('request', sse.listener);
 
   await new Promise<void>((resolve, reject) => {
     httpServer.listen(port, host, () => {
-      logSseEndpoints(host, port, config.sslCert);
+      logSseEndpoints(host, port, tls ? 'https' : 'http');
       resolve();
     });
     httpServer.on('error', reject);
@@ -1925,7 +1946,7 @@ async function startHttp(
         : undefined,
       allowUnauthenticated,
       allowedHosts: parseList(env.MCP_ALLOWED_HOSTS),
-      version: env.MCP_SERVER_VERSION || '2.0.0',
+      version: env.MCP_SERVER_VERSION || PACKAGE_VERSION,
       cacheScopeFor: cacheScopeForAuthSetup(authSetup, tokenStore),
       tokenStore,
       renewal,
@@ -1957,7 +1978,7 @@ async function startStdioServer(tokens?: TokenStore, renewal?: CallerTokenRenewa
   const theOnlyServerForTheSingleStdioClient = createMcpServerForOneConnection(localCallerScope(tokens, renewal));
   const transport = new StdioServerTransport();
   await theOnlyServerForTheSingleStdioClient.connect(transport);
-  console.error('Mindbody MCP Server v2.0 started (STDIO) - Complete yoga studio management');
+  console.error(`Mindbody MCP Server v${PACKAGE_VERSION} started (STDIO) - Complete yoga studio management`);
 }
 
 function resolveCallerTokenStore(): EncryptedFileTokenStore | undefined {
@@ -2006,7 +2027,7 @@ export async function startServer(): Promise<void> {
     process.exit(1);
   }
 
-  console.error('Starting Mindbody MCP Server v2.0');
+  console.error(`Starting Mindbody MCP Server v${PACKAGE_VERSION}`);
   console.error(`Transport: ${config.transport.toUpperCase()}`);
   
   if (config.transport === 'http') {

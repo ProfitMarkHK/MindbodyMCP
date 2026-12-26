@@ -1288,7 +1288,8 @@ endpoint, never to assume.
 **This server never relies on that distinction.** Every request builds its
 headers through `mindbodyAuth.getAuthHeaders()` ([`src/api/client.ts`](../src/api/client.ts)),
 which awaits `getUserToken()` and throws `MindbodyAuthError` when
-`POST /usertoken/issue` is refused or the source credentials are unset. That
+`POST /usertoken/issue` is refused, does not answer within 30 seconds or answers
+without an `AccessToken`, or the source credentials are unset. That
 error is marked non-retryable, so no request is sent with the API key alone and
 the failure is loud:
 

@@ -1,7 +1,8 @@
-import axios from 'axios';
+import axios, { type AxiosResponse } from 'axios';
 import { errorMessage } from '../utils/errors.js';
 import { usesCallerTokens } from './authMode.js';
 import { MindbodyAuthError, signInRequired } from './authError.js';
+import { AUTH_REQUEST_TIMEOUT_MS } from './authRequest.js';
 import { currentCaller } from './callerContext.js';
 import { EXPIRY_MARGIN_MS } from './tokenRenewal.js';
 
@@ -12,10 +13,12 @@ type IsoInstant = string;
 const FALLBACK_TOKEN_LIFETIME_MS = 23 * 60 * 60 * 1000;
 
 interface TokenResponse {
-  TokenType: string;
-  AccessToken: string;
-  Expires: IsoInstant;
+  TokenType?: string;
+  AccessToken?: unknown;
+  Expires?: IsoInstant;
 }
+
+type UncheckedTokenReply = TokenResponse | string | null | undefined;
 
 interface UserToken {
   token: string;
@@ -30,6 +33,15 @@ function siteIdHeader(): Record<string, string> {
 function tokenExpiry(expires: IsoInstant | undefined): Date {
   if (!expires) return new Date(Date.now() + FALLBACK_TOKEN_LIFETIME_MS);
   return new Date(new Date(expires).getTime() - EXPIRY_MARGIN_MS);
+}
+
+function issuedToken(response: AxiosResponse<UncheckedTokenReply>): UserToken {
+  const reply = response.data && typeof response.data === 'object' ? response.data : {};
+  const token = reply.AccessToken;
+  if (typeof token !== 'string' || token.trim() === '') {
+    throw new MindbodyAuthError(`Mindbody user token request failed (${response.status}): the reply carried no AccessToken`);
+  }
+  return { token, expiresAt: tokenExpiry(reply.Expires) };
 }
 
 export function assertCallerCredential(): void {
@@ -47,7 +59,7 @@ function tokenErrorMessage(error: unknown): string {
   return `Mindbody user token request failed (${status ?? 'no status'}): ${message}`;
 }
 
-class MindbodyAuth {
+export class MindbodyAuth {
   private userToken: UserToken | null = null;
   private issueSharedByConcurrentCallers: Promise<string> | null = null;
   private readonly apiUrl: string;
@@ -99,8 +111,9 @@ class MindbodyAuth {
   }
 
   private async issueToken(): Promise<string> {
+    let response: AxiosResponse<UncheckedTokenReply>;
     try {
-      const response = await axios.post<TokenResponse>(
+      response = await axios.post<UncheckedTokenReply>(
         `${this.apiUrl}/usertoken/issue`,
         {
           Username: process.env.MINDBODY_SOURCE_NAME,
@@ -112,18 +125,15 @@ class MindbodyAuth {
             ...siteIdHeader(),
             'Content-Type': 'application/json',
           },
+          timeout: AUTH_REQUEST_TIMEOUT_MS,
         }
       );
-
-      this.userToken = {
-        token: response.data.AccessToken,
-        expiresAt: tokenExpiry(response.data.Expires),
-      };
-
-      return this.userToken.token;
     } catch (error: unknown) {
       throw new MindbodyAuthError(tokenErrorMessage(error));
     }
+
+    this.userToken = issuedToken(response);
+    return this.userToken.token;
   }
 
   resetTokenState(): void {
