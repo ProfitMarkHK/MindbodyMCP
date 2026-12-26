@@ -341,7 +341,7 @@ The server has no metrics endpoint. Monitor `/health` and the logs.
 2. **CORS errors**:
    - Set `MCP_CORS_ORIGIN` to the client's origin (one origin or `*`)
    - A `403 Invalid Host header` means `MCP_ALLOWED_HOSTS` lacks the Host the client sends; `403 Invalid Origin header` means `MCP_ALLOWED_ORIGINS` lacks its Origin
-   - Ensure nginx is properly forwarding headers
+   - Add no `Access-Control-*` header in nginx: the server sends them all and answers `OPTIONS`, and a browser rejects a second `Access-Control-Allow-Origin`
 
 3. **SSL certificate errors**, or the server exits with "Refusing to start the SSE transport without TLS":
    - Set both the certificate and the key, or neither
