@@ -18,6 +18,12 @@ const SAT = "ops_fake";
 const PLATFORM_KEYS = ["MINDBODY_API_KEY", "MINDBODY_SITE_ID", "MINDBODY_SOURCE_NAME", "MINDBODY_SOURCE_PASSWORD"];
 const REFS = PLATFORM_KEYS.map((key) => `${key}=op://v/i/f`).join("\n");
 
+const resolvedValue = (key: string): string => `resolved-${key}`;
+
+function injectDistinctValues(templatePath: string): string {
+  return readFileSync(templatePath, "utf8").replace(/^(\w+)=\{\{.*\}\}/gm, (_line, key: string) => `${key}=${resolvedValue(key)}`);
+}
+
 let logSpy: ReturnType<typeof spyOn> | undefined;
 let errorSpy: ReturnType<typeof spyOn> | undefined;
 const logs: string[] = [];
@@ -44,7 +50,7 @@ function recordingRunner(onCall?: (spec: CommandSpec) => void) {
     run(spec: CommandSpec): CommandResult {
       calls.push(spec);
       onCall?.(spec);
-      if (spec.command === "op") return { exitCode: 0, stdout: readFileSync(spec.args[2], "utf8").replace(/\{\{.*\}\}/g, SAT), stderr: "" };
+      if (spec.command === "op") return { exitCode: 0, stdout: injectDistinctValues(spec.args[2]), stderr: "" };
       return { exitCode: 0, stdout: spec.command === "security" ? SAT : "", stderr: "" };
     },
   };
@@ -125,8 +131,8 @@ describe("seed", () => {
       const writes = runner.calls.filter((spec) => spec.command === "railway");
       expect(writes).toHaveLength(4);
       expect(writes.map((spec) => spec.args[2])).toEqual(PLATFORM_KEYS);
-      expect(writes.every((spec) => spec.input === SAT)).toBe(true);
-      expect(writes.every((spec) => !spec.args.join(" ").includes(SAT))).toBe(true);
+      expect(writes.map((spec) => spec.input)).toEqual(PLATFORM_KEYS.map(resolvedValue));
+      expect(writes.every((spec) => !/ops_fake|resolved-/.test(spec.args.join(" ")))).toBe(true);
       expect(logs).toEqual(PLATFORM_KEYS.map((key) => `seeded ${key}`));
     } finally {
       rmSync(home, { recursive: true, force: true });
@@ -154,8 +160,7 @@ describe("seed", () => {
       const runner = recordingRunner((spec) => {
         if (spec.command === "az") {
           expect(spec.args[spec.args.length - 1]).toBe("/dev/stdin");
-          expect(spec.input).toBe(SAT);
-          expect(spec.args.join(" ")).not.toContain(SAT);
+          expect(spec.args.join(" ")).not.toMatch(/ops_fake|resolved-/);
         }
       });
       captureLogs();
@@ -163,7 +168,7 @@ describe("seed", () => {
       const writes = runner.calls.filter((spec) => spec.command === "az");
       expect(writes).toHaveLength(4);
       expect(writes[0].args[6]).toBe("prod-mindbody-api-key");
-      expect(writes.every((spec) => spec.args.at(-1) === "/dev/stdin" && spec.input === SAT)).toBe(true);
+      expect(writes.map((spec) => spec.input)).toEqual(PLATFORM_KEYS.map(resolvedValue));
       expect(logs).toEqual(PLATFORM_KEYS.map((key) => `seeded ${key}`));
     } finally {
       rmSync(home, { recursive: true, force: true });
@@ -178,7 +183,7 @@ describe("seed", () => {
       const runner = {
         run(spec: CommandSpec): CommandResult {
           calls.push(spec);
-          if (spec.command === "op") return { exitCode: 0, stdout: readFileSync(spec.args[2], "utf8").replace(/\{\{.*\}\}/g, SAT), stderr: "" };
+          if (spec.command === "op") return { exitCode: 0, stdout: injectDistinctValues(spec.args[2]), stderr: "" };
           if (spec.command === "security") return { exitCode: 0, stdout: SAT, stderr: "" };
           return { exitCode: 1, stdout: "", stderr: "upload refused" };
         },
@@ -189,8 +194,8 @@ describe("seed", () => {
       const azCalls = calls.filter((spec) => spec.command === "az");
       expect(azCalls).toHaveLength(1);
       expect(azCalls[0].args.at(-1)).toBe("/dev/stdin");
-      expect(azCalls[0].input).toBe(SAT);
-      expect(azCalls[0].args.join(" ")).not.toContain(SAT);
+      expect(azCalls[0].input).toBe(resolvedValue("MINDBODY_API_KEY"));
+      expect(azCalls[0].args.join(" ")).not.toMatch(/ops_fake|resolved-/);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
