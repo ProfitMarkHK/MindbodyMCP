@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `scripts/mb-web-login.ts` now masks addresses and credentials in quoted page text before it cuts the text to 300 characters. A username across the cut used to be printed in part.
 - A Mindbody 2xx reply whose body is not valid JSON (an HTML page, an empty body or truncated JSON) is now an error instead of an empty list or zero result, and is never cached (#212). The error names only the method and path, never the query string, search text, client IDs or any part of the body. A POST is sent once and is not retried, and its message says the write may already have been applied and to reconcile before retrying; a GET with an unreadable 2xx is not retried either.
 - `scripts/mcp-sidecar.ps1 -Background` now returns to a caller that pipes or captures its output. The server used to inherit that pipe, so the call stayed open until the server stopped or the caller's time limit ran out.
 - `scripts/mcp-sidecar.ps1` now refuses before launch when Windows has reserved the port (Hyper-V and WSL ranges can cover 3000 and 3001), and says how to list the ranges. It used to start the server and fail with "Is port 3000 in use?" although nothing was listening.
