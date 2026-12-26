@@ -88,6 +88,8 @@ export const HELP = [
   '  --discovery        print the OIDC discovery facts: endpoints, auth methods, grants (Q8)',
   '  (none of these)    listen on 127.0.0.1:MB_OAUTH_PORT for the callback. The developer portal',
   '                     accepts only HTTPS redirect URIs (it refused a loopback one, 2026-11-18)',
+  '                     and this listener is plain HTTP, so use --url then --code. A fragment',
+  '                     response, the web client default, is refused here: no browser sends it',
   '',
   'Variables:',
   '  MB_OAUTH_CLIENT_ID      (required) public client ID from the developer portal',
@@ -406,6 +408,29 @@ function waitForCallback(port: number): Promise<Record<string, string>> {
   });
 }
 
+interface ApiAnswer {
+  status: number;
+  text: string;
+  json: Record<string, unknown> | undefined;
+}
+
+const NO_ANSWER_STATUS = 0;
+
+async function answerOrFailure(request: Promise<ApiAnswer>): Promise<ApiAnswer> {
+  try {
+    return await request;
+  } catch (err) {
+    return { status: NO_ANSWER_STATUS, text: err instanceof Error ? err.message : String(err), json: undefined };
+  }
+}
+
+const describeAnswer = (answer: ApiAnswer): string =>
+  answer.status === NO_ANSWER_STATUS ? `request failed: ${answer.text}` : `HTTP ${answer.status} — ${summariseApiBody(answer.text)}`;
+
+const describeStatus = (answer: ApiAnswer): string => (answer.status === NO_ANSWER_STATUS ? describeAnswer(answer) : `HTTP ${answer.status}`);
+
+const isSuccess = (answer: ApiAnswer): boolean => answer.status >= 200 && answer.status < 300;
+
 async function apiRequest(
   cfg: ProbeConfig,
   accessToken: string | undefined,
@@ -413,7 +438,7 @@ async function apiRequest(
   path: string,
   body?: unknown,
   http: Http = defaultHttp
-): Promise<{ status: number; text: string; json: Record<string, unknown> | undefined }> {
+): Promise<ApiAnswer> {
   const res = await http(`${cfg.apiUrl}${path}`, {
     method,
     headers: {
@@ -502,6 +527,12 @@ export function claimStaffIdMatch(loginStaffId: string, log: Record<string, unkn
   return `Q7 UniqueSubscriberClaim staff ID equals CreatedBy.Id (${source}): ${verdict}`;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function contactLogStartDate(now: Date): string {
+  return new Date(now.getTime() - DAY_MS).toISOString().slice(0, 10);
+}
+
 export async function runContactLogTest(
   cfg: ProbeConfig,
   accessToken: string,
@@ -539,24 +570,23 @@ export async function runContactLogTest(
   }
   console.log(`Added contact log ${String(logId)}. Add response: ${JSON.stringify(contactLogCreator(added.json))}`);
 
-  const today = new Date().toISOString().slice(0, 10);
-  const range = `ClientId=${clientId}&StartDate=${today}&EndDate=2100-12-31&Limit=200`;
+  const range = `ClientId=${clientId}&StartDate=${contactLogStartDate(new Date())}&EndDate=2100-12-31&Limit=200`;
   let code = 0;
-  const read = await apiRequest(cfg, accessToken, 'GET', `/client/contactlogs?${range}`, undefined, http);
+  const read = await answerOrFailure(apiRequest(cfg, accessToken, 'GET', `/client/contactlogs?${range}`, undefined, http));
   const logs = Array.isArray(read.json?.ContactLogs) ? (read.json.ContactLogs as Record<string, unknown>[]) : [];
   const readBack = logs.find((l) => String(l.Id) === String(logId));
   if (readBack) console.log(`Read-back: ${JSON.stringify(contactLogCreator(readBack))}`);
   else {
-    console.error(`Read-back did not find contact log ${String(logId)}: HTTP ${read.status} — ${summariseApiBody(read.text)}`);
+    console.error(`Read-back did not find contact log ${String(logId)}: ${describeAnswer(read)}`);
     code = 1;
   }
   if (loginStaffId !== undefined) console.log(claimStaffIdMatch(loginStaffId, readBack ?? added.json, readBack ? 'read-back' : 'add response'));
 
-  const del = await apiRequest(cfg, accessToken, 'DELETE', `/client/deletecontactlog?ClientId=${clientId}&ContactLogId=${String(logId)}`, undefined, http);
-  const after = await apiRequest(cfg, accessToken, 'GET', `/client/contactlogs?${range}`, undefined, http);
+  const del = await answerOrFailure(apiRequest(cfg, accessToken, 'DELETE', `/client/deletecontactlog?ClientId=${clientId}&ContactLogId=${String(logId)}`, undefined, http));
+  const after = await answerOrFailure(apiRequest(cfg, accessToken, 'GET', `/client/contactlogs?${range}`, undefined, http));
   const left = Array.isArray(after.json?.ContactLogs) && (after.json.ContactLogs as Record<string, unknown>[]).some((l) => String(l.Id) === String(logId));
-  if (del.status >= 300 || left || after.status !== 200) {
-    console.error(`DELETE NOT CONFIRMED for contact log ${String(logId)} (HTTP ${del.status}, still listed: ${left}). Remove it in the web app; its text starts "${NOTE_PREFIX}".`);
+  if (!isSuccess(del) || left || after.status !== 200) {
+    console.error(`DELETE NOT CONFIRMED for contact log ${String(logId)} (${describeStatus(del)}, still listed: ${after.status === 200 ? left : 'unknown'}). Remove it in the web app; its text starts "${NOTE_PREFIX}".`);
     return 1;
   }
   console.log(`Deleted contact log ${String(logId)} (HTTP ${del.status}); a re-read no longer lists it.`);
@@ -609,20 +639,20 @@ export async function runNoteTest(
   console.log(`Added note ${String(noteId)}. Add response author: ${JSON.stringify(noteAuthor(added.json ?? {}))}`);
 
   let code = 0;
-  const read = await apiRequest(cfg, accessToken, 'GET', `/client/clientformulanotes?ClientId=${clientId}&Limit=200`, undefined, http);
+  const read = await answerOrFailure(apiRequest(cfg, accessToken, 'GET', `/client/clientformulanotes?ClientId=${clientId}&Limit=200`, undefined, http));
   const notes = Array.isArray(read.json?.FormulaNotes) ? (read.json.FormulaNotes as Record<string, unknown>[]) : [];
   const readBack = notes.find((n) => String(n.Id) === String(noteId));
   if (readBack) console.log(`Read-back author: ${JSON.stringify(noteAuthor(readBack))}`);
   else {
-    console.error(`Read-back did not find note ${String(noteId)}: HTTP ${read.status} — ${summariseApiBody(read.text)}`);
+    console.error(`Read-back did not find note ${String(noteId)}: ${describeAnswer(read)}`);
     code = 1;
   }
 
-  const del = await apiRequest(cfg, accessToken, 'DELETE', `/client/clientformulanote?ClientId=${clientId}&FormulaNoteId=${String(noteId)}`, undefined, http);
-  const after = await apiRequest(cfg, accessToken, 'GET', `/client/clientformulanotes?ClientId=${clientId}&Limit=200`, undefined, http);
+  const del = await answerOrFailure(apiRequest(cfg, accessToken, 'DELETE', `/client/clientformulanote?ClientId=${clientId}&FormulaNoteId=${String(noteId)}`, undefined, http));
+  const after = await answerOrFailure(apiRequest(cfg, accessToken, 'GET', `/client/clientformulanotes?ClientId=${clientId}&Limit=200`, undefined, http));
   const left = Array.isArray(after.json?.FormulaNotes) && (after.json.FormulaNotes as Record<string, unknown>[]).some((n) => String(n.Id) === String(noteId));
-  if (del.status >= 300 || left || after.status !== 200) {
-    console.error(`DELETE NOT CONFIRMED for note ${String(noteId)} (HTTP ${del.status}, still listed: ${left}). Remove it in the web app; its text starts "${NOTE_PREFIX}".`);
+  if (!isSuccess(del) || left || after.status !== 200) {
+    console.error(`DELETE NOT CONFIRMED for note ${String(noteId)} (${describeStatus(del)}, still listed: ${after.status === 200 ? left : 'unknown'}). Remove it in the web app; its text starts "${NOTE_PREFIX}".`);
     return 1;
   }
   console.log(`Deleted note ${String(noteId)} (HTTP ${del.status}); a re-read no longer lists it.`);
@@ -719,9 +749,21 @@ function accepted(res: FormResult): res is FormResult & { body: { access_token: 
   return res.status === 200 && isNonEmptyString(res.body.access_token);
 }
 
+const refusesTheToken = (res: FormResult): boolean => res.body.error === 'invalid_grant';
+
+function describeRefusal(res: FormResult): string {
+  const code = tokenErrorCode(res.body);
+  return refusesTheToken(res) ? `refused (${code})` : `no verdict (${code}): the server did not judge the token`;
+}
+
+export function tokenLifetimeSeconds(body: Record<string, unknown>): number | undefined {
+  const seconds = Number(body.expires_in);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
+}
+
 function outcomeFrom(res: FormResult & { body: { access_token: string } }, fallbackRefresh: string | undefined): RefreshOutcome {
   const next = isNonEmptyString(res.body.refresh_token) ? res.body.refresh_token : fallbackRefresh;
-  return { code: 0, accessToken: res.body.access_token, accessExpiresIn: Number(res.body.expires_in), refreshToken: next, refreshBody: res.body };
+  return { code: 0, accessToken: res.body.access_token, accessExpiresIn: tokenLifetimeSeconds(res.body), refreshToken: next, refreshBody: res.body };
 }
 
 export async function runRefreshChecks(
@@ -752,14 +794,15 @@ export async function runRefreshChecks(
     return latest;
   }
   const reuse = await refreshGrant(cfg, refreshToken, http);
-  console.log(`Q3 second use of the original refresh token: HTTP ${reuse.status} ${accepted(reuse) ? 'accepted' : `refused (${tokenErrorCode(reuse.body)})`}`);
+  console.log(`Q3 second use of the original refresh token: HTTP ${reuse.status} ${accepted(reuse) ? 'accepted' : describeRefusal(reuse)}`);
   if (accepted(reuse)) latest = outcomeFrom(reuse, latest.refreshToken);
-  else if (rotated) {
+  else if (rotated && refusesTheToken(reuse)) {
     const after = await refreshGrant(cfg, returned, http);
-    console.log(
-      `Q3 the newer refresh token after that refused reuse: HTTP ${after.status} ${accepted(after) ? 'accepted (the reuse did not revoke it)' : `refused (${tokenErrorCode(after.body)}): the reuse revoked the newer token too`}`
-    );
-    latest = accepted(after) ? outcomeFrom(after, returned) : { ...latest, refreshToken: undefined };
+    const revoked = refusesTheToken(after);
+    const finding = accepted(after) ? 'accepted (the reuse did not revoke it)' : `${describeRefusal(after)}${revoked ? ': the reuse revoked the newer token too' : ''}`;
+    console.log(`Q3 the newer refresh token after that refused reuse: HTTP ${after.status} ${finding}`);
+    if (accepted(after)) latest = outcomeFrom(after, returned);
+    else if (revoked) latest = { ...latest, refreshToken: undefined };
   }
   return latest;
 }
@@ -798,6 +841,38 @@ async function exerciseToken(cfg: ProbeConfig, accessToken: string, args: ProbeA
     : runNoteTest(cfg, accessToken, args.noteClientId, label, tokenSite, args.noteAppointmentId, http);
 }
 
+export async function keepTokens(
+  cfg: ProbeConfig,
+  latest: RefreshOutcome & { accessToken: string },
+  accessClaims: Record<string, unknown> | undefined,
+  signInLifetimeSeconds: number | undefined,
+  store: TokenStoreContext
+): Promise<void> {
+  const lifetimeSeconds = latest.accessExpiresIn ?? signInLifetimeSeconds;
+  if (lifetimeSeconds === undefined) console.log('\nAccess token not kept: no response stated its lifetime.');
+  else {
+    const kept = await saveToken(latest.accessToken, cfg.siteId, lifetimeSeconds, store);
+    console.log(`\nKept the access token in the OS secret store for site ${cfg.siteId} until ${kept.expiresAt}; reuse it with --stored.`);
+  }
+  if (!latest.refreshToken) {
+    console.log('No usable refresh token to keep.');
+    return;
+  }
+  const now = new Date();
+  const entry: StoredRefreshToken = {
+    refreshToken: latest.refreshToken,
+    siteId: cfg.siteId,
+    clientId: cfg.clientId,
+    issuedAt: now.toISOString(),
+    signedInAt: now.toISOString(),
+    expiresAt: refreshExpiry(latest.refreshBody, now),
+    userType: routingClaim(accessClaims, 'UserType'),
+    subscriberId: tokenSiteId(accessClaims),
+  };
+  await saveRefreshToken(entry, store);
+  console.log(`Kept the refresh token in the OS secret store for site ${cfg.siteId}; test it again after 24 h with --refresh-stored.`);
+}
+
 async function runStoredRefresh(cfg: ProbeConfig, args: ProbeArgs, store: TokenStoreContext, http: Http): Promise<number> {
   console.log(`=== Mindbody OAuth probe: kept refresh token for site ${cfg.siteId} (Q5) ===`);
   const kept = await loadRefreshToken(cfg.siteId, cfg.clientId, store);
@@ -826,8 +901,8 @@ async function runStoredRefresh(cfg: ProbeConfig, args: ProbeArgs, store: TokenS
     await saveRefreshToken({ ...kept, refreshToken: next, issuedAt: now.toISOString(), expiresAt: refreshExpiry(res.body, now) ?? kept.expiresAt }, store);
     console.log('Kept the rotated refresh token in the OS secret store.');
   }
-  const expiresIn = Number(res.body.expires_in);
-  if (Number.isFinite(expiresIn) && expiresIn > 0) await saveToken(access, cfg.siteId, expiresIn, store);
+  const expiresIn = tokenLifetimeSeconds(res.body);
+  if (expiresIn !== undefined) await saveToken(access, cfg.siteId, expiresIn, store);
   const result = await exerciseToken(cfg, access, args, 'OAuth staff', tokenSiteId(claims) ?? '(none)', http);
   console.log('\nDone. No full token or secret was printed.');
   return result;
@@ -860,8 +935,15 @@ export async function runProbe(
   if (args.discovery) return runDiscovery(http);
   if (args.keyOnly) return runKeyOnly(cfg, args, store, http);
   if (args.forgetToken) {
-    await forgetToken(cfg.siteId, store);
-    await forgetRefreshToken(cfg.siteId, store);
+    const failures: string[] = [];
+    for (const forget of [forgetToken, forgetRefreshToken]) {
+      try {
+        await forget(cfg.siteId, store);
+      } catch (err) {
+        failures.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (failures.length > 0) throw new Error(failures.join('; '));
     console.log(`Deleted any kept OAuth access and refresh tokens for site ${cfg.siteId}.`);
     return 0;
   }
@@ -886,6 +968,11 @@ export async function runProbe(
     return args.contactLog
       ? runContactLogTest(cfg, token, args.noteClientId!, 'source user', undefined, Boolean(args.commit), undefined, http)
       : runNoteTest(cfg, token, args.noteClientId!, 'source user', undefined, args.noteAppointmentId, http);
+  }
+  if (!args.code && !args.urlOnly && cfg.responseMode === 'fragment') {
+    throw new UsageError(
+      'The callback listener cannot receive a fragment response: the browser never sends it. Run with --url, then --code <code>.'
+    );
   }
   let saved: SavedState;
   if (args.code) {
@@ -968,7 +1055,7 @@ export async function runProbe(
   const intro = await tokenRequest(cfg, { token: accessToken }, http, INTROSPECT_URL);
   console.log(`HTTP ${intro.status} | ${intro.status === 200 ? summariseClaims(intro.body) : tokenError(intro.body)}`);
 
-  let latest: RefreshOutcome = { code: 0, accessToken, accessExpiresIn: Number(tokenRes.body.expires_in), refreshToken: isNonEmptyString(refreshToken) ? refreshToken : undefined, refreshBody: tokenRes.body };
+  let latest: RefreshOutcome = { code: 0, accessToken, accessExpiresIn: tokenLifetimeSeconds(tokenRes.body), refreshToken: isNonEmptyString(refreshToken) ? refreshToken : undefined, refreshBody: tokenRes.body };
   if (isNonEmptyString(refreshToken)) {
     latest = await runRefreshChecks(cfg, accessToken, refreshToken, http, !args.noReuse);
     if (latest.code !== 0) return latest.code;
@@ -981,23 +1068,7 @@ export async function runProbe(
       console.error(`Not kept: the token names site ${site}, not ${cfg.siteId}.`);
       return 1;
     }
-    const kept = await saveToken(currentAccess, cfg.siteId, latest.accessExpiresIn ?? Number(tokenRes.body.expires_in), store);
-    console.log(`\nKept the access token in the OS secret store for site ${cfg.siteId} until ${kept.expiresAt}; reuse it with --stored.`);
-    if (latest.refreshToken) {
-      const now = new Date();
-      const entry: StoredRefreshToken = {
-        refreshToken: latest.refreshToken,
-        siteId: cfg.siteId,
-        clientId: cfg.clientId,
-        issuedAt: now.toISOString(),
-        signedInAt: now.toISOString(),
-        expiresAt: refreshExpiry(latest.refreshBody, now),
-        userType: routingClaim(accessClaims, 'UserType'),
-        subscriberId: tokenSiteId(accessClaims),
-      };
-      await saveRefreshToken(entry, store);
-      console.log(`Kept the refresh token in the OS secret store for site ${cfg.siteId}; test it again after 24 h with --refresh-stored.`);
-    } else console.log('No usable refresh token to keep.');
+    await keepTokens(cfg, { ...latest, accessToken: currentAccess }, accessClaims, tokenLifetimeSeconds(tokenRes.body), store);
   }
 
   const result = await exerciseToken(cfg, currentAccess, args, 'OAuth staff', site, http);

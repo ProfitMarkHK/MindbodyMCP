@@ -6,7 +6,8 @@ import type { IMindbodyClient } from "../src/api/client.js";
 import { SimpleCache } from "../src/cache/index.js";
 import { cancelClientBookingTool, type CancelClientBookingRequest } from "../src/tools/cancelBooking.js";
 import { LATE_CANCEL_RULES_ENV, LATE_CANCEL_WINDOW_ENV } from "../src/utils/lateCancel.js";
-import { epochMsToSiteLocal } from "../src/utils/siteTime.js";
+import { SITE_ID_ENV, SITE_TIMEZONE_ENV, epochMsToSiteLocal } from "../src/utils/siteTime.js";
+import { clearEnvForEachTest } from "./support/without-env.js";
 import { SpecValidatingClient } from "./spec-validating-client.js";
 
 const spec = JSON.parse(readFileSync(resolve(__dirname, "../docs/openapi.json"), "utf-8"));
@@ -123,14 +124,9 @@ function appointment(client: StubClient, hoursOut: number, appointmentId = 8001,
 const run = (client: StubClient, req: Omit<CancelClientBookingRequest, "clientId">) =>
   cancelClientBookingTool({ clientId: CLIENT, ...req }, client, client.cache);
 
-let savedWindow: string | undefined;
+clearEnvForEachTest([SITE_ID_ENV, SITE_TIMEZONE_ENV, LATE_CANCEL_RULES_ENV, LATE_CANCEL_WINDOW_ENV]);
 beforeEach(() => {
-  savedWindow = process.env[LATE_CANCEL_WINDOW_ENV];
   process.env[LATE_CANCEL_WINDOW_ENV] = "24";
-});
-afterEach(() => {
-  if (savedWindow === undefined) delete process.env[LATE_CANCEL_WINDOW_ENV];
-  else process.env[LATE_CANCEL_WINDOW_ENV] = savedWindow;
 });
 
 describe("cancelClientBookingTool: decision and routing", () => {

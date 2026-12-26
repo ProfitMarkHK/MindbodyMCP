@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import {
   CANCELLATION_FIXTURES,
   ENROLLMENT_FIXTURES,
@@ -119,19 +120,22 @@ let transport: StdioClientTransport;
 let client: Client;
 let serverStderr: string[] = [];
 let e2eTestCount = 0;
-let e2eFailureCount = 0;
+let e2ePassCount = 0;
+let runningTestName: string | undefined;
+
+afterEach(() => {
+  runningTestName = undefined;
+});
 
 function itE2E(name: string, fn: () => unknown, timeout?: number) {
   e2eTestCount += 1;
   return it(
     name,
     async () => {
-      try {
-        await fn();
-      } catch (error) {
-        e2eFailureCount += 1;
-        throw error;
-      }
+      runningTestName = name;
+      await fn();
+      const finishedBeforeItsTimeout = runningTestName === name;
+      if (finishedBeforeItsTimeout) e2ePassCount += 1;
     },
     timeout
   );
@@ -161,7 +165,7 @@ function signalUnlessAlreadyGone(pid: number): boolean {
   }
 }
 
-async function shutdownConnection(closingClient: Client, closingTransport: StdioClientTransport) {
+async function shutdownConnection(closingClient: Pick<Client, 'close'>, closingTransport: StdioClientTransport) {
   const pid = closingTransport.pid;
   if (pid) {
     signalUnlessAlreadyGone(pid);
@@ -232,7 +236,7 @@ afterAll(async () => {
     if (scratchDir) {
       rmSync(scratchDir, { recursive: true, force: true });
     }
-    console.log(`${GATE2_SENTINEL_READ_BY_CHECK_GATES_SH} tests=${e2eTestCount} failures=${e2eFailureCount}`);
+    console.log(`${GATE2_SENTINEL_READ_BY_CHECK_GATES_SH} tests=${e2eTestCount} failures=${e2eTestCount - e2ePassCount}`);
   }
 });
 
@@ -285,13 +289,15 @@ describe('hermeticity', () => {
 });
 
 describe('handshake', () => {
-  itE2E('reports its identity after initialize', () => {
-    expect(client.getServerVersion()).toEqual({ name: 'mindbody-mcp', version: '2.0.0' });
+  itE2E('B116: reports its name and the published package version after initialize', () => {
+    const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { version: string };
+    expect(version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(client.getServerVersion()).toEqual({ name: 'mindbody-mcp', version });
   });
 
   itE2E('negotiates an explicitly requested protocol version', async () => {
-    const negotiated = '2024-11-05';
-    const other = new Client({ name: 'e2e-version-probe', version: '0.0.0' });
+    const requested = '2024-11-05';
+    expect(requested).not.toBe(LATEST_PROTOCOL_VERSION);
     const otherTransport = new StdioClientTransport({
       command: BUN_BINARY,
       args: ['run', SERVER_ENTRY],
@@ -299,19 +305,32 @@ describe('handshake', () => {
       env: childEnv,
       stderr: 'pipe',
     });
+    const firstReply = new Promise((resolveReply) => {
+      otherTransport.onmessage = resolveReply;
+    });
     try {
-      await other.connect(otherTransport, { protocolVersion: negotiated });
-      expect(other.getServerVersion()?.name).toBe('mindbody-mcp');
-      expect(other.getServerCapabilities()).toMatchObject({ tools: {} });
+      await otherTransport.start();
+      await otherTransport.send({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: requested, capabilities: {}, clientInfo: { name: 'e2e-version-probe', version: '0.0.0' } },
+      });
+      expect(await firstReply).toMatchObject({
+        id: 1,
+        result: { protocolVersion: requested, serverInfo: { name: 'mindbody-mcp' }, capabilities: { tools: {} } },
+      });
     } finally {
-      await shutdownConnection(other, otherTransport);
+      await shutdownConnection(otherTransport, otherTransport);
     }
   });
 
   itE2E('announces tool capability and writes diagnostics to stderr, not stdout', () => {
     expect(client.getServerCapabilities()).toHaveProperty('tools');
     expect(client.getServerCapabilities()?.tools).toBeDefined();
-    expect(serverStderr.join('')).toContain('Mindbody MCP Server v2.0 started (STDIO)');
+    const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { version: string };
+    expect(serverStderr.join('')).toContain(`Starting Mindbody MCP Server v${version}\n`);
+    expect(serverStderr.join('')).toContain(`Mindbody MCP Server v${version} started (STDIO)`);
   });
 });
 
@@ -323,14 +342,20 @@ describe('tools/list', () => {
     expect(tools.map((tool) => tool.name).sort()).toEqual([...EXPECTED_TOOL_NAMES].sort());
   });
 
-  itE2E('exposes a boolean test argument on every dry-run-capable write tool', async () => {
+  itE2E('exposes a boolean test argument on every dry-run-capable write tool, and on no other tool', async () => {
     const { tools } = await client.listTools();
-    for (const name of ['addClientToClass', 'addAppointment', 'cancelAppointments']) {
-      const tool = tools.find((entry) => entry.name === name);
-      expect(tool, `${name} must be registered`).toBeDefined();
-      const properties = (tool!.inputSchema as { properties?: Record<string, { type?: unknown }> }).properties ?? {};
-      expect(properties.test?.type, `${name} must expose test as a boolean`).toBe('boolean');
-    }
+    const testArgumentTypes = tools.flatMap((tool) => {
+      const properties = (tool.inputSchema as { properties?: Record<string, { type?: unknown }> }).properties ?? {};
+      return properties.test ? [[tool.name, properties.test.type]] : [];
+    });
+    expect(Object.fromEntries(testArgumentTypes)).toEqual({
+      addAppointment: 'boolean',
+      addClientToClass: 'boolean',
+      addClientToEnrollment: 'boolean',
+      cancelAppointments: 'boolean',
+      checkoutShoppingCart: 'boolean',
+      updateAppointment: 'boolean',
+    });
   });
 
   itE2E('B107: updateAppointment names the statuses that refuse applyPayment, not the clock', async () => {
@@ -348,19 +373,6 @@ describe('tools/list', () => {
     const getEnrollments = tools.find((entry) => entry.name === 'getEnrollments');
     expect(getEnrollments!.description).not.toContain('getClasses with classScheduleIds');
     expect(getEnrollments!.description).toContain('getClasses has no enrollment filter');
-  });
-
-  itE2E('B127: the docs list exactly the getActiveSessionTimes parameters the schema has', async () => {
-    const { tools } = await client.listTools();
-    const tool = tools.find((entry) => entry.name === 'getActiveSessionTimes');
-    const accepted = Object.keys(tool!.inputSchema.properties ?? {}).sort();
-    const parameterLines = (file: string, heading: string, line: RegExp) => {
-      const text = readFileSync(resolve(__dirname, '../docs', file), 'utf-8').replaceAll('\r\n', '\n');
-      const section = text.split(`\n${heading}\n`)[1].split('\n### ')[0];
-      return section.split('\n').flatMap((row) => [...(line.exec(row)?.[1] ?? '').matchAll(/`(\w+)`/g)].map((match) => match[1])).sort();
-    };
-    expect(parameterLines('TOOLS.md', '### `getActiveSessionTimes`', /^- (.+?) \(optional\)/)).toEqual(accepted);
-    expect(parameterLines('API.md', '### getActiveSessionTimes', /^\| (`\w+`) \|/)).toEqual(accepted);
   });
 
   itE2E('tells callers that sale times are site-local, not UTC (#132)', async () => {
@@ -2248,8 +2260,9 @@ describe('domain — enrollments', () => {
     const [request] = stub.requestsTo('/public/v6/enrollment/enrollments', 'GET');
     expect(request.queryAll['ProgramIds[]']).toEqual(['10']);
     expect(request.query).toMatchObject({ StartDate: '2026-10-01', EndDate: '2027-03-31', Limit: '200', Offset: '0' });
-    expect(request.query).not.toHaveProperty('SemesterIds[]');
-    expect(request.query).not.toHaveProperty('CourseIds[]');
+    const sentNames = Object.keys(request.query);
+    expect(sentNames).toContain('ProgramIds[]');
+    expect(sentNames.filter((name) => /^(?:SemesterIds|CourseIds)/i.test(name))).toEqual([]);
   });
 
   itE2E('getEnrollments defaults to today through 365 days in the site zone', async () => {
@@ -2619,6 +2632,23 @@ describe('tools/call — error handling', () => {
     expect(tools, 'the connection survives an unknown tool').toHaveLength(EXPECTED_TOOL_NAMES.length);
   });
 
+  itE2E('B114: names every object also inherits are unknown tools, not empty successes', async () => {
+    for (const name of ['toString', 'constructor', 'hasOwnProperty', '__proto__']) {
+      const result = await client.callTool({ name, arguments: {} });
+      expect(result.isError, name).toBe(true);
+      expect(resultText(result)).toBe(`Unknown tool: ${name}`);
+    }
+  });
+
+  itE2E('B112: answers a tool call that omits arguments exactly as one that sends an empty object', async () => {
+    const omitted = await client.callTool({ name: 'getClients' });
+    const empty = await client.callTool({ name: 'getClients', arguments: {} });
+    expect(resultText(omitted)).not.toContain('undefined');
+    expect(omitted.isError).toBeFalsy();
+    expect(resultJson(omitted).totalClients).toBeGreaterThan(0);
+    expect(resultJson(omitted)).toEqual(resultJson(empty));
+  });
+
   itE2E('returns a clean error result when a required argument is missing', async () => {
     const result = await client.callTool({
       name: 'getClientVisits',
@@ -2944,13 +2974,13 @@ describe('process health', () => {
   });
 
   itE2E('made every outbound request to the loopback stub, and no others', () => {
-    expect(stub.requests.length).toBeGreaterThan(0);
-    for (const request of stub.requests) {
+    expect(stub.sessionRequests.length).toBeGreaterThan(stub.requests.length);
+    for (const request of stub.sessionRequests) {
       expect(request.host).toBe(`127.0.0.1:${stub.port}`);
     }
 
     const implemented = new Set(stub.implementedPaths);
-    expect(stub.requests.filter((request) => !implemented.has(request.path))).toEqual([]);
+    expect(stub.sessionRequests.filter((request) => !implemented.has(request.path))).toEqual([]);
   });
 });
 

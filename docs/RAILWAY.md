@@ -84,6 +84,21 @@ read as absent, so the caller gets the sign-in message instead of a crashed
 server. A changed `MINDBODY_OAUTH_CLIENT_ID` makes every record miss; the server
 reports that as a mass sign-out, not as a caller who never signed in.
 
+A record file the disk refuses to read (an I/O error, a permission fault, too many
+open files) is kept, not removed, and the server sends no token from it. The server
+cannot tell whose sign-in is in it, so one such file affects these people:
+
+- **Anyone whose own record can still be read** is not affected, unless they sign in again with
+  the staff login the unreadable file belongs to.
+- **Everyone else, including a person who has never signed in**, is told to sign in,
+  and then cannot: every sign-in and sign-out fails and changes nothing. Storing a
+  second record could later bring back an old staff login, so the server refuses.
+
+Each failed sign-in or sign-out logs one `[auth]` line with the file name and the
+error code. Reads log one line each time a file becomes unreadable. To recover,
+make the named file in `MINDBODY_TOKEN_STORE_DIR` readable again, or remove it;
+removing it signs out only the people who share that record. No restart is needed.
+
 A caller signs in at `https://<hostname>/oauth/start`, behind the same
 Cloudflare Access application as `/mcp`. The route redirects to Mindbody's staff
 sign-in for `MINDBODY_SITE_ID` with `response_type=code id_token` and
@@ -138,7 +153,8 @@ Mindbody token stays on the volume until it is removed. Two steps, in this order
    token or refresh token. The email form removes that person's record, or just
    their entry when they share one staff login with someone else, and prints
    whether a record was removed. An email with no record prints
-   `no record found …` and exits 0. The script reads `MINDBODY_TOKEN_STORE_DIR`
+   `no record found …` and exits 0. A record file that cannot be deleted exits
+   non-zero and names the error: that person is still signed in. The script reads `MINDBODY_TOKEN_STORE_DIR`
    and `MINDBODY_TOKEN_STORE_KEY` from the service environment exactly as the
    server does; a wrong key exits non-zero without changing any file.
 

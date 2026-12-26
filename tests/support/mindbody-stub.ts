@@ -916,6 +916,8 @@ export class MindbodyStub {
       this.tokenResponder(this.tokenLog.length)
     );
 
+    this.route('GET', '/site/activationcode', () => ({ status: 200, body: { ActivationCode: 'stub-code' } }));
+
     this.route('GET', '/client/clients', (request) => {
       const search = request.query.SearchText?.toLowerCase() ?? '';
       const prospectsOnly = request.query.IsProspect === 'true';

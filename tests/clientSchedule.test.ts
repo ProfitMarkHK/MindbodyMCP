@@ -1,11 +1,10 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import type { AxiosRequestConfig } from "axios";
 import type { IMindbodyClient } from "../src/api/client.js";
 import { SimpleCache } from "../src/cache/index.js";
 import { DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS, getClientScheduleTool } from "../src/tools/clientSchedule.js";
-import { siteDateString, siteDateStringPlusDays } from "../src/utils/siteTime.js";
 import { SpecValidatingClient } from "./spec-validating-client.js";
 
 const spec = JSON.parse(readFileSync(resolve(__dirname, "../docs/openapi.json"), "utf-8"));
@@ -99,6 +98,10 @@ function seedOneBookingOfEachKind(client: RecordingClient) {
 }
 
 describe("getClientScheduleTool", () => {
+  afterEach(() => {
+    setSystemTime();
+  });
+
   it("returns one row per booking with kind class, enrollment, appointment and waitlist", async () => {
     const client = new RecordingClient();
     seedOneBookingOfEachKind(client);
@@ -168,13 +171,13 @@ describe("getClientScheduleTool", () => {
     expect(client.getsTo("/class/classes")).toHaveLength(0);
   });
 
-  it("defaults to today through 30 days ahead in the site's zone", async () => {
+  it("defaults to today through 30 days ahead in the site's zone, when UTC is still on the day before", async () => {
+    setSystemTime(new Date("2026-12-01T16:00:00Z"));
     const client = new RecordingClient();
     await getClientScheduleTool(CLIENT, undefined, undefined, client, client.cache);
-    const now = new Date();
     expect(client.getsTo("/client/clientschedule")[0].params).toMatchObject({
-      StartDate: siteDateString(now, SITE_TZ),
-      EndDate: siteDateStringPlusDays(now, SITE_TZ, DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS),
+      StartDate: "2026-12-02",
+      EndDate: "2027-01-01",
     });
     expect(DEFAULT_CLIENT_SCHEDULE_WINDOW_DAYS).toBe(30);
   });

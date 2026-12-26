@@ -16,9 +16,8 @@ MINDBODY_SOURCE_PASSWORD=op://<vault>/<item>/<source-password-field>
 ## Optional Settings
 ```
 MINDBODY_API_URL=https://api.mindbodyonline.com/public/v6
-CACHE_TTL_MINUTES=5
 MCP_SERVER_NAME=mindbody-mcp
-MCP_SERVER_VERSION=2.0.0
+# MCP_SERVER_VERSION=  # Overrides the version the server reports; unset or empty = the version in package.json
 # MINDBODY_SITE_TIMEZONE=America/Los_Angeles  # Fallback only; normally read from the API
 # MINDBODY_PRICING_MAP_DIR=/path/outside/repo  # Holds pricing.<siteId>.json (staff titles, session-type services)
 # MINDBODY_LATE_CANCEL_WINDOW_HOURS=24  # lateCancel is refused unless set; then only within N hours of the start
@@ -54,6 +53,7 @@ Mindbody takes and returns dates and times as the site's local time with no UTC 
 - DST: an ambiguous wall time (fall back) resolves to the earlier instant; a nonexistent one (spring forward) moves forward by the gap.
 
 ## Caching
+The cache times are fixed; no setting changes them.
 - Class data cached for 5 minutes
 - Static data (locations, staff) cached for 60 minutes
 - Cache clears automatically on write operations, for every site and principal

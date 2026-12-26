@@ -41,7 +41,7 @@ else
   fail "Gate 8  secret scan  (see the filenames above; values are never printed)"
 fi
 
-STAGED_ENV=$(git diff --cached --name-only | grep -E '(^|/)\.env($|\.)' | grep -vE '(^|/)\.env\.example$')
+STAGED_ENV=$(git diff --cached --no-renames --diff-filter=d --name-only | grep -E '(^|/)\.env($|\.)' | grep -vE '(^|/)\.env\.example$')
 if [ -n "$STAGED_ENV" ]; then
   STAGED_COUNT=$(printf '%s\n' "$STAGED_ENV" | grep -c .)
   printf '%s\n' "$STAGED_ENV" | sed 's/^/    staged: /'

@@ -79,8 +79,8 @@ export class SpecValidatingClient implements IMindbodyClient {
       );
     }
 
-    if (method === "get" && params) {
-      this.validateQueryParams(toolPath, operation, params);
+    if (method === "get") {
+      this.validateQueryParams(toolPath, operation, params ?? {});
     }
 
     assertPagedGet(method, toolPath, params);

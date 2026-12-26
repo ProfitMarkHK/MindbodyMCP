@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import axios from "axios";
 import { mindbodyAuth, MindbodyAuthError } from "../src/api/auth.js";
 import { MindbodyApiClient } from "../src/api/client.js";
@@ -76,6 +76,23 @@ describe("user token fail-close: no call goes out with the API key alone", () =>
     expect((error as Error).message).toContain("Stub refused to issue a token");
   });
 
+  it.each([
+    ["an HTML page", "<html>gateway</html>"],
+    ["an empty body", ""],
+    ["JSON null", null],
+    ["JSON with no AccessToken", { Message: "stub" }],
+    ["a blank AccessToken", { AccessToken: " " }],
+    ["a non-string AccessToken", { AccessToken: 7 }],
+  ])("B100: refuses a 200 token reply that is %s, and does not cache it", async (_label, data) => {
+    post.mockResolvedValueOnce({ status: 200, data });
+    const failure = await mindbodyAuth.getAuthHeaders().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(MindbodyAuthError);
+    expect((failure as Error).message).toBe("Mindbody user token request failed (200): the reply carried no AccessToken");
+
+    post.mockResolvedValueOnce({ status: 200, data: { AccessToken: "stub-token" } });
+    expect((await mindbodyAuth.getAuthHeaders()).Authorization).toBe("Bearer stub-token");
+  });
+
   it("tries again on the next call after a refusal", async () => {
     post
       .mockImplementationOnce(refuseIssue(503, "busy"))
@@ -102,6 +119,39 @@ describe("user token fail-close: no call goes out with the API key alone", () =>
 
     await mindbodyAuth.getUserToken();
     await expect(mindbodyAuth.getUserToken()).resolves.toBe("new");
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("user token without Expires", () => {
+  let post: ReturnType<typeof issueSpy>;
+
+  beforeEach(() => {
+    mindbodyAuth.resetTokenState();
+    process.env.MINDBODY_SOURCE_NAME = STUB_FIXTURES.sourceName;
+    process.env.MINDBODY_SOURCE_PASSWORD = STUB_FIXTURES.sourcePassword;
+    post = issueSpy();
+  });
+
+  afterEach(() => {
+    setSystemTime();
+    post.mockRestore();
+    mindbodyAuth.resetTokenState();
+  });
+
+  it("is reused for 23 hours, then issued again", async () => {
+    const issuedAt = new Date("2026-06-15T12:00:00Z");
+    const minutesLater = (minutes: number) => new Date(issuedAt.getTime() + minutes * 60_000);
+    post
+      .mockResolvedValueOnce({ data: { AccessToken: "tok-first" } })
+      .mockResolvedValueOnce({ data: { AccessToken: "tok-second" } });
+
+    setSystemTime(issuedAt);
+    await expect(mindbodyAuth.getUserToken()).resolves.toBe("tok-first");
+    setSystemTime(minutesLater(23 * 60 - 1));
+    await expect(mindbodyAuth.getUserToken()).resolves.toBe("tok-first");
+    setSystemTime(minutesLater(23 * 60 + 1));
+    await expect(mindbodyAuth.getUserToken()).resolves.toBe("tok-second");
     expect(post).toHaveBeenCalledTimes(2);
   });
 });

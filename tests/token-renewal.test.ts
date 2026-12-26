@@ -494,6 +494,66 @@ describe('refusals and token checks', () => {
   });
 });
 
+describe('B102 B104: the sign-in changes while a refresh is in flight', () => {
+  const newerSignIn = (subject: string) =>
+    tokenFor({ accessToken: encodeJwt(staffClaims({ sub: subject, marker: 'newer' })), refreshToken: 'refresh-newer', subject });
+
+  async function renewWhile(change: (tokens: InMemoryTokenStore) => void, answer: IdpAnswer) {
+    const idp = await startIdentityProvider();
+    const tokens = new InMemoryTokenStore();
+    tokens.set(CALLER, tokenFor({ expiresAt: new Date(clock - 1).toISOString() }));
+    idp.respond(() => {
+      change(tokens);
+      return answer;
+    });
+    const result = await runWithCaller(contextFor(tokens, renewalFor(idp, tokens)), () => mindbodyAuth.getAuthHeaders()).then(
+      (headers) => ({ authorization: headers.Authorization }),
+      (error: unknown) => ({ error })
+    );
+    expect(idp.tokenRequests).toHaveLength(1);
+    return { result, stored: tokens.get(CALLER) };
+  }
+
+  const answers: Array<[string, IdpAnswer]> = [
+    ['200', tokenAnswer(staffClaims({ marker: 'renewed' }))],
+    ['200 for another subject', tokenAnswer(staffClaims({ sub: 'staff-sub-9' }))],
+    ['invalid_grant', { status: 400, body: { error: 'invalid_grant' } }],
+    ['503', { status: 503, body: {} }],
+  ];
+
+  it.each(answers)('a sign-out stays signed out when the refresh answers %s', async (_label, answer) => {
+    const { result, stored } = await renewWhile((tokens) => tokens.delete(CALLER), answer);
+    expect(stored).toBeUndefined();
+    expect(result).toMatchObject({ error: { name: 'MindbodyAuthError', message: expect.stringContaining('No Mindbody credential is stored') } });
+  });
+
+  it.each(answers)('a new sign-in by the same staff member is kept and used when the refresh answers %s', async (_label, answer) => {
+    const newer = newerSignIn('staff-sub-1');
+    const { result, stored } = await renewWhile((tokens) => tokens.set(CALLER, newer), answer);
+    expect(stored).toEqual(newer);
+    expect(result).toEqual({ authorization: `Bearer ${newer.accessToken}` });
+  });
+
+  it.each(answers)('a new sign-in by another staff member is kept, and the older call fails, when the refresh answers %s', async (_label, answer) => {
+    const newer = newerSignIn('staff-sub-2');
+    const { result, stored } = await renewWhile((tokens) => tokens.set(CALLER, newer), answer);
+    expect(stored).toEqual(newer);
+    expect(result).toMatchObject({ error: { name: 'MindbodyAuthError', message: expect.stringContaining('another staff login') } });
+  });
+
+  it('reports a refused refresh as final when the old record cannot be deleted', async () => {
+    const { result } = await renewWhile(
+      (tokens) => {
+        tokens.delete = () => {
+          throw new Error('could not be deleted (EBUSY)');
+        };
+      },
+      { status: 400, body: { error: 'invalid_grant' } }
+    );
+    expect(result).toMatchObject({ error: { name: 'MindbodyAuthError', message: expect.stringContaining('could not be deleted (EBUSY)') } });
+  });
+});
+
 describe('transient refresh failures', () => {
   it('keeps the record after a 5xx and refreshes again once the provider recovers', async () => {
     const idp = await startIdentityProvider();

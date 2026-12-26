@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import axios from 'axios';
 import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import { LOGIN_ENV, isLocalOAuth, LOCAL_SIGN_IN_COMMAND, SIGN_IN_PATH, type AuthSetup } from './authMode.js';
+import { AUTH_REQUEST_TIMEOUT_MS } from './authRequest.js';
 import { OAUTH_CLIENT_ID_ENV } from './fileTokenStore.js';
 import type { StoredMindbodyToken, TokenStore } from './tokenStore.js';
 
@@ -229,6 +230,7 @@ async function requestToken(url: string, form: URLSearchParams): Promise<{ statu
   const response = await axios.post(url, form.toString(), {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     validateStatus: () => true,
+    timeout: AUTH_REQUEST_TIMEOUT_MS,
   });
   return { status: response.status, body: jsonObject(response.data) };
 }

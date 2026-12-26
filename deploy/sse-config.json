@@ -57,11 +57,6 @@
       "enabled": true,
       "path": "/health",
       "interval": 30000
-    },
-    "metrics": {
-      "enabled": true,
-      "path": "/metrics",
-      "collectDefault": true
     }
   },
   "deployment": {

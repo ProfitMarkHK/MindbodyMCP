@@ -76,7 +76,7 @@ MINDBODY_SOURCE_NAME=op://<vault>/<item>/<source-name-field>
 MINDBODY_SOURCE_PASSWORD=op://<vault>/<item>/<source-password-field>
 ```
 
-Store the four values in a 1Password item once, then use references everywhere. `.env.example` lists the optional, non-secret settings instead: site timezone and late-cancel windows, `MINDBODY_API_URL`, `CACHE_TTL_MINUTES`, transport, DNS-rebinding and Cloudflare Access variables. Do not copy that template into `.env` and fill it with credentials.
+Store the four values in a 1Password item once, then use references everywhere. `.env.example` lists the optional, non-secret settings instead: site timezone and late-cancel windows, `MINDBODY_API_URL`, transport, DNS-rebinding and Cloudflare Access variables. Do not copy that template into `.env` and fill it with credentials.
 
 ### Without 1Password
 

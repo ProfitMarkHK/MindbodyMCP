@@ -273,6 +273,7 @@ export function secretStoreCommand(
         "$e=[System.Security.Cryptography.ProtectedData]::Protect($b,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser)",
         "[IO.File]::WriteAllBytes($env:MB_OP_SAT_PATH,$e)",
         'icacls $env:MB_OP_SAT_PATH /inheritance:r /grant:r "$($env:USERNAME):(F)" | Out-Null',
+        "if ($LASTEXITCODE -ne 0) { throw 'icacls could not restrict the secret file' }",
       ],
       delete: ["if (Test-Path -LiteralPath $env:MB_OP_SAT_PATH) { Remove-Item -LiteralPath $env:MB_OP_SAT_PATH -Force }"],
     };
@@ -332,6 +333,11 @@ export async function installSat(
   ctx: SatContext = defaultSatContext(),
 ): Promise<void> {
   const input = (await ctx.readStdin()).trim();
+  if (!input) {
+    throw new Error(
+      `No 1Password service account token (SAT) was entered for ${profile}; nothing was stored`,
+    );
+  }
   const result = await ctx.runner.run(
     storeCommandFor("install", profile, ctx, { input }),
   );

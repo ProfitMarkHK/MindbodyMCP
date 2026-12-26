@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import type { AxiosRequestConfig } from "axios";
@@ -727,9 +727,15 @@ describe("getClientFormulaNotesTool", () => {
     expect(result.formulaNotes[1].staffName, "a note with no appointment has no staff").toBeUndefined();
   });
 
-  it("accepts an appointmentId on its own", async () => {
-    const result = await getClientFormulaNotesTool(undefined, 9001, makeClient(formulaNotesFixture));
+  it("accepts an appointmentId on its own and sends it as the only filter", async () => {
+    const client = makeClient(formulaNotesFixture);
+    const get = spyOn(client, "get");
+    const result = await getClientFormulaNotesTool(undefined, 9001, client);
     expect(result.totalFormulaNotes).toBe(2);
+    expect(get).toHaveBeenCalled();
+    for (const [, config] of get.mock.calls) {
+      expect(config?.params).toMatchObject({ ClientId: undefined, AppointmentId: 9001 });
+    }
   });
 
   it("refuses a call with neither clientId nor appointmentId, before any request", async () => {
