@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { unprovenWalletReads } from './cancel-impact-reads.js';
 import { buildLiveChildEnv, resolveLiveTier, type LiveConfig } from './live-config.js';
 
 const SERVER_ENTRY = resolve(__dirname, '../../src/index.ts');
@@ -814,12 +815,11 @@ describe('live tier — booking-cancel resolver', () => {
     expect(typeof impact.observed).toBe('boolean');
     expect(Date.parse(impact.readAtBefore)).not.toBeNaN();
     expect(Date.parse(impact.readAtAfter)).not.toBeNaN();
+    expect(unprovenWalletReads(impact), `a wallet read did not succeed (reason: ${impact.reason ?? 'none'})`).toEqual([]);
     expect(impact.caveats.length).toBeGreaterThan(0);
     if (impact.observed) expect(Number.isInteger(impact.consumed)).toBe(true);
     else expect(typeof impact.reason).toBe('string');
-    if (impact.accountBalanceBefore !== undefined && impact.accountBalanceAfter !== undefined) {
-      expect(impact.accountBalanceDelta).toBe(Math.round((impact.accountBalanceAfter - impact.accountBalanceBefore) * 100) / 100);
-    }
+    expect(impact.accountBalanceDelta).toBe(Math.round((impact.accountBalanceAfter - impact.accountBalanceBefore) * 100) / 100);
     console.log(
       `\n LIVE cancel impact: class ${classId}, observed ${impact.observed}` +
         `${impact.observed ? `, consumed ${impact.consumed}` : ` (${impact.reason})`}, balance delta ${impact.accountBalanceDelta}.\n`
