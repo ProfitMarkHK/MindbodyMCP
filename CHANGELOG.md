@@ -90,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The release workflow starts when a release is published, including one first saved as a draft, which never started it before.
 - `bun run benchmark` counts the SDK, dotenv and axios imports it used to leave out, and says what its total does not cover.
 - The live cancel-impact test fails when a wallet read fails. It checked only timestamps, which are set before each read.
+- The live test banner and LEFTOVERS list name both sales a default run commits and the two class seats it books and cancels.
 - The SSE transport now routes message POSTs. `POST /sse?sessionId=<id>` used to answer `404` and a bare `POST /sse` hung, so no client could complete `initialize`. Each POST now reaches the session that owns the id (`202`), and is refused with `400` (no `sessionId`), `404` (unknown or closed session), `403` (DNS-rebinding check) or `401` (no bearer token). An automated SSE round trip now runs in `bun test`.
 - Non-idempotent POST requests are no longer retried. A POST that fails transiently is reported for reconciliation, because the v6 API has no idempotency key. Retries apply only to GET, HEAD and OPTIONS.
 - The pager fails loudly instead of truncating a result: it throws on an empty page before the server's total is reached, on a total that contradicts the rows received, and on a server that ignores `Offset`.

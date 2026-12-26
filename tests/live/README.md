@@ -287,7 +287,10 @@ Two resources are written. They are cleaned up differently:
 `'latecancel'` is refused client-side, so `cancelAppointments` is the only
 cancel path, and the only one the cleanup uses.
 
-`afterAll` prints every leftover id on every run that actually started.
+`afterAll` prints every leftover id on every run that actually started. For the two
+sales it prints the shopping cart id, because `checkoutShoppingCart` does not return
+the sale id: find the sales with `getSales` for the printed client. It also prints how
+many class seats were booked and cancelled, and names any class still booked.
 
 ## Comp-paid checkout and on-account contracts run by default
 
