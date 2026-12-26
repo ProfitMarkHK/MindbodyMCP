@@ -190,7 +190,7 @@ indistinguishable in a CI log.
 | Orders | `getPackages`, `getProducts`, `getContracts`, `getCustomPaymentMethods`, `getSales` (month to date, with `matchAppointments` and `productsOnly`) | — |
 | Appointments | `getBookableItems`, `getStaffAppointments`, `getServices` filtered to the booked session type | `addAppointment`, dry-run probe (`test: true`, issue #30), reschedule, arrive, read-back, cancel (or LEFTOVER re-note) |
 | Cancellation guards | `cancelAppointments` refusals (read-only when the guards hold) | — |
-| Booking-cancel resolver | `cancelClientBooking` refusals for two locators and an unmatched one (no write) | books the run's client into a future class (`addClientToClass`, `requirePayment: false`), then `cancelClientBooking` with `lateCancel: false` and a schedule read-back; a second booking cancelled the same way with `observeBalance: true`, asserting the `impact` reads are timestamped; loud skip if no class can be booked |
+| Booking-cancel resolver | `cancelClientBooking` refusals for two locators and an unmatched one (no write) | books the run's client into a future class (`addClientToClass`, `requirePayment: false`), then `cancelClientBooking` with `lateCancel: false` and a schedule read-back; a second booking cancelled the same way with `observeBalance: true`, asserting that both `impact` reads returned an account balance (a timestamp alone does not show that a read succeeded); loud skip if no class can be booked |
 | Appointment checkout | — | `checkoutShoppingCart` with `AppointmentIds` and a Comp payment; runs by default, leaves one comp-paid sale |
 | Custom-payment checkout | `getCustomPaymentMethods` (first method) | `checkoutShoppingCart` for the appointment's service, paid `Custom` with that method's id; no appointment; runs by default, leaves one sale |
 | Dry-run checkout | `getSales` for the run's client, before and after | `checkoutShoppingCart` with `test: true` (Comp, matching and mismatched amounts); expects no new sale and the mismatch refused; leaves nothing |
@@ -260,7 +260,10 @@ be delivered even if a sandbox ignores `SendAccountEmails`.
 
 ## Cleanup — read this
 
-Two resources are written. They are cleaned up differently:
+A default run writes one client, one appointment, one comp-paid sale, one custom-paid
+sale, one account-credit contract and two class seats. The run cancels both class seats
+itself. The sales and the contract stay: see "Comp-paid checkout and on-account contracts
+run by default" below. The client and the appointment are cleaned up differently:
 
 - **Clients cannot be deleted.** v6 exposes no delete or archive endpoint. The
   full endpoint list has `client/mergeclients`, `client/terminatecontract` and
@@ -287,7 +290,10 @@ Two resources are written. They are cleaned up differently:
 `'latecancel'` is refused client-side, so `cancelAppointments` is the only
 cancel path, and the only one the cleanup uses.
 
-`afterAll` prints every leftover id on every run that actually started.
+`afterAll` prints every leftover id on every run that actually started. For the two
+sales it prints the shopping cart id, because the `checkoutShoppingCart` tool does not
+surface the sale id: find the sales with `getSales` for the printed client. It also prints how
+many class seats were booked and cancelled, and names any class still booked.
 
 ## Comp-paid checkout and on-account contracts run by default
 
@@ -496,7 +502,7 @@ The tallies below this point are from the 2026-10-28 run (29 tests), kept for th
 
 - **`cancelClientBooking` passed (2026-11-16).** It booked the run's client into class 18223, cancelled it through the resolver (routed to `removeClientFromClass`, normal mode) and read the schedule back with the seat gone. Its refusal checks sent no write.
 - **`getClientSchedule` passed (2026-11-16).** Client 100015484 read back 1 booking (an appointment) over the past year, and 0 in the default window.
-- **`cancelClientBooking` with `observeBalance` passed (2026-11-16, #26 branch).** A second unpaid booking of class 18223 was normal-cancelled. With `observeBalance: true` the impact reads landed and were timestamped. The result was `observed: false` ("the visit carries no ServiceId"), because an unpaid booking has no paying service, and the balance delta was 0. The `observed: true` path (a pass's `Remaining` before and after) is covered by unit tests only: proving it live would consume a paid session.
+- **`cancelClientBooking` with `observeBalance` passed (2026-11-16, #26 branch).** A second unpaid booking of class 18223 was normal-cancelled. The run printed a balance delta of 0, which needs an account balance from both reads. The pass itself did not show that: the test then asserted only the timestamps, which are set before each request. It now fails unless both reads return a balance; that stricter check has not been run live yet. The result was `observed: false` ("the visit carries no ServiceId"), because an unpaid booking has no paying service. The `observed: true` path (a pass's `Remaining` before and after) is covered by unit tests only: proving it live would consume a paid session.
 - **The sandbox refused every user token on 2026-11-15** (`403 StaffMemberNotFound`, "Staff user was not found for this site"), which failed every authenticated live test. Restored by 2026-11-16.
 - **The sandbox refused user tokens again on 2026-11-24** (`403 DeniedAccess`,
   "Staff identity authentication failed" on `POST /usertoken/issue`), while

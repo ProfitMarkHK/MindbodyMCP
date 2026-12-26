@@ -4,6 +4,7 @@ import {
   maySignIn,
   parseArgs,
   redact,
+  redactedExcerpt,
   runLogin,
   siteFromSigninUrl,
 } from '../scripts/mb-web-login.js';
@@ -69,6 +70,19 @@ describe('redact', () => {
   it('masks an exact value it is given, for a username that is not an address', () => {
     expect(redact('user svc-sandbox signed in', ['svc-sandbox'])).toBe('user <redacted> signed in');
     expect(redact('nothing to hide', ['', 'svc-sandbox'])).toBe('nothing to hide');
+  });
+});
+
+describe('redactedExcerpt', () => {
+  it('masks a username that straddles the length limit instead of printing its first part', () => {
+    const page = `${'x'.repeat(283)} source.user@example.com could not sign in`;
+    const excerpt = redactedExcerpt(page, ['source.user@example.com']);
+    expect(excerpt).not.toContain('source');
+    expect(excerpt).toHaveLength(300);
+  });
+
+  it('masks a given value that holds repeated spaces, and collapses the rest of the page', () => {
+    expect(redactedExcerpt('  Wrong\n\nvalue: pw  test\tagain ', ['pw  test'])).toBe('Wrong value: <redacted> again');
   });
 });
 

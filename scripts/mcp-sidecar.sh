@@ -112,7 +112,7 @@ kill_tree() {
 # reused, so a stale file can name an unrelated process.
 is_this_profiles_sidecar_by_command_line() {
   local args
-  args="$(ps -o args= -p "$1" 2>/dev/null)" || args=""
+  args="$(ps -ww -o args= -p "$1" 2>/dev/null)" || args=""
   case "$args" in
     *"--transport http"*"--port $PORT "*)
       # The launcher is invoked by absolute path; the server child gets the repo-relative
@@ -160,7 +160,16 @@ if [ "$STOP" = "true" ]; then
   exit 0
 fi
 
-if healthy; then
+COMMAND_NOT_FOUND=127
+health_status=0
+healthy || health_status=$?
+if [ "$BACKGROUND" = "true" ] && [ "$health_status" -eq "$COMMAND_NOT_FOUND" ]; then
+  echo "--background needs an HTTP client on PATH for its health check; see docs/LOCAL_DEV.md, Operating notes." >&2
+  echo "Nothing was started. Foreground mode works without it." >&2
+  exit 1
+fi
+
+if [ "$health_status" -eq 0 ]; then
   owners="$(port_owner_pid)"
   ours="false"
   for owner in $owners; do
@@ -245,7 +254,7 @@ done
 
 if ! healthy; then
   echo >&2
-  echo "Sidecar did not become healthy within ${READINESS_TIMEOUT_SECONDS}s. The HTTP health probe may be missing from PATH; check the log." >&2
+  echo "Sidecar did not become healthy within ${READINESS_TIMEOUT_SECONDS}s. Check the log." >&2
   if [ -f "$LOG_ERR" ]; then
     echo '--- last stderr lines ---' >&2
     tail -n 15 "$LOG_ERR" >&2

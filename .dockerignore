@@ -46,6 +46,5 @@ dist/
 tmp/
 temp/
 # Not deployed to Railway
-nextjs-app/
 .claude/
 .agents/

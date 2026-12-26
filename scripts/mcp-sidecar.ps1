@@ -64,7 +64,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $root) { $root = (Get-Location).Path }
-$profileName = if ($Profile -eq 'prod') { 'prod' } else { 'sandbox' }
+$Profile = $Profile.ToLowerInvariant()
 $launcher = Join-Path $root 'scripts\mcp-launch.ts'
 $launcherRel = 'scripts/mcp-launch.ts'
 if ($Profile -eq 'prod') {
@@ -78,7 +78,7 @@ $userHome = if ($env:HOME) { $env:HOME } else { $env:USERPROFILE }
 $refs = if ($env:MINDBODY_OP_REF_FILE) {
   $env:MINDBODY_OP_REF_FILE
 } else {
-  Join-Path (Join-Path (Join-Path $userHome '.config') 'mindbody') "$profileName.env"
+  Join-Path (Join-Path (Join-Path $userHome '.config') 'mindbody') "$Profile.env"
 }
 $readinessTimeoutSeconds = 90
 if ($Port -eq 0) { $Port = if ($Profile -eq 'prod') { 3001 } else { 3000 } }
@@ -214,7 +214,7 @@ if (-not (Test-Path $refs)) {
     'It must contain only op:// pointers, one per line, e.g.',
     '  MINDBODY_API_KEY=op://<vault>/<item>/MINDBODY_API_KEY',
     '',
-    "Create it from config/op-refs/$profileName.env.example, or point MINDBODY_OP_REF_FILE at",
+    "Create it from config/op-refs/$Profile.env.example, or point MINDBODY_OP_REF_FILE at",
     'your file. See docs/SECRETS.md, Ref files.'
   )
 }
