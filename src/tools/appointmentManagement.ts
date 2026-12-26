@@ -795,35 +795,6 @@ function cancellationOutcome(
   };
 }
 
-function firstNonEmptyString(...values: Array<string | undefined>): string {
-  const found = values.find((value) => value !== undefined && value !== '');
-  return found ?? '';
-}
-
-function bookableStaff(item: any): { staffId: number; staffName: string } {
-  const staff = item.Staff;
-  return {
-    staffId: item.StaffId ?? staff?.Id,
-    staffName: firstNonEmptyString(staff?.Name, joinedName(staff?.FirstName, staff?.LastName)),
-  };
-}
-
-function bookableSessionType(item: any): { sessionTypeId: number; sessionTypeName: string } {
-  const sessionType = item.SessionType;
-  return {
-    sessionTypeId: item.SessionTypeId ?? sessionType?.Id,
-    sessionTypeName: firstNonEmptyString(sessionType?.Name, item.SessionTypeName),
-  };
-}
-
-function bookableLocation(item: any): { locationId: number; locationName: string } {
-  const location = item.Location;
-  return {
-    locationId: item.LocationId ?? location?.Id,
-    locationName: firstNonEmptyString(location?.Name, item.LocationName),
-  };
-}
-
 function bookableItem(item: any): {
   scheduledItemId: number;
   staffId: number;
@@ -837,12 +808,15 @@ function bookableItem(item: any): {
   bookableEndDateTime?: string;
 } {
   return {
-    scheduledItemId: item.ScheduledItemId ?? item.Id ?? item.ScheduledId,
-    ...bookableStaff(item),
-    ...bookableSessionType(item),
-    ...bookableLocation(item),
-    startDateTime: item.StartDateTime ?? item.StartTime,
-    endDateTime: item.EndDateTime ?? item.EndTime,
+    scheduledItemId: item.Id,
+    staffId: item.Staff?.Id,
+    staffName: updatedStaffName(item.Staff),
+    sessionTypeId: item.SessionType?.Id,
+    sessionTypeName: item.SessionType?.Name || '',
+    locationId: item.Location?.Id,
+    locationName: item.Location?.Name || '',
+    startDateTime: item.StartDateTime,
+    endDateTime: item.EndDateTime,
     bookableEndDateTime: item.BookableEndDateTime,
   };
 }
