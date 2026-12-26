@@ -203,7 +203,7 @@ export async function addAppointmentTool(
   };
   message: string;
 }> {
-  const flagRefusal = appointmentFlagRefusal(test, sendEmail, applyPayment);
+  const flagRefusal = nonBooleanFlagRefusal({ staffRequested }) ?? appointmentFlagRefusal(test, sendEmail, applyPayment);
   if (flagRefusal) return { success: false, message: flagRefusal };
 
   try {

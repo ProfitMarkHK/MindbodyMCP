@@ -48,7 +48,9 @@ interface CheckoutPayment {
   };
 }
 
-function refusalForNonBooleanFlags(flags: { test: unknown; sendEmail: unknown }): string | undefined {
+type CheckoutFlags = { test: unknown; sendEmail: unknown; inStore: unknown };
+
+function refusalForNonBooleanFlags(flags: CheckoutFlags): string | undefined {
   const refusal = nonBooleanFlagRefusal(flags);
   return refusal && `${refusal}; nothing was charged.`;
 }
@@ -214,7 +216,7 @@ function checkoutResult(response: any) {
 }
 
 async function checkoutRefusal(
-  flags: { test: unknown; sendEmail: unknown },
+  flags: CheckoutFlags,
   items: CheckoutItem[],
   payments: CheckoutPayment[],
   clientId: string,
@@ -269,7 +271,7 @@ export async function checkoutShoppingCartTool(
   }>;
   message: string;
 }> {
-  const refusal = await checkoutRefusal({ test, sendEmail }, items, payments, clientId, client, cache);
+  const refusal = await checkoutRefusal({ test, sendEmail, inStore }, items, payments, clientId, client, cache);
   if (refusal !== undefined) {
     return { success: false, message: refusal };
   }
