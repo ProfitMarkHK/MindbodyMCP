@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `scripts/mb-auth-check.ts` no longer asks for `--client-id` when it was given. For a client with no name, the verdict now asks for one that has a name.
 - `scripts/mb-auth-check.ts` no longer blames the source name or password for a timeout, a 429, a server error or an unreadable reply. It reports those as inconclusive, and no longer calls a client missing when the record reply was cut off.
 - `scripts/mb-web-login.ts` now masks addresses and credentials in quoted page text before it cuts the text to 300 characters. A username across the cut used to be printed in part.
 - A Mindbody 2xx reply whose body is not valid JSON (an HTML page, an empty body or truncated JSON) is now an error instead of an empty list or zero result, and is never cached (#212). The error names only the method and path, never the query string, search text, client IDs or any part of the body. A POST is sent once and is not retried, and its message says the write may already have been applied and to reconcile before retrying; a GET with an unreadable 2xx is not retried either.

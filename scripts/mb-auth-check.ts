@@ -49,7 +49,7 @@ interface Report {
 }
 
 type TokenStepOutcome = 'issued' | 'refused' | 'inconclusive';
-type ClientStepOutcome = 'passed' | 'failed' | 'inconclusive' | 'not-on-site' | 'not-run';
+type ClientStepOutcome = 'passed' | 'failed' | 'inconclusive' | 'not-on-site' | 'no-name' | 'not-run';
 
 function mindbodyErrorCodeAndMessage(data: unknown): string {
   const error = (data as { Error?: { Code?: unknown; Message?: unknown } } | null | undefined)?.Error;
@@ -248,7 +248,7 @@ async function checkClientSteps(
   const searchTerm = singleNamePartToSearchBy(record.firstName, record.lastName);
   if (searchTerm === undefined) {
     report.line(`skip  client ${clientId} has no name to search by: the token read was not run`);
-    return 'not-run';
+    return 'no-name';
   }
   return searchClientsThroughServerClient(options.client ?? mindbodyClient, clientId, searchTerm, report);
 }
@@ -271,6 +271,10 @@ function verdict(
   }
   if (clientOutcome === 'not-on-site') {
     report.line(`Verdict: credentials 1 to 3 work; --client-id ${clientId} is not a client on this site. Re-run with one that is.`);
+    return EXIT_USAGE;
+  }
+  if (clientOutcome === 'no-name') {
+    report.line(`Verdict: credentials 1 to 3 work; client ${clientId} has no name to search by, so the token read was not run. Re-run with a client that has one.`);
     return EXIT_USAGE;
   }
   if (clientOutcome === 'not-run') {

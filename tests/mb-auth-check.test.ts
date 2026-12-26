@@ -221,6 +221,22 @@ describe('mb-auth-check probe', () => {
     expect(lines.join('\n')).toContain('pass --client-id');
   });
 
+  it('asks for a client that has a name, not for --client-id again, when the given client has none', async () => {
+    const { http } = fakeMindbody({
+      ...allGood,
+      'GET /client/clientcompleteinfo': { status: 200, data: { Client: { Id: 42, FirstName: ' ', LastName: '' } } },
+    });
+    const { client, searches } = fakeServerClient([{ Id: 42 }]);
+    const lines: string[] = [];
+    const code = await runProbe({ env, clientId: '42', http, client, out: (line) => lines.push(line) });
+
+    expect(code).toBe(2);
+    expect(searches).toHaveLength(0);
+    expect(lines.at(-1)).toBe(
+      'Verdict: credentials 1 to 3 work; client 42 has no name to search by, so the token read was not run. Re-run with a client that has one.'
+    );
+  });
+
   it('fails before any request when a credential variable is missing', async () => {
     const { http, calls } = fakeMindbody(allGood);
     const lines: string[] = [];
