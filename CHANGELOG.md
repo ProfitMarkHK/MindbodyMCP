@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- When a late-cancel rule cannot be decided, the refusal told the caller both to omit `lateCancel` and to pass it explicitly, though omitting it or passing `true` is refused. It now says to pass `lateCancel: false` for a normal cancel.
 - The `updateAppointment` schema said `applyPayment` is refused on an appointment that has already taken place. It is refused on a Completed or NoShow one, whatever its time. Behaviour is unchanged.
 - `updateAppointment` refuses `test: true` with `sendEmail` or `applyPayment` before any request, as `addAppointment` does. It used to send both, so a dry run relied on Mindbody ignoring them.
 - `getBookableItems` rows no longer carry `isAvailable`, which was always `true`, or `isSingleSessionBookable`, which was always empty: Mindbody sends neither. They now carry `bookableEndDateTime`, the last permitted start.

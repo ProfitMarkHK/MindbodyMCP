@@ -627,7 +627,11 @@ describe("cancelClientBookingTool: per-service late-cancel rules (issue #21)", (
     expect(client.posts).toEqual([]);
     expect(result).toMatchObject({ success: false, outcome: "refused" });
     expect(result.message).toContain("serviceId is not known");
-    expect(result.message).toContain("pass lateCancel explicitly");
+    expect(result.message).toContain("pass lateCancel: false to cancel normally");
+    expect(result.message, "B130: omitting lateCancel is what was just refused").not.toContain("cancel without lateCancel");
+    expect(result.message, "B130: lateCancel: true is refused too").not.toContain("pass lateCancel explicitly");
+    expect(await run(client, { classId: 201, lateCancel: true })).toMatchObject({ success: false, outcome: "refused" });
+    expect(await run(client, { classId: 201, lateCancel: false })).toMatchObject({ success: true, mode: "normal" });
   });
 
   it("cancels normally when no rule matches, no default is set and lateCancel is omitted", async () => {
