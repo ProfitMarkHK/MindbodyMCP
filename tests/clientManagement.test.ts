@@ -673,6 +673,17 @@ describe("addClientArrivalTool (C-24)", () => {
     expect(post.url).toBe("/client/addarrival");
     expect(post.body).toEqual({ ClientId: "c-9", LocationId: 1 });
   });
+
+  it("B131: reports a failure when Mindbody answers that no arrival was added", async () => {
+    const recorder = new PostBodyRecordingClient({ ArrivalAdded: false });
+
+    expect(await addClientArrivalTool("c-9", 1, recorder)).toEqual({
+      success: false,
+      arrivalAdded: false,
+      message: "Mindbody added no arrival. The client was not checked in.",
+    });
+    expect(recorder.posts).toHaveLength(1);
+  });
 });
 
 const formulaNotesFixture = {

@@ -483,7 +483,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       },
       {
         name: 'addClientArrival',
-        description: 'Check in a client (mark arrival)',
+        description:
+          'Check in a client (mark arrival). If Mindbody answers without adding an arrival, the result is success: false and the message says the client was not checked in',
         inputSchema: {
           type: 'object',
           properties: {
@@ -928,7 +929,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
       {
         name: 'addAppointment',
         description:
-          'Book an appointment. test: true is a dry run: Mindbody validates the booking, saves nothing, and the result has dryRun: true with no appointment',
+          'Book an appointment. test: true is a dry run: Mindbody validates the booking, saves nothing, and the result has dryRun: true with no appointment. ' +
+          'success: true with no appointment and no dryRun means Mindbody sent no appointment details: look it up with getStaffAppointments before booking again, or the client may be booked twice',
         inputSchema: {
           type: 'object',
           properties: {

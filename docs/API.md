@@ -130,6 +130,10 @@ interface StaffAppointmentsResponse {
 |-------|-------------|----------|
 | Mindbody error | Thrown by the API client and returned as an error result (`isError: true`) with Mindbody's message | Check the dates, IDs and credentials |
 
+### addAppointment
+
+Wraps `POST /appointment/addappointment` and returns `appointment` from the response's `Appointment`. If a 200 has no `Appointment` (missing or `null`), the booking may still be saved, so the tool returns `success: true` with no `appointment` and a message telling the caller to look the appointment up with `getStaffAppointments` before booking again. That reply has not been observed. A refused call returns `success: false` and the error text.
+
 ### updateAppointment
 
 Updates an existing appointment: reschedule it (new `startDateTime`), change staff, session type or notes, or apply one status action with `execute`. It does not cancel. Use `cancelAppointments`.
@@ -697,7 +701,7 @@ The cap is Mindbody's: the spec's `request.clientIDs` notes "maximum 20 clients 
 
 ### addClientArrival
 
-Wraps `POST /client/addarrival` with `ClientId` and `LocationId`. The spec's `AddArrivalResponse` has only `ArrivalAdded` and `ClientService`, no `Message`, so on success the tool returns `arrivalAdded` from the response and the fixed message "Client checked in successfully". A refused call returns `success: false`, `arrivalAdded: false` and the error text.
+Wraps `POST /client/addarrival` with `ClientId` and `LocationId`. The spec's `AddArrivalResponse` has only `ArrivalAdded` and `ClientService`, no `Message`, so on success the tool returns `arrivalAdded` from the response and the fixed message "Client checked in successfully". A 200 with `ArrivalAdded: false` returns `success: false`, `arrivalAdded: false` and "Mindbody added no arrival. The client was not checked in."; that reply has not been observed for a real call. A refused call returns `success: false`, `arrivalAdded: false` and the error text.
 
 ### updateClient
 

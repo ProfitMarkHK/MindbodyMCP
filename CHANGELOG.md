@@ -78,6 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- `addClientArrival` reported a successful check-in when Mindbody answered that no arrival was added. It now returns `success: false` and says that Mindbody added no arrival.
+- `addAppointment` reported a failure when Mindbody accepted the booking but sent no appointment details, which invited a second booking. It now returns `success: true` with no `appointment` and says to look the appointment up before booking again.
 - Removed the `days` parameter of `getActiveSessionTimes` from the docs. The tool never accepted it.
 - `getEnrollments` told callers to list an enrollment's sessions with a `classScheduleIds` filter that `getClasses` does not have, so they got every class. The description now says how to narrow `getClasses`.
 - `setStylistTier` and `setSessionTypeService` reported a failure when the audit log could not be written, although the new pricing map was already saved and in use. They now report success with an `auditWarning`.

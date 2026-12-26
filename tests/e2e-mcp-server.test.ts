@@ -978,6 +978,23 @@ describe('domain — clients (read and write)', () => {
     expect(posts).toHaveLength(1);
     expect(posts[0].body).toEqual({ ClientId: STUB_FIXTURES.clientId, LocationId: 1 });
   });
+
+  itE2E('B131: addClientArrival reports a failure when Mindbody adds no arrival', async () => {
+    stub.setFault('POST', '/public/v6/client/addarrival', { status: 200, body: { ArrivalAdded: false } });
+    try {
+      const result = await client.callTool({
+        name: 'addClientArrival',
+        arguments: { clientId: STUB_FIXTURES.clientId, locationId: 1 },
+      });
+      expect(resultJson(result)).toEqual({
+        success: false,
+        arrivalAdded: false,
+        message: 'Mindbody added no arrival. The client was not checked in.',
+      });
+    } finally {
+      stub.clearFaults();
+    }
+  });
 });
 
 describe('domain — orders (read and write)', () => {
@@ -1600,6 +1617,33 @@ describe('domain — appointments (read and write)', () => {
       Notes: 'First session',
       SendEmail: true,
     });
+  });
+
+  itE2E('B152: addAppointment reports success and asks for a lookup when Mindbody sends no appointment details', async () => {
+    stub.resetLog();
+    stub.setFault('POST', '/public/v6/appointment/addappointment', { status: 200, body: {} });
+    try {
+      const result = await client.callTool({
+        name: 'addAppointment',
+        arguments: {
+          clientId: STUB_FIXTURES.clientId,
+          staffId: 42,
+          locationId: 1,
+          sessionTypeId: 9,
+          startDateTime: '2026-03-06T09:00:00',
+        },
+      });
+      expect(resultJson(result)).toEqual({
+        success: true,
+        message:
+          'Mindbody accepted the booking request but sent no appointment details. ' +
+          'Do not repeat the booking yet: that could book the client twice. ' +
+          'First look the appointment up with getStaffAppointments, using the clientId and the booking date as startDate and endDate.',
+      });
+      expect(stub.requestsTo('/public/v6/appointment/addappointment', 'POST')).toHaveLength(1);
+    } finally {
+      stub.clearFaults();
+    }
   });
 
   itE2E('addAppointment sends Test and returns no appointment on a dry run', async () => {

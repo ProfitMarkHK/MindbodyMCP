@@ -154,6 +154,11 @@ function dryRunOptionRefusal(test?: boolean, sendEmail?: boolean, applyPayment?:
   return null;
 }
 
+const BOOKED_WITHOUT_DETAILS_MESSAGE =
+  'Mindbody accepted the booking request but sent no appointment details. ' +
+  'Do not repeat the booking yet: that could book the client twice. ' +
+  'First look the appointment up with getStaffAppointments, using the clientId and the booking date as startDate and endDate.';
+
 function bookedAppointmentSummary(appointment: any): {
   id: number;
   status: string;
@@ -173,6 +178,22 @@ function bookedAppointmentSummary(appointment: any): {
     staffName: appointmentStaffName(appointment.Staff),
     sessionTypeId: appointment.SessionTypeId,
     locationId: appointment.LocationId,
+  };
+}
+
+function bookingResult(response: any): {
+  success: true;
+  appointment?: ReturnType<typeof bookedAppointmentSummary>;
+  message: string;
+} {
+  const appointment = response?.Appointment;
+  if (appointment === undefined || appointment === null) {
+    return { success: true, message: BOOKED_WITHOUT_DETAILS_MESSAGE };
+  }
+  return {
+    success: true,
+    appointment: bookedAppointmentSummary(appointment),
+    message: response.Message || 'Appointment booked successfully',
   };
 }
 
@@ -231,11 +252,7 @@ export async function addAppointmentTool(
       };
     }
 
-    return {
-      success: true,
-      appointment: bookedAppointmentSummary(response.Appointment),
-      message: response.Message || 'Appointment booked successfully',
-    };
+    return bookingResult(response);
   } catch (error: unknown) {
     return {
       success: false,

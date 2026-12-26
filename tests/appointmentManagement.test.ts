@@ -1110,6 +1110,19 @@ describe("addAppointmentTool", () => {
     expect("ExecutePayment" in client.posts[0].data).toBe(false);
   });
 
+  it("B152: reports success and asks for a lookup when Mindbody sends no appointment details", async () => {
+    for (const reply of [{}, { Appointment: null }, null]) {
+      const client = new RecordingClient([], () => reply);
+      const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, undefined, false, undefined, undefined, client);
+      expect(result.success).toBe(true);
+      expect("appointment" in result).toBe(false);
+      expect(result.message).toContain("sent no appointment details");
+      expect(result.message).toContain("Do not repeat the booking yet");
+      expect(result.message).toContain("getStaffAppointments");
+      expect(client.posts).toHaveLength(1);
+    }
+  });
+
   it("sends Test: true on a dry run and returns no appointment", async () => {
     const client = new RecordingClient([], () => ({ Appointment: { Id: 1, Status: "Booked" } }));
     const result = await addAppointmentTool(CLIENT, 42, 1, 9, start, undefined, undefined, undefined, undefined, false, false, true, client);

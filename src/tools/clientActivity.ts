@@ -7,6 +7,7 @@ import { locationNames, staffNames } from './lookups.js';
 
 const DEFAULT_VISIT_LOOKBACK_DAYS = -30;
 const FIXED_ARRIVAL_SUCCESS_MESSAGE = 'Client checked in successfully';
+const NO_ARRIVAL_ADDED_MESSAGE = 'Mindbody added no arrival. The client was not checked in.';
 
 export function nameFor(index: Map<number, string>, id: unknown): string | undefined {
   return typeof id === 'number' && Number.isFinite(id) ? index.get(id) : undefined;
@@ -140,6 +141,10 @@ export async function addClientArrivalTool(
       ClientId: clientId,
       LocationId: locationId,
     });
+
+    if (response.ArrivalAdded === false) {
+      return { success: false, arrivalAdded: false, message: NO_ARRIVAL_ADDED_MESSAGE };
+    }
 
     return {
       success: true,
