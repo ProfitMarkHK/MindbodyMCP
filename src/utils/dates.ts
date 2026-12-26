@@ -15,6 +15,14 @@ export function getWeekFromDate(startDate: string): { start: string; end: string
   };
 }
 
+export function explicitDateRange(
+  startDate: string | undefined,
+  endDate: string | undefined
+): { start: string; end: string } | undefined {
+  if (!startDate && !endDate) return undefined;
+  return { start: startDate || endDate, end: endDate || startDate };
+}
+
 export function getDayOfWeek(dateTimeStr: string): string {
   const date = new Date(dateTimeStr);
   return date.toLocaleDateString('en-US', { weekday: 'long' });

@@ -9,6 +9,7 @@ import {
   siteDateString,
   siteDateStringPlusDays,
   siteLocalToEpochMs,
+  defaultDateRange,
   withDefaultDates,
 } from '../utils/siteTime.js';
 import { seatState } from './seatState.js';
@@ -528,6 +529,17 @@ function sortedEnrollments(grouped: Map<number, ClientEnrollment>): ClientEnroll
   return enrollments;
 }
 
+async function clientEnrollmentDates(
+  startDate: string | undefined,
+  endDate: string | undefined,
+  client: IMindbodyClient,
+  cache: SimpleCache
+): Promise<{ start: string; end: string }> {
+  if (startDate && endDate) return { start: startDate, end: endDate };
+  const defaults = await defaultDateRange(DEFAULT_ENROLLMENT_WINDOW_DAYS, client, cache);
+  return { start: startDate || defaults.start, end: endDate || defaults.end };
+}
+
 export async function getClientEnrollmentsTool(
   clientId: string,
   startDate?: string,
@@ -535,7 +547,7 @@ export async function getClientEnrollmentsTool(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
 ): Promise<{ enrollments: ClientEnrollment[]; totalEnrollments: number; totalSessions: number }> {
-  const dates = await withDefaultDates(startDate, endDate, DEFAULT_ENROLLMENT_WINDOW_DAYS, client, cache);
+  const dates = await clientEnrollmentDates(startDate, endDate, client, cache);
   const visits = await fetchClientSchedule(client, clientId, dates.start, dates.end);
 
   const classVisits = visits.filter((visit: any) => Number(visit?.ClassId) > 0);
