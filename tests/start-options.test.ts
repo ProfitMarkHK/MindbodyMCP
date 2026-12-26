@@ -21,15 +21,15 @@ afterAll(() => {
   rmSync(scratchDir, { recursive: true, force: true });
 });
 
-function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
-    const probe = net.createServer();
+async function freePorts(count: number): Promise<number[]> {
+  const probes = Array.from({ length: count }, () => net.createServer());
+  await Promise.all(probes.map((probe) => new Promise<void>((done, fail) => {
     probe.once('error', fail);
-    probe.listen(0, '127.0.0.1', () => {
-      const { port } = probe.address() as net.AddressInfo;
-      probe.close(() => done(port));
-    });
-  });
+    probe.listen(0, '127.0.0.1', done);
+  })));
+  const ports = probes.map((probe) => (probe.address() as net.AddressInfo).port);
+  await Promise.all(probes.map((probe) => new Promise((done) => probe.close(done))));
+  return ports;
 }
 
 interface Start {
@@ -86,16 +86,16 @@ describe('B115: a port the server cannot use refuses to start instead of becomin
   });
 
   it('listens on the port it was given, a flag before a variable and PORT before MCP_PORT for http only', async () => {
-    const [first, second] = [await freePort(), await freePort()];
+    const [first, second, third] = await freePorts(3);
     const both = { PORT: String(first), MCP_PORT: String(second) };
     const [http, sse, flag] = await Promise.all([
       start(['--transport', 'http'], both),
       start(['--transport', 'sse'], both),
-      start(['--transport', 'sse', '--port', String(first)], { MCP_PORT: 'abc' }),
+      start(['--transport', 'sse', '--port', String(third)], { MCP_PORT: 'abc' }),
     ]);
     expect(http.port).toBe(first);
     expect(sse.port).toBe(second);
-    expect(flag.port).toBe(first);
+    expect(flag.port).toBe(third);
   });
 
   it('ignores a bad port variable for stdio, which opens no port', async () => {
@@ -116,7 +116,7 @@ describe('an option written as --flag=value is refused, never ignored', () => {
     ['--read-only', ['--transport', 'sse', '--read-only=true']],
     ['--no-such-option', ['--no-such-option=placeholder-value']],
   ])('%s=', async (flag, args) => {
-    const port = await freePort();
+    const [port] = await freePorts(1);
     const { outcome, stderr } = await start(args, { MCP_PORT: String(port) });
     expect(outcome).toBe(1);
     expect(stderr).toContain(`Refusing to start: ${flag}= is not supported`);
