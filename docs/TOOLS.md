@@ -536,6 +536,8 @@ Find availability windows in which a session could be booked — **windows, not 
 
 **Reads:** only the `Availabilities` list of the response, the one list key `docs/openapi.json` documents for `GetBookableItemsResponse`. Other keys are ignored. All pages are fetched through `fetchAllPages`.
 
+**Returns:** `{ bookableItems: [{ scheduledItemId, staffId, staffName, sessionTypeId, sessionTypeName, locationId, locationName, startDateTime, endDateTime, bookableEndDateTime }], totalItems }`. `bookableEndDateTime` is the last permitted start in the window. There is no `isAvailable` or `isSingleSessionBookable`: Mindbody has neither field, and every returned row is an availability window.
+
 ### `getActiveSessionTimes`
 Get the active session start times: the business-hours increments at which a session can start. This is not bookable availability; use `getBookableItems` for that. A booking's start must also be one of these times.
 

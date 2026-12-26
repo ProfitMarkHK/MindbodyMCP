@@ -1446,7 +1446,7 @@ describe('domain — appointments (read and write)', () => {
     expect(request.query.EndDate).toBe(addDays(start, 7));
   });
 
-  itE2E('getBookableItems returns the bookable slot for the session type', async () => {
+  itE2E('B126: getBookableItems returns the availability window with its last permitted start', async () => {
     stub.resetLog();
 
     const result = await client.callTool({
@@ -1472,8 +1472,7 @@ describe('domain — appointments (read and write)', () => {
       locationName: 'E2E Main Studio',
       startDateTime: '2026-03-08T09:00:00',
       endDateTime: '2026-03-08T10:00:00',
-      isAvailable: true,
-      isSingleSessionBookable: true,
+      bookableEndDateTime: '2026-03-08T09:55:00',
     });
 
     const [request] = stub.requestsTo('/public/v6/appointment/bookableitems', 'GET');
