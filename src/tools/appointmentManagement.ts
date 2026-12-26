@@ -1,4 +1,4 @@
-import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
+import { DEFAULT_PAGE_SIZE, LONG_READ_PAGES_AHEAD, fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { errorMessage } from '../utils/errors.js';
 import { locationNames, sessionTypeNames } from './lookups.js';
@@ -85,7 +85,9 @@ export async function getStaffAppointmentsTool(
       AppointmentIds: appointmentIds,
       ClientId: clientId,
     },
-    'Appointments'
+    'Appointments',
+    DEFAULT_PAGE_SIZE,
+    { pagesAhead: LONG_READ_PAGES_AHEAD }
   );
 
   const [sessionTypes, locations] = await Promise.all([

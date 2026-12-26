@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added agent guidance: `AGENTS.md` as the canonical guide, role definitions for Claude Code and OpenCode, and the ponytail plugin configuration.
 
 ### Changed
+- `getStaffAppointments` and `getSales` request up to 4 pages at a time instead of waiting for each page in turn, so long date ranges return sooner. Results, order and truncation checks are unchanged. At most 8 of these requests run at once across the server.
 - Tool results are now compact JSON instead of JSON indented by two spaces. The data is the same; replies use fewer characters, so they take less of the assistant's context.
 - CI skips the push run for a branch that has an open pull request, because the `pull_request` run covers the same jobs.
 - The project now builds and typechecks with TypeScript 7 (7.1.2, from 5.9.3). It is a development dependency, and no source file changed.

@@ -959,6 +959,16 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
   because duplicate source rows, a concurrent insert and overlapping list keys
   all produce that; a one-row page is judged against the previous page alone.
   Covered by `tests/fetchAllPages.test.ts`.
+
+  **Reading ahead.** `getStaffAppointments` and `getSales` pass `pagesAhead: 4`,
+  so once page one arrives, up to four pages are requested at a time
+  (`src/api/pageReadAhead.ts`). `TotalResults` from page one only decides which
+  offsets to request early; pages still go through the checks above in offset
+  order, and the same rules end the walk. If page one is short, a later page is
+  short, or an early request fails, the early pages are dropped and the walk goes
+  on one page at a time from the right offset. At most 8 early requests run at
+  once across the whole process. Every other caller, including the ownership
+  lookup that guards appointment writes, reads one page at a time.
   The live API does honour a `Limit` above 200: `Limit=500` returned
   `RequestedLimit 500, PageSize 141, TotalResults 141`.
 
