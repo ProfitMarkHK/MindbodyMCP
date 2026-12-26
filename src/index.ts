@@ -540,8 +540,8 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
           type: 'object',
           properties: {
             clientId: { type: 'string', description: 'Client ID' },
-            startDate: { type: 'string', description: 'Purchases on or after this site-local date (YYYY-MM-DD). Given alone, it must be a valid calendar date; the date part of a timestamp is used to choose the end. Default: 365 days before endDate, or before today when endDate is not given either' },
-            endDate: { type: 'string', description: 'Purchases up to the end of this site-local date (YYYY-MM-DD). Given alone, it must be a valid calendar date; the date part of a timestamp is used. Default: today at the site, or the day of startDate if later' },
+            startDate: { type: 'string', description: 'Purchases on or after this site-local date (YYYY-MM-DD). Must be a valid calendar date, not after endDate; given alone, the date part of a timestamp is used to choose the end. Default: 365 days before endDate, or before today when endDate is not given either' },
+            endDate: { type: 'string', description: 'Purchases up to the end of this site-local date (YYYY-MM-DD). Must be a valid calendar date; given alone, the date part of a timestamp is used to choose the start. Default: today at the site, or the day of startDate if later' },
             saleId: { type: 'number', description: 'Only the record for this sale ID' },
           },
           required: ['clientId'],

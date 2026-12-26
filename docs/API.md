@@ -899,8 +899,8 @@ The endpoint's own defaults are `StartDate: now` and `EndDate: end of today`, so
 | Parameter | Type | Required | Description | Default |
 |-----------|------|----------|-------------|---------|
 | `clientId` | string | Yes | Client to read | - |
-| `startDate` | string | No | Site-local date (YYYY-MM-DD). Sent as `StartDate` `T00:00:00`; a timestamp keeps its own time. Without `endDate` its date part must be a valid calendar date, or the call is refused before any request | 365 days before `endDate`; without `endDate`, 365 days before today, site zone |
-| `endDate` | string | No | Site-local date (YYYY-MM-DD). Sent as `EndDate` `T23:59:59`; a timestamp keeps its own time. Without `startDate` it must be a valid calendar date, or the call is refused before any request; the date part of a timestamp is used to count back | Today, site zone, or the day of `startDate` when that is later |
+| `startDate` | string | No | Site-local date (YYYY-MM-DD). Sent as `StartDate` `T00:00:00`; a timestamp keeps its own time. Its date part must be a valid calendar date, and it must not be after `endDate`, or the call is refused before any request | 365 days before `endDate`; without `endDate`, 365 days before today, site zone |
+| `endDate` | string | No | Site-local date (YYYY-MM-DD). Sent as `EndDate` `T23:59:59`; a timestamp keeps its own time. Its date part must be a valid calendar date, or the call is refused before any request; without `startDate`, that date part is used to count back | Today, site zone, or the day of `startDate` when that is later |
 | `saleId` | number | No | Sent as `SaleId`: only the record for that sale | - |
 
 #### Response

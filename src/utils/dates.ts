@@ -36,7 +36,7 @@ export function getDurationInMinutes(start: string, end: string): number {
   return Math.round((wallClockMsIgnoringHostZone(end) - wallClockMsIgnoringHostZone(start)) / (1000 * 60));
 }
 
-function wallClockMsIgnoringHostZone(siteLocalDateTime: string): number {
+export function wallClockMsIgnoringHostZone(siteLocalDateTime: string): number {
   const hasOffset = /(Z|[+-]\d{2}:?\d{2})$/i.test(siteLocalDateTime);
   return Date.parse(hasOffset ? siteLocalDateTime : `${siteLocalDateTime}Z`);
 }

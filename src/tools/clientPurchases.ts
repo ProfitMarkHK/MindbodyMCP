@@ -1,7 +1,7 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { ClientPurchaseRecord } from '../types/mindbody.js';
-import { addDays, getDateOnly } from '../utils/dates.js';
+import { addDays, getDateOnly, wallClockMsIgnoringHostZone } from '../utils/dates.js';
 import { isCalendarDate } from '../utils/siteLocalDateTime.js';
 import { defaultDateRange, saleStampConverter } from '../utils/siteTime.js';
 
@@ -68,15 +68,23 @@ function defaultStartBefore(endDate: string): string {
   return addDays(calendarDayOf('endDate', endDate), -CLIENT_PURCHASES_DEFAULT_DAYS);
 }
 
+function explicitPurchaseRange(startDate: string, endDate: string): { start: string; end: string } {
+  calendarDayOf('startDate', startDate);
+  calendarDayOf('endDate', endDate);
+  if (wallClockMsIgnoringHostZone(dayStart(startDate)) > wallClockMsIgnoringHostZone(dayEnd(endDate))) {
+    throw new Error(`getClientPurchases startDate must not be after endDate; got "${startDate}" and "${endDate}"`);
+  }
+  return { start: startDate, end: endDate };
+}
+
 async function purchaseDateRange(
   options: GetClientPurchasesOptions,
   client: IMindbodyClient,
   cache: SimpleCache,
   now: Date
 ): Promise<{ start: string; end: string }> {
-  if (options.endDate) {
-    return { start: options.startDate || defaultStartBefore(options.endDate), end: options.endDate };
-  }
+  if (options.startDate && options.endDate) return explicitPurchaseRange(options.startDate, options.endDate);
+  if (options.endDate) return { start: defaultStartBefore(options.endDate), end: options.endDate };
   const startDay = options.startDate ? calendarDayOf('startDate', options.startDate) : undefined;
   const defaults = await defaultDateRange(-CLIENT_PURCHASES_DEFAULT_DAYS, client, cache, now);
   if (!startDay) return defaults;

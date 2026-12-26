@@ -201,6 +201,30 @@ describe("getClientPurchasesTool (issue #25)", () => {
     expect(client.calls.length).toBe(0);
   });
 
+  it.each([
+    ["an impossible startDate", "2025-02-29", "2025-03-31", "startDate must be YYYY-MM-DD"],
+    ["a startDate in month 13", "2026-13-01", "2027-01-31", "startDate must be YYYY-MM-DD"],
+    ["an impossible endDate", "2025-02-01", "2025-02-29", "endDate must be YYYY-MM-DD"],
+    ["an endDate in month 13", "2026-12-01", "2026-13-01", "endDate must be YYYY-MM-DD"],
+    ["a start day after the end day", "2026-10-31", "2026-10-01", "startDate must not be after endDate"],
+    ["a start time after the end time on one day", "2026-10-31T15:00:00", "2026-10-31T09:00:00", "startDate must not be after endDate"],
+  ])("refuses two dates that make no valid range: %s", async (_case, startDate, endDate, message) => {
+    const client = purchasesClient([]);
+    await expect(getClientPurchasesTool("c-1", { startDate, endDate }, client, client.cache)).rejects.toThrow(message);
+    expect(client.calls.length).toBe(0);
+  });
+
+  it.each([
+    ["one day", "2026-10-31", "2026-10-31", "2026-10-31T00:00:00", "2026-10-31T23:59:59"],
+    ["a leap day", "2028-02-29", "2028-03-01", "2028-02-29T00:00:00", "2028-03-01T23:59:59"],
+    ["two timestamps on one day", "2026-10-31T09:00:00", "2026-10-31T15:00:00", "2026-10-31T09:00:00", "2026-10-31T15:00:00"],
+    ["one instant, written with and without seconds", "2026-10-31T09:00:00", "2026-10-31T09:00", "2026-10-31T09:00:00", "2026-10-31T09:00"],
+  ])("sends two dates that make a valid range unchanged: %s", async (_case, startDate, endDate, StartDate, EndDate) => {
+    const client = purchasesClient([]);
+    await getClientPurchasesTool("c-1", { startDate, endDate }, client, client.cache);
+    expect(client.purchaseCalls()[0].params).toMatchObject({ StartDate, EndDate });
+  });
+
   it("maps every listed field, including the nested sale items and payments", async () => {
     const client = purchasesClient([SANDBOX_OVERRIDDEN_PRICE_SALE]);
     const result = await getClientPurchasesTool("100000123", { startDate: "2026-10-28", endDate: "2026-10-28" }, client, client.cache);
