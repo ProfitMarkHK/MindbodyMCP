@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -119,19 +119,22 @@ let transport: StdioClientTransport;
 let client: Client;
 let serverStderr: string[] = [];
 let e2eTestCount = 0;
-let e2eFailureCount = 0;
+let e2ePassCount = 0;
+let runningTestName: string | undefined;
+
+afterEach(() => {
+  runningTestName = undefined;
+});
 
 function itE2E(name: string, fn: () => unknown, timeout?: number) {
   e2eTestCount += 1;
   return it(
     name,
     async () => {
-      try {
-        await fn();
-      } catch (error) {
-        e2eFailureCount += 1;
-        throw error;
-      }
+      runningTestName = name;
+      await fn();
+      const finishedBeforeItsTimeout = runningTestName === name;
+      if (finishedBeforeItsTimeout) e2ePassCount += 1;
     },
     timeout
   );
@@ -232,7 +235,7 @@ afterAll(async () => {
     if (scratchDir) {
       rmSync(scratchDir, { recursive: true, force: true });
     }
-    console.log(`${GATE2_SENTINEL_READ_BY_CHECK_GATES_SH} tests=${e2eTestCount} failures=${e2eFailureCount}`);
+    console.log(`${GATE2_SENTINEL_READ_BY_CHECK_GATES_SH} tests=${e2eTestCount} failures=${e2eTestCount - e2ePassCount}`);
   }
 });
 
