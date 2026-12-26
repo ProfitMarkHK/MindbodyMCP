@@ -1,5 +1,6 @@
 import { mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { fetchClientsByIds } from '../utils/clientBatch.js';
+import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
 import { errorMessage } from '../utils/errors.js';
 import {
   AddClientResponse,
@@ -114,6 +115,9 @@ export async function addClientTool(
   };
   message: string;
 }> {
+  const flagRefusal = nonBooleanFlagRefusal({ sendAccountEmails });
+  if (flagRefusal) return { success: false, message: flagRefusal };
+
   try {
     const payload: Record<string, unknown> = {
       FirstName: firstName,
@@ -176,7 +180,8 @@ const CLIENT_UPDATE_FIELDS: ReadonlyArray<readonly [keyof ClientUpdates, string]
 function clientUpdatePayload(updates: ClientUpdates): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   for (const [from, to] of CLIENT_UPDATE_FIELDS) {
-    if (updates[from]) payload[to] = updates[from];
+    const value = updates[from];
+    if (value !== undefined && value !== null) payload[to] = value;
   }
   if (updates.sendAccountEmails !== undefined) payload.SendAccountEmails = updates.sendAccountEmails;
   return payload;
@@ -209,6 +214,9 @@ export async function updateClientTool(
   };
   message: string;
 }> {
+  const flagRefusal = nonBooleanFlagRefusal({ sendAccountEmails: updates?.sendAccountEmails });
+  if (flagRefusal) return { success: false, message: flagRefusal };
+
   try {
     const updateData: Record<string, unknown> = {
       Id: clientId,

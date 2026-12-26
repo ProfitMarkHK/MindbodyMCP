@@ -24,11 +24,16 @@ export interface LateCancelWindow {
   source: string;
 }
 
-export function lateCancelWindowHours(env: NodeJS.ProcessEnv = process.env): number | undefined {
+function defaultWindowHours(env: NodeJS.ProcessEnv): { hours?: number } | { error: string } {
   const raw = env[LATE_CANCEL_WINDOW_ENV]?.trim();
-  if (!raw) return undefined;
+  if (!raw) return {};
   const hours = Number(raw);
-  return Number.isFinite(hours) && hours > 0 ? hours : undefined;
+  if (Number.isFinite(hours) && hours > 0) return { hours };
+  return {
+    error:
+      `late cancel refused: ${LATE_CANCEL_WINDOW_ENV} is invalid: ${JSON.stringify(raw)} is not a positive number of hours; ` +
+      'fix it, or pass lateCancel: false',
+  };
 }
 
 function invalid(detail: string): { error: string } {
@@ -88,7 +93,9 @@ function parseRule(entry: unknown, i: number): { rule: LateCancelRule } | { erro
 }
 
 export function lateCancelConfig(env: NodeJS.ProcessEnv = process.env): { config: LateCancelConfig } | { error: string } {
-  const defaultHours = lateCancelWindowHours(env);
+  const defaultWindow = defaultWindowHours(env);
+  if ('error' in defaultWindow) return defaultWindow;
+  const defaultHours = defaultWindow.hours;
   const raw = env[LATE_CANCEL_RULES_ENV]?.trim();
   if (!raw) return { config: { rules: [], defaultHours } };
 
@@ -127,7 +134,7 @@ export function resolveLateCancelWindow(
       return {
         refusal:
           `late cancel refused: cannot tell whether ${LATE_CANCEL_RULES_ENV}[${i}] (${idsOf(rule)}) applies, ` +
-          `because the booking's ${unknown} is not known; cancel without lateCancel`,
+          `because the booking's ${unknown} is not known; pass lateCancel: false to cancel normally`,
       };
     }
     return { window: { hours: rule.hours, source: `${LATE_CANCEL_RULES_ENV}[${i}] (${idsOf(rule)})` } };

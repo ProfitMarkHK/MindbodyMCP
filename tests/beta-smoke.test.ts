@@ -13,6 +13,8 @@ import {
   type SmokeFailure,
   type SmokeSession,
 } from '../scripts/beta-smoke.ts';
+import { STUB_FIXTURES } from './support/mindbody-stub.js';
+import { clearEnvForEachTest } from './support/without-env.js';
 
 const env = {
   MINDBODY_API_KEY: 'k-test',
@@ -282,9 +284,14 @@ describe('beta smoke configuration', () => {
     }
   });
 
-  it('pins the SDK default environment to no MINDBODY variables', () => {
-    const inherited = getDefaultEnvironment();
-    expect(Object.keys(inherited).filter((key) => key.startsWith('MINDBODY'))).toEqual([]);
+  describe('with a MINDBODY variable set in this process', () => {
+    clearEnvForEachTest(['MINDBODY_SITE_ID']);
+
+    it('pins the SDK default environment to no MINDBODY variables', () => {
+      process.env.MINDBODY_SITE_ID = STUB_FIXTURES.siteId;
+      const inherited = getDefaultEnvironment();
+      expect(Object.keys(inherited).filter((key) => key.startsWith('MINDBODY'))).toEqual([]);
+    });
   });
 
   it('formats the class-window dates', () => {

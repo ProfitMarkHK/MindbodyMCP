@@ -282,6 +282,13 @@ for (const token of [PER_RUN_RANDOM_TOKEN, undefined]) {
       }
     });
 
+    it.each(['//', '//?sessionId=x', '//:bad/sse'])('B119: a request for %s answers 404 and the server keeps serving', async (path) => {
+      const res = await post(server.port, path, { headers: auth });
+      expect(res.status).toBe(404);
+      const stream = await openRawStream(server.port, auth);
+      await stream.close();
+    }, 5_000);
+
     it('POST /sse with no sessionId answers 400 within 1s', async () => {
       const res = await post(server.port, '/sse', { headers: auth });
       expect(res.status).toBe(400);

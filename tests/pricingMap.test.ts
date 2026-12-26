@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile, readdir } from "fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile, readdir } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { IMindbodyClient } from "../src/api/client.js";
@@ -156,6 +156,13 @@ describe("resolveCheckoutService", () => {
     expect(result.status).toBe("service_not_in_catalogue");
   });
 
+  it("does not resolve to a mapped service that is a multi-visit pack in the live catalogue", async () => {
+    await writeMap({ siteId: SITE, staff: { "111": "creative" }, sessionTypeServices: { "277": { creative: 99001 } } });
+    const result = await resolveCheckoutServiceTool(111, 277, undefined, stubClient());
+    expect(result).toMatchObject({ status: "service_not_single_visit", serviceId: 99001, count: 5 });
+    expect(result).not.toHaveProperty("price");
+  });
+
   it("resolves to the mapped service and takes the price from the live catalogue", async () => {
     await writeMap({ siteId: SITE, staff: { "111": "senior" }, sessionTypeServices: { "277": { senior: 14528 } } });
     const result = await resolveCheckoutServiceTool(111, 277, undefined, stubClient());
@@ -177,6 +184,20 @@ describe("getPricingMap and setStylistTier", () => {
     await setStylistTierTool(111, "director", stubClient());
     const files = await readdir(dir);
     expect(files).toContain(`${pricingMapFileName(SITE)}.bak`);
+  });
+
+  it("B149: reports the change as saved, with a warning, when the audit log cannot be written", async () => {
+    await mkdir(join(dir, `pricing.${SITE}.audit.jsonl`));
+    const tier = await setStylistTierTool(111, "senior", stubClient());
+    expect(tier).toMatchObject({ status: "updated", new: "senior", auditWarning: expect.stringContaining("is saved") });
+    const service = await setSessionTypeServiceTool(277, "senior", 14528, undefined, stubClient());
+    expect(service).toMatchObject({ status: "updated", new: 14528, auditWarning: expect.stringContaining("is saved") });
+    const state = await loadPricingMap();
+    expect(state.status === "ok" && state.map.staff).toEqual({ "111": "senior" });
+  });
+
+  it("adds no audit warning when the audit log was written", async () => {
+    expect(await setStylistTierTool(111, "senior", stubClient())).not.toHaveProperty("auditWarning");
   });
 
   it("refuses a staff ID that is not on the live staff list", async () => {

@@ -17,9 +17,13 @@ function compareSiteLocalAsText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function wholeName(staff: Staff): string {
+  return staff.Name || [staff.FirstName, staff.LastName].filter(Boolean).join(' ');
+}
+
 function isWholeNameMatch(staff: Staff, name: string): boolean {
   const wanted = name.toLowerCase();
-  return staff.Name.toLowerCase() === wanted || `${staff.FirstName} ${staff.LastName}`.toLowerCase() === wanted;
+  return wholeName(staff).toLowerCase() === wanted || `${staff.FirstName} ${staff.LastName}`.toLowerCase() === wanted;
 }
 
 export async function findTeacherByName(
@@ -62,9 +66,8 @@ export async function getTeacherScheduleTool(
     throw new Error(`Teacher "${teacherName}" not found. Please check the spelling and try again.`);
   }
 
-  const dateRange = startDate
-    ? { start: startDate, end: endDate || getWeekFromDate(startDate).end }
-    : getWeekFromDate(siteDateString(new Date(), await resolveReadTimeZone(client, cCache)));
+  const start = startDate || siteDateString(new Date(), await resolveReadTimeZone(client, cCache));
+  const dateRange = { start, end: endDate || getWeekFromDate(start).end };
 
   const cacheKey = `classes:${teacher.Id}:${dateRange.start}:${dateRange.end}`;
   let classes = cCache.get<Class[]>(cacheKey);
@@ -116,7 +119,7 @@ export async function getTeacherScheduleTool(
   return {
     teacher: {
       id: teacher.Id,
-      name: teacher.Name,
+      name: wholeName(teacher),
       email: teacher.Email,
     },
     dateRange,

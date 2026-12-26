@@ -44,8 +44,6 @@ export interface ToolAnnotations {
 }
 
 export class ReadOnlyModeError extends Error {
-  readonly isReadOnlyError = true;
-
   constructor(message: string) {
     super(message);
     this.name = 'ReadOnlyModeError';

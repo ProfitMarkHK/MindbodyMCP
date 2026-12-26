@@ -271,6 +271,23 @@ describe("getSitesTool (C-26) — reads only fields the Site model has", () => {
     expect(result.site?.totalLocations).not.toBe(0);
   });
 
+  it("B144: leaves out totalLocations for a site other than the configured one, whose locations it cannot read", async () => {
+    const saved = process.env.MINDBODY_SITE_ID;
+    try {
+      for (const [configured, expected] of [["100", undefined], ["-99", 1]] as const) {
+        process.env.MINDBODY_SITE_ID = configured;
+        const client = recording();
+        const result = await getSitesTool("-99", client, emptyCache());
+        expect(result.site?.id).toBe(-99);
+        expect(result.site?.totalLocations).toBe(expected);
+        expect(client.countFor("/site/locations")).toBe(expected === undefined ? 0 : 1);
+      }
+    } finally {
+      if (saved === undefined) delete process.env.MINDBODY_SITE_ID;
+      else process.env.MINDBODY_SITE_ID = saved;
+    }
+  });
+
   it("still refuses an ambiguous multi-site key instead of guessing", async () => {
     const client = new WireRecordingClient(makeClient({
       Sites: [SITE, { ...SITE, Id: 12345, Name: "Second Studio" }],

@@ -37,8 +37,9 @@ bun run scripts/op-sat.ts install sandbox   # or: prod
   message will be stored as the token.
 - On Linux, `secret-tool store --label ... service mindbody-op-sat account <profile>`
   is used, so `secret-tool` (libsecret) and a D-Bus session are required.
-- The installer reads the token back and fails if it is empty or differs from
-  what was entered. It does not check that 1Password accepts the token: run
+- The installer refuses empty input before it touches the store, so the token
+  already stored survives. After storing, it reads the token back and fails if it
+  differs from what was entered. It does not check that 1Password accepts the token: run
   `doctor` for that.
 - On Windows, the token is written from stdin to
   `%LOCALAPPDATA%\mindbody-op-sat\<profile>.bin`, protected with DPAPI
@@ -262,6 +263,13 @@ When the sign-in returns a refresh token (a Web client granted `offline_access`)
 `--refresh-stored` sends it and keeps whatever replaces it, and `--forget-token`
 deletes both. A refresh entry is deleted when it is unreadable or past an expiry
 the token response stated, and kept when it belongs to another client ID.
+On Linux, `--forget-token` reports "Unable to delete" when a token is not stored.
+`secret-tool clear` exits 1 with no message both then and when the matching item is
+in a locked keyring, so the probe does not treat that exit code as deleted. It still
+tries both slots. Unlock the keyring and run it again; if it still fails, check with
+`secret-tool search service mindbody-oauth-token account site-<site ID>` and the same
+for `mindbody-oauth-refresh-token`. That command prints the secret it finds, so do
+not run it in a shared or recorded terminal.
 The store command's stdout and stderr are never printed, since either could carry
 the token.
 
@@ -324,6 +332,9 @@ AZURE_KEYVAULT=my-vault bun run scripts/seed-platform-secrets.ts azure productio
 - Azure: values go to stdin and
   `az keyvault secret set --vault-name <vault> --name <secret-name> --file /dev/stdin`
   reads them from there, so no file ever holds a value, including on failure.
+  The script starts `az` as `cat | az …` in `sh`: Linux cannot open `/dev/stdin`
+  when it is the socket Bun gives a child process, but it can open a shell pipe.
+  The value is only ever on standard input, never in an argument.
   `AZURE_KEYVAULT` is required; secret names default to `<environment>-<key-name>`
   and can be prefixed with `AZURE_SECRET_PREFIX`. Windows has no `/dev/stdin`:
   seed from macOS/Linux or WSL instead.

@@ -44,6 +44,7 @@ export const BASELINE_PATH = "scripts/review-gates-baseline.json";
 export const isEnvFile = (rel: string): boolean => /^\.env(\.|$)/.test(posix.basename(rel));
 const isDoc = (rel: string): boolean => rel.endsWith(".md");
 const isChangelog = (rel: string): boolean => rel === "CHANGELOG.md";
+const isCodeThatDefinesNames = (rel: string): boolean => !isDoc(rel) && !isEnvFile(rel) && rel !== BASELINE_PATH;
 
 export function gitEnv(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
@@ -157,7 +158,7 @@ const g1: CheckDef = {
     }
     const codeWords = new Set<string>();
     for (const f of repo.files) {
-      if (isDoc(f) || isEnvFile(f)) continue;
+      if (!isCodeThatDefinesNames(f)) continue;
       const text = repo.read(f);
       if (text != null) for (const w of wordsOf(text)) codeWords.add(w);
     }
@@ -242,7 +243,7 @@ const g3: CheckDef = {
   title: "documented-name sync",
   run(repo) {
     const violations: Violation[] = [];
-    const codeFiles = repo.files.filter((f) => !isDoc(f) && !isEnvFile(f));
+    const codeFiles = repo.files.filter(isCodeThatDefinesNames);
     const codeWords = new Set<string>();
     const codeFlags = new Set<string>();
     const srcTexts: { file: string; text: string }[] = [];
@@ -483,7 +484,7 @@ const g14: CheckDef = {
       }
       if (!/LASTEXITCODE/.test(text)) {
         lines.forEach((line, i) => {
-          if (/\b(?:icacls|takeown|attrib|robocopy|schtasks|taskkill)\b[^"'`]*\|\s*Out-Null/i.test(line)) {
+          if (/\b(?:icacls|takeown|attrib|robocopy|schtasks|taskkill)\b.*\|\s*Out-Null/i.test(line)) {
             violations.push({ file: f, line: i + 1, key: `ps-discarded|${f}`, message: "a PowerShell native command is piped to Out-Null and its $LASTEXITCODE is never checked" });
           }
         });

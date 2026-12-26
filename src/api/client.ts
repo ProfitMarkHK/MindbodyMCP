@@ -44,6 +44,11 @@ function requestPath(config: AxiosRequestConfig): string {
   return String(config.url ?? '').split('?')[0];
 }
 
+function isEmptyContactLogDeletion(config: AxiosRequestConfig, response: AxiosResponse): boolean {
+  return config.method === 'DELETE' && config.url === '/client/deletecontactlog' &&
+    response.status === 200 && response.data === '';
+}
+
 function isUnreadableReply(data: unknown): boolean {
   return typeof data === 'string' || data === undefined;
 }
@@ -123,6 +128,9 @@ export class MindbodyApiClient implements IMindbodyClient {
           throw this.formatError(error);
         }
         continue;
+      }
+      if (isEmptyContactLogDeletion(config, response)) {
+        return undefined;
       }
       if (isUnreadableReply(response.data)) {
         throw unreadableReplyError(config, response.status);

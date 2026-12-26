@@ -284,6 +284,23 @@ describe("addClientToEnrollmentTool", () => {
     expect(client.callCount).toBe(0);
   });
 
+  it("B140: clears the class cache after a booking, but not after a dry run or a failed POST", async () => {
+    const cachedAfter = async (test: boolean, onPost: () => unknown) => {
+      const client = new RecordingClient(onPost);
+      client.cache.set("classes-read-earlier", 1);
+      await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, undefined, undefined, false, false, test, undefined, client, client.cache);
+      expect(client.posts).toHaveLength(1);
+      return client.cache.get("classes-read-earlier");
+    };
+    const booked = () => ({ Id: SCHEDULE_ID, Classes: [] });
+    const lost = () => {
+      throw new Error("timeout of 30000ms exceeded");
+    };
+    expect(await cachedAfter(true, booked)).toBe(1);
+    expect(await cachedAfter(false, booked)).toBeNull();
+    expect(await cachedAfter(false, lost)).toBe(1);
+  });
+
   it("reports an upstream error as success: false", async () => {
     const client = new RecordingClient(() => {
       throw new Error("Mindbody API Error: Enrollment is full (Code: EnrollmentFull)");
@@ -312,6 +329,17 @@ describe("addClientToEnrollmentTool", () => {
       expect(client.getsTo("/client/clientschedule")[0].params).toMatchObject({ ClientId: CLIENT, StartDate: "2026-01-01", EndDate: "2027-12-31" });
     });
 
+    it("B179: still refuses a whole-enrollment booking over a past session, with advice that can be followed", async () => {
+      const { client } = enrolledClient();
+      client.visits = client.visits.slice(0, 1);
+      const result = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, undefined, undefined, false, false, false, undefined, client, client.cache);
+      expect(client.posts).toEqual([]);
+      expect(result.success).toBe(false);
+      expect(result.message).toContain("100001");
+      expect(result.message).toContain("A session that has started or is signed in cannot be cancelled");
+      expect(result.message).toContain("enrollDateForward or enrollOpenDates");
+    });
+
     it("counts only the sessions the request would book: date-forward and open dates", async () => {
       const { client, b, c } = enrolledClient();
       const forward = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, b, undefined, false, false, false, undefined, client, client.cache);
@@ -322,6 +350,37 @@ describe("addClientToEnrollmentTool", () => {
       const openSessionHeldOnlyAsWaitlistEntryAndLateCancelledVisit = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, undefined, [c], false, false, false, undefined, client, client.cache);
       expect(openSessionHeldOnlyAsWaitlistEntryAndLateCancelledVisit.success, "a waitlist entry (100004) and a late-cancelled visit (100005) are not seats").toBe(true);
       expect(client.posts).toHaveLength(1);
+    });
+
+    it("B139: finds a held session when an open date omits the seconds", async () => {
+      const { client, b } = enrolledClient();
+      client.visits = [visitRow(100003, 25203, `${b.slice(0, 16)}:00`)];
+      const result = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, undefined, [b.slice(0, 16)], false, false, false, undefined, client, client.cache);
+      expect(client.posts).toEqual([]);
+      expect(result.success).toBe(false);
+      expect(result.message).toContain("100003");
+    });
+
+    it("B139: refuses a date the guard cannot compare, before any request", async () => {
+      const { client, b } = enrolledClient();
+      const incomparable = [`${b}Z`, `${b}+08:00`, `${b}.000`, b.replace("T", " "), ""];
+      const requests: Array<[string | undefined, string[] | undefined]> = [
+        ...incomparable.map((date): [string, undefined] => [date, undefined]),
+        ...[...incomparable, b.slice(0, 10)].map((date): [undefined, string[]] => [undefined, [b, date]]),
+        [undefined, b as unknown as string[]],
+      ];
+      for (const [forward, open] of requests) {
+        const result = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, forward, open, false, false, false, undefined, client, client.cache);
+        expect(result.success, JSON.stringify([forward, open])).toBe(false);
+        expect(result.message).toContain("nothing was booked");
+        expect(client.callCount).toBe(0);
+      }
+    });
+
+    it("B139: accepts a date alone for enrollDateForward", async () => {
+      const { client, b } = enrolledClient();
+      const result = await addClientToEnrollmentTool(CLIENT, SCHEDULE_ID, b.slice(0, 10), undefined, false, false, false, undefined, client, client.cache);
+      expect(result.message).toContain("already holds 1 of the requested session(s)");
     });
 
     it("skips the check for waitlist requests and books when the client holds nothing", async () => {
@@ -625,6 +684,16 @@ describe("cancelEnrollmentVisitsTool — per-service late-cancel rules (issue #2
     const result = await cancelEnrollmentVisitsTool(CLIENT, [100002], true, false, client, client.cache);
     expect(result.success).toBe(false);
     expect(result.rejected[0].reason).toContain(`${LATE_CANCEL_RULES_ENV}[0] (serviceId 66)`);
+    expect(client.posts).toEqual([]);
+  });
+
+  it("B130: gives one instruction when a rule cannot be decided", async () => {
+    const client = new RecordingClient();
+    clientWithEnrollment(client);
+    process.env[LATE_CANCEL_WINDOW_ENV] = "24";
+    process.env[LATE_CANCEL_RULES_ENV] = JSON.stringify([{ serviceId: 10, hours: 2 }]);
+    const result = await cancelEnrollmentVisitsTool(CLIENT, [100002], true, false, client, client.cache);
+    expect(result.rejected[0].reason).toBe(`late cancel refused: cannot tell whether ${LATE_CANCEL_RULES_ENV}[0] (serviceId 10) applies, because the booking's serviceId is not known; pass lateCancel: false to cancel normally`);
     expect(client.posts).toEqual([]);
   });
 

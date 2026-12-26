@@ -59,15 +59,15 @@ Building the image is fine; the container runs `bun src/index.ts` directly (Bun 
 | Variable | Description | Default | Required |
 |----------|-------------|---------|----------|
 | `MCP_TRANSPORT` | Transport type (`stdio` or `sse`) | `stdio` | No |
-| `MCP_PORT` | SSE server port | `3000` | No |
+| `MCP_PORT` | SSE server port, a whole number from 1 to 65535; any other value refuses startup | `3000` | No |
 | `MCP_HOST` | SSE server host | `0.0.0.0` | No |
 | `MCP_AUTH_TOKEN` | Bearer token clients must send | - | **Yes**, unless `MCP_HOST` is `127.0.0.1`, `::1` or `localhost` |
 | `MCP_CORS_ORIGIN` | Value of `Access-Control-Allow-Origin`: one origin or `*` | `*` | No |
 | `MCP_ALLOWED_HOSTS` | Comma-separated `Host` header values the server accepts | loopback names, with and without the port | **Yes** when remote clients connect |
 | `MCP_ALLOWED_ORIGINS` | Comma-separated `Origin` header values the server accepts | unset (Origin not checked) | No |
 | `MCP_DNS_REBINDING_PROTECTION` | `false`, `0`, `no` or `off` turns the Host/Origin check off | on | No |
-| `MCP_SSL_CERT` | Path to SSL certificate | - | No |
-| `MCP_SSL_KEY` | Path to SSL private key | - | No |
+| `MCP_SSL_CERT` | Path to SSL certificate | - | Only with `MCP_SSL_KEY` |
+| `MCP_SSL_KEY` | Path to SSL private key | - | Only with `MCP_SSL_CERT` |
 
 ### Command-Line Arguments
 
@@ -84,6 +84,8 @@ bun run src/index.ts \
   --ssl-cert /path/to/cert.pem \
   --ssl-key /path/to/key.pem
 ```
+
+Put a space between a flag and its value. The server refuses to start on `--flag=value`, so a certificate or a port given that way is never ignored.
 
 ## Production Deployment
 
@@ -165,7 +167,6 @@ kubectl logs -f deployment/mindbody-mcp-sse -n mindbody-mcp
 | `/sse?sessionId=<uuid>` | POST | One JSON-RPC message for that session (token required). `202` when accepted; the response arrives on that session's stream |
 | `/health` | GET | Health check endpoint (no token) |
 | `/info` | GET | Server information and capabilities (token required) |
-| `/metrics` | GET | Prometheus metrics (optional) |
 
 ### How messages are routed
 
@@ -212,10 +213,10 @@ const client = new Client({
 await client.connect(transport);
 
 // Use the client
-const result = await client.callTool(
-  'getClasses',
-  { startDate: '2024-01-01', endDate: '2024-01-07' }
-);
+const result = await client.callTool({
+  name: 'getClasses',
+  arguments: { startDate: '2024-01-01', endDate: '2024-01-07' }
+});
 ```
 
 ### Testing SSE Connection
@@ -254,6 +255,8 @@ certbot certonly --standalone -d mcp.yourdomain.com
 MCP_SSL_CERT=/path/to/cert.pem
 MCP_SSL_KEY=/path/to/key.pem
 ```
+
+A server asked for TLS never serves plain HTTP. If only one of the two is given, a flag has an empty value, or the files cannot be loaded as a certificate and key, it exits non-zero before listening. With neither given (an empty variable counts as not given) it serves plain HTTP; do that only on loopback or behind a proxy that terminates TLS.
 
 ### Host, Origin and CORS
 
@@ -324,7 +327,7 @@ kubectl logs -f deployment/mindbody-mcp-sse -n mindbody-mcp
 
 ### Metrics
 
-The server exposes Prometheus-compatible metrics at `/metrics` endpoint (when enabled).
+The server has no metrics endpoint. Monitor `/health` and the logs.
 
 ## Troubleshooting
 
@@ -338,9 +341,11 @@ The server exposes Prometheus-compatible metrics at `/metrics` endpoint (when en
 2. **CORS errors**:
    - Set `MCP_CORS_ORIGIN` to the client's origin (one origin or `*`)
    - A `403 Invalid Host header` means `MCP_ALLOWED_HOSTS` lacks the Host the client sends; `403 Invalid Origin header` means `MCP_ALLOWED_ORIGINS` lacks its Origin
-   - Ensure nginx is properly forwarding headers
+   - Add no `Access-Control-*` header in nginx and no CORS annotation on the Kubernetes ingress: the server sends them all and answers `OPTIONS`, and a proxy-added header either doubles `Access-Control-Allow-Origin` (which a browser rejects) or overrides the app's origin with `*`
+   - A browser "CORS error" on a `502`, `503` or `504` usually means the server is down or the proxy rate limit was hit: responses the proxy generates itself carry no CORS header
 
-3. **SSL certificate errors**:
+3. **SSL certificate errors**, or the server exits with "Refusing to start the SSE transport without TLS":
+   - Set both the certificate and the key, or neither
    - Verify certificate paths are correct
    - Check certificate validity: `openssl x509 -in cert.pem -text -noout`
    - Ensure certificate matches domain name

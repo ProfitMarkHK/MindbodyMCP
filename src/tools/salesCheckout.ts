@@ -1,5 +1,6 @@
 import { DEFAULT_PAGE_SIZE, fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, type SimpleCache } from '../cache/index.js';
+import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
 import { errorMessage } from '../utils/errors.js';
 import {
   lookupAppointmentsForClient,
@@ -45,6 +46,13 @@ interface CheckoutPayment {
     billingState?: string;
     billingPostalCode?: string;
   };
+}
+
+type CheckoutFlags = { test: unknown; sendEmail: unknown; inStore: unknown };
+
+function refusalForNonBooleanFlags(flags: CheckoutFlags): string | undefined {
+  const refusal = nonBooleanFlagRefusal(flags);
+  return refusal && `${refusal}; nothing was charged.`;
 }
 
 function refusalForCustomPaymentsWithoutId(payments: CheckoutPayment[]): string | undefined {
@@ -208,6 +216,7 @@ function checkoutResult(response: any) {
 }
 
 async function checkoutRefusal(
+  flags: CheckoutFlags,
   items: CheckoutItem[],
   payments: CheckoutPayment[],
   clientId: string,
@@ -215,6 +224,7 @@ async function checkoutRefusal(
   cache: SimpleCache
 ): Promise<string | undefined> {
   return (
+    refusalForNonBooleanFlags(flags) ??
     refusalForCustomPaymentsWithoutId(payments) ??
     refusalForDiscountsThatCouldRaiseAPrice(items) ??
     (await refusalUnlessClientOwnsEveryAppointment(items, clientId, client, cache))
@@ -261,7 +271,7 @@ export async function checkoutShoppingCartTool(
   }>;
   message: string;
 }> {
-  const refusal = await checkoutRefusal(items, payments, clientId, client, cache);
+  const refusal = await checkoutRefusal({ test, sendEmail, inStore }, items, payments, clientId, client, cache);
   if (refusal !== undefined) {
     return { success: false, message: refusal };
   }

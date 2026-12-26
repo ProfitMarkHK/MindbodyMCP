@@ -1,5 +1,6 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
+import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
 import { errorMessage } from '../utils/errors.js';
 import { classLateCancelContext, lateCancelConfig, lateCancelConfigRefusal, lateCancelRefusalFor } from '../utils/lateCancel.js';
 import {
@@ -29,7 +30,7 @@ function optionalStaffName(staff: any): string | undefined {
 }
 
 function staffDisplayName(staff: any): string {
-  return staff?.DisplayName || `${staff?.FirstName || ''} ${staff?.LastName || ''}`.trim();
+  return staffNameFrom(staff) || staff?.DisplayName || '';
 }
 
 interface ClassSummary {
@@ -207,9 +208,8 @@ export async function addClientToClassTool(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
 ): Promise<AddClientToClassResult> {
-  if (test !== undefined && typeof test !== 'boolean') {
-    return { success: false, message: `test ${JSON.stringify(test)} is not a boolean` };
-  }
+  const flagRefusal = nonBooleanFlagRefusal({ test, requirePayment, waitlist });
+  if (flagRefusal) return { success: false, message: flagRefusal };
 
   try {
     const response = await client.post<any>(
@@ -350,6 +350,9 @@ export async function removeClientFromClassTool(
   success: boolean;
   message: string;
 }> {
+  const flagRefusal = nonBooleanFlagRefusal({ lateCancel, sendEmail });
+  if (flagRefusal) return { success: false, message: flagRefusal };
+
   const refusal = lateCancel
     ? await lateCancelRefusal(clientId, classId, client, cache)
     : await normalCancelRefusal(clientId, classId, client, cache);

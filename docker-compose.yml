@@ -18,7 +18,7 @@ services:
       MCP_PORT: 3000
       MCP_HOST: 0.0.0.0
       MCP_SERVER_NAME: ${MCP_SERVER_NAME:-mindbody-mcp}
-      MCP_SERVER_VERSION: ${MCP_SERVER_VERSION:-2.0.0}
+      MCP_SERVER_VERSION: ${MCP_SERVER_VERSION:-}
       MCP_CORS_ORIGIN: ${MCP_CORS_ORIGIN:-*}
       # MCP_AUTH_TOKEN and the four MINDBODY_* credentials are deliberately
       # absent. Supplying them here (or via docker run -e / --env-file) stores
@@ -26,9 +26,6 @@ services:
 
       # Mindbody API Configuration (non-secret endpoint only)
       MINDBODY_API_URL: ${MINDBODY_API_URL:-https://api.mindbodyonline.com/public/v6}
-      
-      # Cache Configuration
-      CACHE_TTL_MINUTES: ${CACHE_TTL_MINUTES:-5}
       
       # SSL Configuration (for production)
       MCP_SSL_CERT: ${MCP_SSL_CERT:-}
@@ -74,7 +71,7 @@ services:
     environment:
       MCP_TRANSPORT: http
       MCP_SERVER_NAME: ${MCP_SERVER_NAME:-mindbody-mcp}
-      MCP_SERVER_VERSION: ${MCP_SERVER_VERSION:-2.0.0}
+      MCP_SERVER_VERSION: ${MCP_SERVER_VERSION:-}
       # The Host header the proxy forwards; without it the DNS-rebinding guard
       # rejects everything that is not loopback.
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:?set MCP_ALLOWED_HOSTS to the public hostname}
@@ -83,8 +80,6 @@ services:
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:?set CF_ACCESS_AUD}
 
       MINDBODY_API_URL: ${MINDBODY_API_URL:-https://api.mindbodyonline.com/public/v6}
-
-      CACHE_TTL_MINUTES: ${CACHE_TTL_MINUTES:-5}
 
     restart: unless-stopped
     healthcheck:

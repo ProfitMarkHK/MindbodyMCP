@@ -1,7 +1,9 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
+import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
 import { errorMessage } from '../utils/errors.js';
 import { classLateCancelContext, lateCancelConfig, lateCancelConfigRefusal, lateCancelRefusalFor, type LateCancelConfig } from '../utils/lateCancel.js';
+import { isSiteLocalDate, isSiteLocalDateTime, padToSeconds } from '../utils/siteLocalDateTime.js';
 import {
   getSiteTimeZone,
   siteDateString,
@@ -193,7 +195,8 @@ function heldSessionsResult(
     sessions: held.map((s) => ({ classId: s.classId, startDateTime: s.startDateTime, endDateTime: s.endDateTime })),
     message:
       `Client ${clientId} already holds ${held.length} of the requested session(s) in enrollment ${classScheduleId} ` +
-      `(visit ids ${held.map((s) => s.visitId).join(', ')}); nothing was booked. Cancel them with cancelEnrollmentVisits first to re-book.`,
+      `(visit ids ${held.map((s) => s.visitId).join(', ')}); nothing was booked. To re-book a future session, cancel it with cancelEnrollmentVisits first. ` +
+      'A session that has started or is signed in cannot be cancelled: leave it out by booking the others with enrollDateForward or enrollOpenDates, where the enrollment allows them.',
   };
 }
 
@@ -270,6 +273,12 @@ export async function addClientToEnrollmentTool(
   const shapeRefusal = enrollmentShapeRefusal(classScheduleId);
   if (shapeRefusal) return shapeRefusal;
 
+  const flagRefusal = nonBooleanFlagRefusal({ test, sendEmail, waitlist });
+  if (flagRefusal) return { success: false, classScheduleId, sessions: [], message: flagRefusal };
+
+  const dateRefusal = enrollmentDatesRefusal(enrollDateForward, enrollOpenDates);
+  if (dateRefusal) return { success: false, classScheduleId, sessions: [], message: dateRefusal };
+
   const heldRefusal = await existingSessionsRefusal(
     waitlist,
     client,
@@ -283,6 +292,7 @@ export async function addClientToEnrollmentTool(
 
   return addEnrollmentRequest(
     client,
+    cache,
     clientId,
     classScheduleId,
     enrollDateForward,
@@ -304,6 +314,18 @@ function enrollmentShapeRefusal(classScheduleId: number): AddClientToEnrollmentR
   };
 }
 
+function enrollmentDatesRefusal(enrollDateForward: unknown, enrollOpenDates: unknown): string | null {
+  const forward = enrollDateForward ?? undefined;
+  if (forward !== undefined && !isSiteLocalDate(forward) && !isSiteLocalDateTime(forward)) {
+    return `enrollDateForward ${JSON.stringify(forward)} must be site-local YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS] with no offset; nothing was booked`;
+  }
+  const open = enrollOpenDates ?? [];
+  if (!Array.isArray(open)) return 'enrollOpenDates must be an array of session date-times; nothing was booked';
+  const invalid = open.filter((date) => !isSiteLocalDateTime(date));
+  if (invalid.length === 0) return null;
+  return `enrollOpenDates ${invalid.map((date) => JSON.stringify(date)).join(', ')} must be site-local YYYY-MM-DDTHH:MM[:SS] with no offset; nothing was booked`;
+}
+
 async function existingSessionsRefusal(
   waitlist: boolean,
   client: IMindbodyClient,
@@ -319,6 +341,7 @@ async function existingSessionsRefusal(
 
 async function addEnrollmentRequest(
   client: IMindbodyClient,
+  cache: SimpleCache,
   clientId: string,
   classScheduleId: number,
   enrollDateForward: string | undefined,
@@ -339,6 +362,7 @@ async function addEnrollmentRequest(
       SendEmail: sendEmail,
       Test: test,
     });
+    if (!test) cache.clear();
     return enrollmentSuccess(clientId, classScheduleId, waitlist, test, response);
   } catch (error: unknown) {
     return {
@@ -377,9 +401,10 @@ async function sessionsAlreadyHeld(
   const mine = enrollments.find((entry) => entry.classScheduleId === classScheduleId);
   if (!mine) return [];
 
+  const openStarts = new Set((enrollOpenDates ?? []).map(padToSeconds));
   const wanted = (session: ClientEnrollmentSession): boolean => {
     if (enrollDateForward) return session.startDateTime >= enrollDateForward;
-    if (enrollOpenDates && enrollOpenDates.length > 0) return enrollOpenDates.includes(session.startDateTime);
+    if (openStarts.size > 0) return openStarts.has(padToSeconds(session.startDateTime));
     return true;
   };
   return mine.sessions.filter((session) => !session.lateCancelled && !session.isWaitlisted && wanted(session));
@@ -547,8 +572,11 @@ export interface CancelEnrollmentVisitsResult {
 
 function validateCancellationRequest(
   clientId: unknown,
-  visitIds: unknown
+  visitIds: unknown,
+  flags: { lateCancel?: unknown; sendEmail?: unknown }
 ): Array<{ visitId: number; reason: string }> {
+  const flagRefusal = nonBooleanFlagRefusal(flags);
+  if (flagRefusal) return [{ visitId: -1, reason: flagRefusal }];
   if (typeof clientId !== 'string' || clientId.trim() === '') {
     return [{ visitId: -1, reason: 'clientId must be a non-empty string' }];
   }
@@ -780,7 +808,7 @@ export async function cancelEnrollmentVisitsTool(
   client: IMindbodyClient = mindbodyClient,
   cache: SimpleCache = classCache
 ): Promise<CancelEnrollmentVisitsResult> {
-  const shapeErrors = validateCancellationRequest(clientId, visitIds);
+  const shapeErrors = validateCancellationRequest(clientId, visitIds, { lateCancel, sendEmail });
   if (shapeErrors.length > 0) {
     return { success: false, cancelled: [], rejected: shapeErrors, message: 'Request rejected; no visits were cancelled.' };
   }

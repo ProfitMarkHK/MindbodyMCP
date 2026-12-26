@@ -145,6 +145,12 @@ describe("MindbodyApiClient.request - a DELETE is a write: never replayed after 
     expect(state.hits).toBe(2);
   });
 
+  it("accepts the documented empty 200 for a contact log deletion", async () => {
+    const { state, url } = httpServer(() => new Response(null, { status: 200 }));
+    expect(await client(url).delete("/client/deletecontactlog")).toBeUndefined();
+    expect(state.hits).toBe(1);
+  });
+
   it("sends the query parameters: ClientId and ContactLogId", async () => {
     let seenUrl = "";
     const server = Bun.serve({

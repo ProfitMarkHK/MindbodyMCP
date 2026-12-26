@@ -6,7 +6,8 @@ import type { IMindbodyClient } from "../src/api/client.js";
 import { SimpleCache } from "../src/cache/index.js";
 import { cancelClientBookingTool, type CancelClientBookingRequest } from "../src/tools/cancelBooking.js";
 import { LATE_CANCEL_RULES_ENV, LATE_CANCEL_WINDOW_ENV } from "../src/utils/lateCancel.js";
-import { epochMsToSiteLocal } from "../src/utils/siteTime.js";
+import { SITE_ID_ENV, SITE_TIMEZONE_ENV, epochMsToSiteLocal } from "../src/utils/siteTime.js";
+import { clearEnvForEachTest } from "./support/without-env.js";
 import { SpecValidatingClient } from "./spec-validating-client.js";
 
 const spec = JSON.parse(readFileSync(resolve(__dirname, "../docs/openapi.json"), "utf-8"));
@@ -123,14 +124,9 @@ function appointment(client: StubClient, hoursOut: number, appointmentId = 8001,
 const run = (client: StubClient, req: Omit<CancelClientBookingRequest, "clientId">) =>
   cancelClientBookingTool({ clientId: CLIENT, ...req }, client, client.cache);
 
-let savedWindow: string | undefined;
+clearEnvForEachTest([SITE_ID_ENV, SITE_TIMEZONE_ENV, LATE_CANCEL_RULES_ENV, LATE_CANCEL_WINDOW_ENV]);
 beforeEach(() => {
-  savedWindow = process.env[LATE_CANCEL_WINDOW_ENV];
   process.env[LATE_CANCEL_WINDOW_ENV] = "24";
-});
-afterEach(() => {
-  if (savedWindow === undefined) delete process.env[LATE_CANCEL_WINDOW_ENV];
-  else process.env[LATE_CANCEL_WINDOW_ENV] = savedWindow;
 });
 
 describe("cancelClientBookingTool: decision and routing", () => {
@@ -231,6 +227,30 @@ describe("cancelClientBookingTool: decision and routing", () => {
     expect(client.posts[0].body.LateCancel).toBe(false);
     expect(result).toMatchObject({ success: true, mode: "normal", decision: { windowHours: undefined } });
     expect(result.decision!.reason).toContain(LATE_CANCEL_WINDOW_ENV);
+  });
+});
+
+describe("cancelClientBookingTool: invalid default window", () => {
+  for (const value of ["24h", "0", "-5", "Infinity"]) {
+    it(`B148: refuses an omitted lateCancel before any read when the window is ${JSON.stringify(value)}`, async () => {
+      process.env[LATE_CANCEL_WINDOW_ENV] = value;
+      const client = new StubClient();
+      dropIn(client, 1);
+      const result = await run(client, { classId: 201 });
+      expect(client.posts).toEqual([]);
+      expect(client.gets).toEqual([]);
+      expect(result).toMatchObject({ success: false, outcome: "refused" });
+      expect(result.message).toContain(`${LATE_CANCEL_WINDOW_ENV} is invalid: ${JSON.stringify(value)}`);
+    });
+  }
+
+  it("B148: still cancels normally when lateCancel is false", async () => {
+    process.env[LATE_CANCEL_WINDOW_ENV] = "24h";
+    const client = new StubClient();
+    dropIn(client, 1);
+    const result = await run(client, { classId: 201, lateCancel: false });
+    expect(result).toMatchObject({ success: true, mode: "normal" });
+    expect(client.posts[0].body.LateCancel).toBe(false);
   });
 });
 
@@ -360,6 +380,21 @@ describe("cancelClientBookingTool: failed POST", () => {
     const result = await run(client, { classId: 201 });
     expect(client.posts).toHaveLength(1);
     expect(result).toMatchObject({ success: true, outcome: "cancelled", reconcile: { booking: null } });
+  });
+
+  it("B161: clears the class cache after a failed POST unless the re-read still shows the booking", async () => {
+    const cachedAfter = async (outcome: string, arrange: (client: StubClient) => void) => {
+      const client = new StubClient();
+      dropIn(client, 3);
+      client.cache.set("classes-read-earlier", 1);
+      client.postFailure = timeout();
+      arrange(client);
+      expect((await run(client, { classId: 201 })).outcome).toBe(outcome);
+      return client.cache.get("classes-read-earlier");
+    };
+    expect(await cachedAfter("cancelled", (client) => { client.onPost = () => { client.visits = []; }; })).toBeNull();
+    expect(await cachedAfter("unknown", (client) => { client.scheduleFailsAfter = 2; })).toBeNull();
+    expect(await cachedAfter("still-booked", () => {})).toBe(1);
   });
 
   it("reports cancelled when the re-read shows the appointment as LateCancelled", async () => {
@@ -602,8 +637,10 @@ describe("cancelClientBookingTool: per-service late-cancel rules (issue #21)", (
     const result = await run(client, { classId: 201 });
     expect(client.posts).toEqual([]);
     expect(result).toMatchObject({ success: false, outcome: "refused" });
-    expect(result.message).toContain("serviceId is not known");
-    expect(result.message).toContain("pass lateCancel explicitly");
+    const onlyInstruction = `late cancel refused: cannot tell whether ${LATE_CANCEL_RULES_ENV}[0] (serviceId 10) applies, because the booking's serviceId is not known; pass lateCancel: false to cancel normally. Nothing was cancelled.`;
+    expect(result.message, "B130: the whole message, so no second instruction or doubt can follow it").toBe(onlyInstruction);
+    expect(await run(client, { classId: 201, lateCancel: true })).toMatchObject({ success: false, outcome: "refused", message: onlyInstruction });
+    expect(await run(client, { classId: 201, lateCancel: false })).toMatchObject({ success: true, mode: "normal" });
   });
 
   it("cancels normally when no rule matches, no default is set and lateCancel is omitted", async () => {

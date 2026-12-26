@@ -439,17 +439,19 @@ export const STUB_FIXTURES = {
     ],
   },
   bookableItem: {
-    ScheduledItemId: 3001,
-    StaffId: 42,
+    Id: 3001,
     Staff: { Id: 42, Name: 'Ada Lovelace' },
-    SessionTypeId: 9,
-    SessionType: { Name: 'Personal Training' },
-    LocationId: 1,
-    Location: { Name: 'E2E Main Studio' },
+    SessionType: { Id: 9, Name: 'Personal Training' },
+    Programs: [],
     StartDateTime: '2026-03-08T09:00:00',
     EndDateTime: '2026-03-08T10:00:00',
-    IsAvailable: true,
-    IsSingleSessionBookable: true,
+    BookableEndDateTime: '2026-03-08T09:55:00',
+    Location: { Id: 1, Name: 'E2E Main Studio' },
+    PrepTime: 0,
+    FinishTime: 0,
+    IsMasked: false,
+    ShowPublic: true,
+    ResourceAvailabilities: [],
   },
 
   staff: [
@@ -958,6 +960,8 @@ export class MindbodyStub {
       this.tokenResponder(this.tokenLog.length)
     );
 
+    this.route('GET', '/site/activationcode', () => ({ status: 200, body: { ActivationCode: 'stub-code' } }));
+
     this.route('GET', '/client/clients', (request) => {
       const search = request.query.SearchText?.toLowerCase() ?? '';
       const prospectsOnly = request.query.IsProspect === 'true';
@@ -1290,9 +1294,11 @@ export class MindbodyStub {
       const cartItems: Array<Record<string, unknown>> = [];
       for (const item of items) {
         const id = item.Item?.Metadata?.Id;
-        const base =
-          STUB_FIXTURES.shoppingCart.ShoppingCart.CartItems.find((entry) => entry.Id === id) ??
-          STUB_FIXTURES.shoppingCart.ShoppingCart.CartItems[0];
+        const sold = STUB_FIXTURES.shoppingCart.ShoppingCart.CartItems.find((entry) => entry.Item.Id === id);
+        if (id !== undefined && !sold) {
+          return { status: 400, body: { Error: { Code: 'InvalidParameter', Message: `Item ${id} not found` } } };
+        }
+        const base = sold ?? STUB_FIXTURES.shoppingCart.ShoppingCart.CartItems[0];
         const cartItem: Record<string, unknown> = { ...base, Quantity: item.Quantity ?? base.Quantity };
         if (Array.isArray(item.AppointmentIds)) {
           const appointments: Array<Record<string, unknown>> = [];

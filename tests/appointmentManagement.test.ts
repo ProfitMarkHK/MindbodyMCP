@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import type { AxiosRequestConfig } from "axios";
@@ -30,6 +30,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const CLIENT = "C-100";
 const SANDBOX_SITE_ZONE = "America/Los_Angeles";
+const FROZEN_NOW = new Date("2026-06-15T19:00:00Z");
+
+beforeEach(() => {
+  setSystemTime(FROZEN_NOW);
+});
+afterEach(() => {
+  setSystemTime();
+});
 
 function siteLocal(offsetMs: number, timeZone: string = SANDBOX_SITE_ZONE): string {
   return epochMsToSiteLocal(Date.now() + offsetMs, timeZone);
@@ -401,7 +409,7 @@ describe("cancelAppointmentsTool — per-program late-cancel rules (issue #21)",
     const client = new RecordingClient([row(1, { StartDateTime: siteLocal(10 * HOUR_MS), ProgramId: 3, ClientServiceId: 10 })]);
     const result = await cancelAppointmentsTool(CLIENT, [1], true, false, undefined, client, client.cache);
     expect(result.success).toBe(false);
-    expect(result.rejected[0].reason).toContain("serviceId is not known");
+    expect(result.rejected[0].reason).toBe(`late cancel refused: cannot tell whether ${LATE_CANCEL_RULES_ENV}[0] (serviceId 10) applies, because the booking's serviceId is not known; pass lateCancel: false to cancel normally`);
     expect(client.posts).toEqual([]);
   });
 
@@ -1069,6 +1077,16 @@ describe("updateAppointmentTool — test (dry run, issue #30)", () => {
     expect(result.success).toBe(false);
     expect(result.rejected[0].reason).toContain("cannot be combined with a reschedule");
     expect(client.callCount).toBe(0);
+  });
+
+  it("B153: refuses a dry run with sendEmail or applyPayment, with no call at all", async () => {
+    for (const [sendEmail, applyPayment, flag] of [[true, false, "sendEmail"], [false, true, "applyPayment"]] as const) {
+      const client = new RecordingClient([row(1)], echoed);
+      const result = await updateAppointmentTool(CLIENT, 1, undefined, undefined, undefined, undefined, "note", undefined, sendEmail, applyPayment, undefined, undefined, true, client, client.cache);
+      expect(result.success).toBe(false);
+      expect(result.rejected[0].reason).toContain(`test cannot be combined with ${flag}`);
+      expect(client.callCount).toBe(0);
+    }
   });
 
   it("returns a Mindbody refusal of a dry run as success: false, not a dry-run success", async () => {
@@ -1758,7 +1776,7 @@ describe("getScheduleItemsTool — emits the spec's three lists (C-4, C-5)", () 
           description: "Lunch",
         },
       ],
-      totalItems: 1,
+      totalItems: 3,
     });
     expect("scheduleItems" in result, "the one flattened row type is gone").toBe(false);
     const [appointment] = result.appointments;
@@ -1804,7 +1822,7 @@ describe("getScheduleItemsTool — emits the spec's three lists (C-4, C-5)", () 
     expect(result.appointments).toHaveLength(1);
     expect(result.availabilities).toHaveLength(1);
     expect(result.unavailabilities).toHaveLength(1);
-    expect(result.totalItems).toBe(2);
+    expect(result.totalItems, "B125: three items, not two staff members").toBe(3);
   });
 
   it("leaves the names undefined when the catalogues do not contain the ids, and still reports the ids", async () => {

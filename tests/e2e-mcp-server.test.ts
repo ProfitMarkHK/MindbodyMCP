@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 import {
   CANCELLATION_FIXTURES,
   CONTACT_LOG_FIXTURES,
@@ -127,19 +128,22 @@ let transport: StdioClientTransport;
 let client: Client;
 let serverStderr: string[] = [];
 let e2eTestCount = 0;
-let e2eFailureCount = 0;
+let e2ePassCount = 0;
+let runningTestName: string | undefined;
+
+afterEach(() => {
+  runningTestName = undefined;
+});
 
 function itE2E(name: string, fn: () => unknown, timeout?: number) {
   e2eTestCount += 1;
   return it(
     name,
     async () => {
-      try {
-        await fn();
-      } catch (error) {
-        e2eFailureCount += 1;
-        throw error;
-      }
+      runningTestName = name;
+      await fn();
+      const finishedBeforeItsTimeout = runningTestName === name;
+      if (finishedBeforeItsTimeout) e2ePassCount += 1;
     },
     timeout
   );
@@ -169,7 +173,7 @@ function signalUnlessAlreadyGone(pid: number): boolean {
   }
 }
 
-async function shutdownConnection(closingClient: Client, closingTransport: StdioClientTransport) {
+async function shutdownConnection(closingClient: Pick<Client, 'close'>, closingTransport: StdioClientTransport) {
   const pid = closingTransport.pid;
   if (pid) {
     signalUnlessAlreadyGone(pid);
@@ -240,7 +244,7 @@ afterAll(async () => {
     if (scratchDir) {
       rmSync(scratchDir, { recursive: true, force: true });
     }
-    console.log(`${GATE2_SENTINEL_READ_BY_CHECK_GATES_SH} tests=${e2eTestCount} failures=${e2eFailureCount}`);
+    console.log(`${GATE2_SENTINEL_READ_BY_CHECK_GATES_SH} tests=${e2eTestCount} failures=${e2eTestCount - e2ePassCount}`);
   }
 });
 
@@ -293,13 +297,15 @@ describe('hermeticity', () => {
 });
 
 describe('handshake', () => {
-  itE2E('reports its identity after initialize', () => {
-    expect(client.getServerVersion()).toEqual({ name: 'mindbody-mcp', version: '2.0.0' });
+  itE2E('B116: reports its name and the published package version after initialize', () => {
+    const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { version: string };
+    expect(version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(client.getServerVersion()).toEqual({ name: 'mindbody-mcp', version });
   });
 
   itE2E('negotiates an explicitly requested protocol version', async () => {
-    const negotiated = '2024-11-05';
-    const other = new Client({ name: 'e2e-version-probe', version: '0.0.0' });
+    const requested = '2024-11-05';
+    expect(requested).not.toBe(LATEST_PROTOCOL_VERSION);
     const otherTransport = new StdioClientTransport({
       command: BUN_BINARY,
       args: ['run', SERVER_ENTRY],
@@ -307,19 +313,32 @@ describe('handshake', () => {
       env: childEnv,
       stderr: 'pipe',
     });
+    const firstReply = new Promise((resolveReply) => {
+      otherTransport.onmessage = resolveReply;
+    });
     try {
-      await other.connect(otherTransport, { protocolVersion: negotiated });
-      expect(other.getServerVersion()?.name).toBe('mindbody-mcp');
-      expect(other.getServerCapabilities()).toMatchObject({ tools: {} });
+      await otherTransport.start();
+      await otherTransport.send({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: requested, capabilities: {}, clientInfo: { name: 'e2e-version-probe', version: '0.0.0' } },
+      });
+      expect(await firstReply).toMatchObject({
+        id: 1,
+        result: { protocolVersion: requested, serverInfo: { name: 'mindbody-mcp' }, capabilities: { tools: {} } },
+      });
     } finally {
-      await shutdownConnection(other, otherTransport);
+      await shutdownConnection(otherTransport, otherTransport);
     }
   });
 
   itE2E('announces tool capability and writes diagnostics to stderr, not stdout', () => {
     expect(client.getServerCapabilities()).toHaveProperty('tools');
     expect(client.getServerCapabilities()?.tools).toBeDefined();
-    expect(serverStderr.join('')).toContain('Mindbody MCP Server v2.0 started (STDIO)');
+    const { version } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf8')) as { version: string };
+    expect(serverStderr.join('')).toContain(`Starting Mindbody MCP Server v${version}\n`);
+    expect(serverStderr.join('')).toContain(`Mindbody MCP Server v${version} started (STDIO)`);
   });
 });
 
@@ -331,14 +350,38 @@ describe('tools/list', () => {
     expect(tools.map((tool) => tool.name).sort()).toEqual([...EXPECTED_TOOL_NAMES].sort());
   });
 
-  itE2E('exposes a boolean test argument on every dry-run-capable write tool', async () => {
+  itE2E('exposes a boolean test argument on every dry-run-capable write tool, and on no other tool', async () => {
     const { tools } = await client.listTools();
-    for (const name of ['addClientToClass', 'addAppointment', 'cancelAppointments', 'addContactLog']) {
-      const tool = tools.find((entry) => entry.name === name);
-      expect(tool, `${name} must be registered`).toBeDefined();
-      const properties = (tool!.inputSchema as { properties?: Record<string, { type?: unknown }> }).properties ?? {};
-      expect(properties.test?.type, `${name} must expose test as a boolean`).toBe('boolean');
-    }
+    const testArgumentTypes = tools.flatMap((tool) => {
+      const properties = (tool.inputSchema as { properties?: Record<string, { type?: unknown }> }).properties ?? {};
+      return properties.test ? [[tool.name, properties.test.type]] : [];
+    });
+    expect(Object.fromEntries(testArgumentTypes)).toEqual({
+      addAppointment: 'boolean',
+      addClientToClass: 'boolean',
+      addClientToEnrollment: 'boolean',
+      addContactLog: 'boolean',
+      cancelAppointments: 'boolean',
+      checkoutShoppingCart: 'boolean',
+      updateAppointment: 'boolean',
+    });
+  });
+
+  itE2E('B107: updateAppointment names the statuses that refuse applyPayment, not the clock', async () => {
+    const { tools } = await client.listTools();
+    const tool = tools.find((entry) => entry.name === 'updateAppointment');
+    const properties = tool!.inputSchema.properties as Record<string, { description: string }>;
+    expect(properties.applyPayment.description).toContain('Completed or NoShow');
+    expect(properties.applyPayment.description).not.toContain('already taken place');
+  });
+
+  itE2E('B110: getEnrollments does not send callers to a getClasses filter that does not exist', async () => {
+    const { tools } = await client.listTools();
+    const getClasses = tools.find((entry) => entry.name === 'getClasses');
+    expect(Object.keys(getClasses!.inputSchema.properties ?? {})).not.toContain('classScheduleIds');
+    const getEnrollments = tools.find((entry) => entry.name === 'getEnrollments');
+    expect(getEnrollments!.description).not.toContain('getClasses with classScheduleIds');
+    expect(getEnrollments!.description).toContain('getClasses has no enrollment filter');
   });
 
   itE2E('tells callers that sale times are site-local, not UTC (#132)', async () => {
@@ -1389,6 +1432,100 @@ describe('domain — orders (read and write)', () => {
   });
 });
 
+describe('checkoutShoppingCart reconciling an appointment beside another item', () => {
+  const checkoutWithSecondItem = (id: number) => {
+    stub.resetLog();
+    return client.callTool({
+      name: 'checkoutShoppingCart',
+      arguments: {
+        clientId: CANCELLATION_FIXTURES.clientId,
+        items: [
+          { item: { type: 'Service', metadata: { id: 501 } }, quantity: 1, appointmentIds: [CANCELLATION_FIXTURES.futureBookedA] },
+          { item: { type: 'Product', metadata: { id } }, quantity: 2 },
+        ],
+        payments: [{ type: 'Cash', metadata: { amount: 340 } }],
+        sendEmail: false,
+      },
+    });
+  };
+
+  itE2E('returns the line for each item sold', async () => {
+    const payload = resultJson(await checkoutWithSecondItem(701));
+    expect(payload.shoppingCart.items).toMatchObject([
+      { id: 'ci-1', name: '10 Class Pack', quantity: 1, total: 220 },
+      { id: 'ci-2', name: 'Cork Yoga Mat', quantity: 2, total: 120 },
+    ]);
+  });
+
+  itE2E('fails when an item is not in the catalogue', async () => {
+    const payload = resultJson(await checkoutWithSecondItem(99999));
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain('Item 99999 not found');
+  });
+});
+
+describe('checkoutShoppingCart schema', () => {
+  itE2E('says that sendEmail defaults to true', async () => {
+    const { tools } = await client.listTools();
+    const checkout = tools.find((tool) => tool.name === 'checkoutShoppingCart');
+    const properties = checkout?.inputSchema.properties as Record<string, { description?: string }>;
+    expect(properties.sendEmail.description).toContain('default true');
+  });
+});
+
+describe('write tools refuse a non-boolean safety flag before any request', () => {
+  const checkout = {
+    clientId: STUB_FIXTURES.clientId,
+    items: [{ item: { type: 'Service', metadata: { id: 501 } }, quantity: 1 }],
+    payments: [{ type: 'Cash', metadata: { amount: 260 } }],
+  };
+  const booking = {
+    clientId: STUB_FIXTURES.clientId,
+    staffId: 42,
+    locationId: 1,
+    sessionTypeId: 9,
+    startDateTime: '2099-01-01T10:00:00',
+  };
+  const flagsByTool: Array<{ name: string; args: Record<string, unknown>; flags: string[] }> = [
+    { name: 'checkoutShoppingCart', args: checkout, flags: ['test', 'sendEmail', 'inStore'] },
+    { name: 'purchaseContract', args: { clientId: STUB_FIXTURES.clientId, contractId: 5, startDate: '2099-01-01' }, flags: ['useAccountCredit'] },
+    { name: 'addClientToClass', args: { clientId: STUB_FIXTURES.clientId, classId: 1 }, flags: ['test', 'requirePayment', 'waitlist'] },
+    { name: 'removeClientFromClass', args: { clientId: STUB_FIXTURES.clientId, classId: 1 }, flags: ['lateCancel', 'sendEmail'] },
+    { name: 'addClient', args: { firstName: 'Ada', lastName: 'Flag' }, flags: ['sendAccountEmails'] },
+    { name: 'addAppointment', args: booking, flags: ['test', 'sendEmail', 'applyPayment', 'staffRequested'] },
+    { name: 'updateAppointment', args: { clientId: STUB_FIXTURES.clientId, appointmentId: 1, notes: 'x' }, flags: ['test', 'sendEmail', 'applyPayment'] },
+    { name: 'cancelAppointments', args: { clientId: STUB_FIXTURES.clientId, appointmentIds: [1] }, flags: ['test', 'lateCancel', 'sendEmail'] },
+    { name: 'cancelClientBooking', args: { clientId: STUB_FIXTURES.clientId, appointmentId: 1 }, flags: ['lateCancel', 'sendEmail'] },
+    { name: 'addClientToEnrollment', args: { clientId: STUB_FIXTURES.clientId, classScheduleId: 1 }, flags: ['test', 'sendEmail', 'waitlist'] },
+    { name: 'cancelEnrollmentVisits', args: { clientId: STUB_FIXTURES.clientId, visitIds: [1] }, flags: ['lateCancel', 'sendEmail'] },
+  ];
+
+  const expectRefusedWithoutRequest = async (name: string, args: Record<string, unknown>, flag: string, bad: unknown) => {
+    stub.resetLog();
+    const result = await client.callTool({ name, arguments: args });
+    expect(resultJson(result).success).toBe(false);
+    expect(JSON.stringify(resultJson(result))).toContain(JSON.stringify(`${flag} ${JSON.stringify(bad)} is not a boolean`).slice(1, -1));
+    expect(stub.requests).toHaveLength(0);
+  };
+
+  for (const { name, args, flags } of flagsByTool) {
+    for (const flag of flags) {
+      itE2E(`${name} refuses a non-boolean ${flag}`, async () => {
+        for (const bad of ['true', 'false', 1, 0, null]) {
+          await expectRefusedWithoutRequest(name, { ...args, [flag]: bad }, flag, bad);
+        }
+      });
+    }
+  }
+
+  itE2E('updateClient refuses a non-boolean updates.sendAccountEmails', async () => {
+    for (const bad of ['true', 'false', 1, 0, null]) {
+      const args = { clientId: STUB_FIXTURES.clientId, updates: { firstName: 'Ada', sendAccountEmails: bad } };
+      await expectRefusedWithoutRequest('updateClient', args, 'sendAccountEmails', bad);
+    }
+  });
+});
+
 describe('domain — checkout with a custom payment method', () => {
   itE2E('getCustomPaymentMethods lists every method with its id', async () => {
     stub.resetLog();
@@ -1530,7 +1667,7 @@ describe('domain — appointments (read and write)', () => {
     expect(request.query.EndDate).toBe(addDays(start, 7));
   });
 
-  itE2E('getBookableItems returns the bookable slot for the session type', async () => {
+  itE2E('B126: getBookableItems returns the availability window with its last permitted start', async () => {
     stub.resetLog();
 
     const result = await client.callTool({
@@ -1556,8 +1693,7 @@ describe('domain — appointments (read and write)', () => {
       locationName: 'E2E Main Studio',
       startDateTime: '2026-03-08T09:00:00',
       endDateTime: '2026-03-08T10:00:00',
-      isAvailable: true,
-      isSingleSessionBookable: true,
+      bookableEndDateTime: '2026-03-08T09:55:00',
     });
 
     const [request] = stub.requestsTo('/public/v6/appointment/bookableitems', 'GET');
@@ -2303,8 +2439,9 @@ describe('domain — enrollments', () => {
     const [request] = stub.requestsTo('/public/v6/enrollment/enrollments', 'GET');
     expect(request.queryAll['ProgramIds[]']).toEqual(['10']);
     expect(request.query).toMatchObject({ StartDate: '2026-10-01', EndDate: '2027-03-31', Limit: '200', Offset: '0' });
-    expect(request.query).not.toHaveProperty('SemesterIds[]');
-    expect(request.query).not.toHaveProperty('CourseIds[]');
+    const sentNames = Object.keys(request.query);
+    expect(sentNames).toContain('ProgramIds[]');
+    expect(sentNames.filter((name) => /^(?:SemesterIds|CourseIds)/i.test(name))).toEqual([]);
   });
 
   itE2E('getEnrollments defaults to today through 365 days in the site zone', async () => {
@@ -2674,6 +2811,23 @@ describe('tools/call — error handling', () => {
     expect(tools, 'the connection survives an unknown tool').toHaveLength(EXPECTED_TOOL_NAMES.length);
   });
 
+  itE2E('B114: names every object also inherits are unknown tools, not empty successes', async () => {
+    for (const name of ['toString', 'constructor', 'hasOwnProperty', '__proto__']) {
+      const result = await client.callTool({ name, arguments: {} });
+      expect(result.isError, name).toBe(true);
+      expect(resultText(result)).toBe(`Unknown tool: ${name}`);
+    }
+  });
+
+  itE2E('B112: answers a tool call that omits arguments exactly as one that sends an empty object', async () => {
+    const omitted = await client.callTool({ name: 'getClients' });
+    const empty = await client.callTool({ name: 'getClients', arguments: {} });
+    expect(resultText(omitted)).not.toContain('undefined');
+    expect(omitted.isError).toBeFalsy();
+    expect(resultJson(omitted).totalClients).toBeGreaterThan(0);
+    expect(resultJson(omitted)).toEqual(resultJson(empty));
+  });
+
   itE2E('returns a clean error result when a required argument is missing', async () => {
     const result = await client.callTool({
       name: 'getClientVisits',
@@ -3001,13 +3155,13 @@ describe('process health', () => {
   });
 
   itE2E('made every outbound request to the loopback stub, and no others', () => {
-    expect(stub.requests.length).toBeGreaterThan(0);
-    for (const request of stub.requests) {
+    expect(stub.sessionRequests.length).toBeGreaterThan(stub.requests.length);
+    for (const request of stub.sessionRequests) {
       expect(request.host).toBe(`127.0.0.1:${stub.port}`);
     }
 
     const implemented = new Set(stub.implementedPaths);
-    expect(stub.requests.filter((request) => !implemented.has(request.path))).toEqual([]);
+    expect(stub.sessionRequests.filter((request) => !implemented.has(request.path))).toEqual([]);
   });
 });
 

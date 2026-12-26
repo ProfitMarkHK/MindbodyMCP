@@ -185,7 +185,8 @@ the v6 record names its author, clients never see them, and the API can delete t
 Guards, all before the write: on a production site the client's first or last name must contain
 the word "test" (the sandbox holds only fixtures, so any client there will do); an
 OAuth token's `SubscriberId` claim must equal the `SiteId` the note is written to; the `SiteId`
-header must be sent. The note text starts `MCP OAuth attribution probe`, so one left behind by a
+header must be sent. The delete is sent once even when the read-back request fails, and a delete that
+cannot be confirmed is reported as `DELETE NOT CONFIRMED`. The note text starts `MCP OAuth attribution probe`, so one left behind by a
 failed delete can be found and removed in the web app. Output prints the author fields only, never
 the note's text or the client's name.
 
@@ -229,6 +230,14 @@ complete and unassigned, read back by ID and deleted (HTTP 200; a re-read no lon
 | Source user, `/usertoken/issue` (the owner login) | `Id` 0, no `CreatedBy` | staff 2, the owner |
 | Test staff login, OAuth (`MindbodyAccountStaff`) | `Id` 0, no `CreatedBy` | staff 100000018, the test login |
 
+On 2026-12-26, the MCP server on sandbox `-99` used the shared source login for #188.
+`/usertoken/issue` returned `User.Id` 100000348. A dry run returned no log ID.
+The first deletion took effect but the client rejected the empty response. A fresh read confirmed
+the log was gone. After accepting the documented empty HTTP 200 for this endpoint, a new
+`addContactLog` followed by `getClientContactLogs` returned the unique test text and
+`CreatedBy.Id` 100000348. `deleteContactLog` reported success and a final read confirmed
+the log was gone. This verifies shared credentials through MCP. Staff OAuth was unavailable.
+
 The dry run never fills `CreatedBy`, so the test needs a real add. The add response gives the
 creator's staff ID with empty names; the read-back gives the names. **Mindbody credits a write made
 with a staff OAuth token to the signed-in staff member**, which is the condition the beta deployment model names for
@@ -244,6 +253,9 @@ list, and on prod also needs `--confirm-prod`. The launcher resolves `MINDBODY_*
 ([`docs/SECRETS.md`](SECRETS.md)). Unlike `op run`, the launcher does not mask
 secret values in output, so the probe's own redaction is the only guard.
 
+- With no mode flag the probe listens for the callback on plain HTTP. A Web client cannot use that with
+  its defaults: the portal refuses an HTTP redirect URI, and a browser never sends a `fragment`
+  response to a server, so the probe refuses that mode. Use `--url`, then `--code`.
 - `--url` saves the PKCE verifier and state to a mode-0600 temp file; `--code` reuses it and deletes
   it after the exchange. The sign-in code is single use (RFC 6749 §4.1.2); the access token is not:
   it lasts `expires_in` (3600 s) and serves any number of calls.
@@ -525,6 +537,8 @@ The probe prints a `Qn` line for each answer.
    `MB_OAUTH_CLIENT_AUTH=basic` and start again at step 3.
    If the `Q3` line ends "the reuse revoked the newer token too", nothing usable was kept for Q5:
    sign in again (step 3) and run `bun run oauth:probe --code <code> --keep-token --no-reuse`.
+   If a `Q3` line says "no verdict", the server answered with something other than `invalid_grant`,
+   such as a 429 or 5xx. The newer refresh token is still kept, and Q3 stays unanswered.
 5. **Q7.** Within the hour the kept access token lasts, with any sandbox client:
 
    ```bash

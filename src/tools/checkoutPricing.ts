@@ -129,7 +129,7 @@ export async function setSessionTypeServiceTool(
 
   const next = withSessionTypeService(base, key, tier, serviceId);
 
-  const { mapVersion } = await savePricingMap(siteId, next, expected, [
+  const saved = await savePricingMap(siteId, next, expected, [
     { kind: 'sessionType', key, tier, old: oldServiceId, new: serviceId },
   ]);
   return {
@@ -139,7 +139,7 @@ export async function setSessionTypeServiceTool(
     old: oldServiceId,
     new: serviceId,
     serviceName,
-    mapVersion,
+    ...saved,
   };
 }
 
@@ -167,6 +167,17 @@ export async function resolveCheckoutServiceTool(
   const live = services.find((s) => s.id === serviceId);
   if (!live) {
     return { status: 'service_not_in_catalogue', staffId, sessionTypeId, tier, serviceId, reason: 'mapped service is no longer offered for this session type' };
+  }
+  if (!singleVisit([live]).length) {
+    return {
+      status: 'service_not_single_visit',
+      staffId,
+      sessionTypeId,
+      tier,
+      serviceId,
+      count: live.count,
+      reason: `mapped service is a pack (count ${live.count}); map a single-visit option instead`,
+    };
   }
   return {
     status: 'resolved' as const,

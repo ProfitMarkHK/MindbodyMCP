@@ -1,5 +1,6 @@
 import { DEFAULT_PAGE_SIZE, LONG_READ_PAGES_AHEAD, fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
+import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
 import { errorMessage } from '../utils/errors.js';
 import { locationNames, sessionTypeNames } from './lookups.js';
 import { appointmentRefusal, type AppointmentAction } from './appointmentStatus.js';
@@ -22,10 +23,6 @@ function appointmentStaffName(staff: any): string | undefined {
   const last = typeof staff?.LastName === 'string' ? staff.LastName.trim() : '';
   const joined = joinedName(first, last);
   return joined === '' ? undefined : joined;
-}
-
-function isPresentButNotBoolean(value: unknown): boolean {
-  return value !== undefined && typeof value !== 'boolean';
 }
 
 async function namesIfAnyRowHasId(
@@ -147,8 +144,11 @@ export async function getStaffAppointmentCountsTool(
   };
 }
 
-function appointmentTestRefusal(test: unknown, sendEmail?: boolean, applyPayment?: boolean): string | null {
-  if (isPresentButNotBoolean(test)) return `test ${JSON.stringify(test)} is not a boolean`;
+function appointmentFlagRefusal(test?: boolean, sendEmail?: boolean, applyPayment?: boolean): string | null {
+  return nonBooleanFlagRefusal({ test, sendEmail, applyPayment }) ?? dryRunOptionRefusal(test, sendEmail, applyPayment);
+}
+
+function dryRunOptionRefusal(test?: boolean, sendEmail?: boolean, applyPayment?: boolean): string | null {
   if (test === true && sendEmail === true) return 'test cannot be combined with sendEmail: a dry run must not email a client';
   if (test === true && applyPayment === true) return 'test cannot be combined with applyPayment: a dry run must not apply a payment';
   return null;
@@ -205,8 +205,8 @@ export async function addAppointmentTool(
   };
   message: string;
 }> {
-  const testRefusal = appointmentTestRefusal(test, sendEmail, applyPayment);
-  if (testRefusal) return { success: false, message: testRefusal };
+  const flagRefusal = nonBooleanFlagRefusal({ staffRequested }) ?? appointmentFlagRefusal(test, sendEmail, applyPayment);
+  if (flagRefusal) return { success: false, message: flagRefusal };
 
   try {
     const response = await client.post<any>('/appointment/addappointment', {
@@ -421,17 +421,21 @@ function updateOptionRefusal(
   applyPayment: boolean | undefined,
   reschedule: boolean,
   sessionTypeId?: number,
-  test?: boolean
+  test?: boolean,
+  sendEmail?: boolean
 ): UpdateAppointmentResult | null {
+  const flagRefusal = nonBooleanFlagRefusal({ test, sendEmail, applyPayment });
+  if (flagRefusal) return updateRefusal(-1, flagRefusal);
   if (applyPayment === true && reschedule) {
     return updateRefusal(
       -1,
       'applyPayment cannot be combined with a reschedule; move the appointment first, then apply the payment in a second call'
     );
   }
+  const dryRunRefusal = dryRunOptionRefusal(test, sendEmail, applyPayment);
+  if (dryRunRefusal) return updateRefusal(-1, dryRunRefusal);
   const sessionRefusal = sessionTypeIdRefusal(sessionTypeId);
   if (sessionRefusal) return sessionRefusal;
-  if (isPresentButNotBoolean(test)) return updateRefusal(-1, `test ${JSON.stringify(test)} is not a boolean`);
   return null;
 }
 
@@ -492,7 +496,7 @@ export async function updateAppointmentTool(
   if (executeRefusal) return executeRefusal;
 
   const reschedule = startDateTime !== undefined || endDateTime !== undefined;
-  const optionRefusal = updateOptionRefusal(applyPayment, reschedule, sessionTypeId, test);
+  const optionRefusal = updateOptionRefusal(applyPayment, reschedule, sessionTypeId, test, sendEmail);
   if (optionRefusal) return optionRefusal;
 
   const intent: UpdateIntent = {
@@ -625,7 +629,8 @@ function lateCancelSetup(lateCancel?: boolean): { refusal?: string; config?: Lat
 }
 
 function cancellationOptionRefusal(test?: boolean, lateCancel?: boolean, sendEmail?: boolean): string | null {
-  if (isPresentButNotBoolean(test)) return `test ${JSON.stringify(test)} is not a boolean`;
+  const flagRefusal = nonBooleanFlagRefusal({ test, lateCancel, sendEmail });
+  if (flagRefusal) return flagRefusal;
   if (test === true && lateCancel === true) return 'test cannot be combined with lateCancel: a dry run must not forfeit a service';
   if (test === true && sendEmail === true) return 'test cannot be combined with sendEmail: a dry run must not email a client';
   return null;
@@ -831,8 +836,7 @@ function bookableItem(item: any): {
   locationName: string;
   startDateTime: string;
   endDateTime: string;
-  isAvailable: boolean;
-  isSingleSessionBookable?: boolean;
+  bookableEndDateTime?: string;
 } {
   return {
     scheduledItemId: item.ScheduledItemId ?? item.Id ?? item.ScheduledId,
@@ -841,8 +845,7 @@ function bookableItem(item: any): {
     ...bookableLocation(item),
     startDateTime: item.StartDateTime ?? item.StartTime,
     endDateTime: item.EndDateTime ?? item.EndTime,
-    isAvailable: item.IsAvailable ?? true,
-    isSingleSessionBookable: item.IsSingleSessionBookable,
+    bookableEndDateTime: item.BookableEndDateTime,
   };
 }
 
@@ -866,8 +869,7 @@ export async function getBookableItemsTool(
     locationName: string;
     startDateTime: string;
     endDateTime: string;
-    isAvailable: boolean;
-    isSingleSessionBookable?: boolean;
+    bookableEndDateTime?: string;
   }>;
   totalItems: number;
 }> {
@@ -992,7 +994,7 @@ export async function getScheduleItemsTool(
   totalItems: number;
 }> {
   const dates = await withDefaultDates(startDate, endDate, 7, client, cache);
-  const { items: scheduleRows, totalResults } = await fetchAllPages<any>(
+  const { items: scheduleRows } = await fetchAllPages<any>(
     client,
     '/appointment/scheduleitems',
     {
@@ -1056,6 +1058,6 @@ export async function getScheduleItemsTool(
     appointments,
     availabilities,
     unavailabilities,
-    totalItems: totalResults || appointments.length,
+    totalItems: appointments.length + availabilities.length + unavailabilities.length,
   };
 }

@@ -1,11 +1,14 @@
-import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
+import axios from "axios";
 import { spawnSync } from "child_process";
 import { readdirSync, readFileSync } from "fs";
 import { join, relative, resolve, sep } from "path";
+import { mindbodyAuth, MindbodyAuthError } from "../src/api/auth.js";
 import { fetchAllPages, MindbodyApiClient } from "../src/api/client.js";
 import { DELETE_PATHS, PAGED_GET_PATHS, POST_PATHS, SINGLE_GET_PATHS } from "../src/api/specPaths.js";
 import { renderSpecPaths, SPEC_PATHS_FILE } from "../scripts/update-spec.js";
 import { SpecValidatingClient } from "./spec-validating-client.js";
+import { AUTH_SETUP_ENV, useSharedLogin } from "./support/auth-setup.js";
 
 setDefaultTimeout(30_000);
 
@@ -118,7 +121,30 @@ describe("Gate 13: the type checker refuses every escape", () => {
   });
 });
 
+const CREDENTIAL_ENV = [...AUTH_SETUP_ENV, "MINDBODY_SOURCE_NAME", "MINDBODY_SOURCE_PASSWORD"] as const;
+
 describe("Gate 13: runtime net", () => {
+  let savedEnv: Array<[string, string | undefined]> = [];
+  let tokenRequest: ReturnType<typeof refuseTokenRequests>;
+  const refuseTokenRequests = () => spyOn(axios, "post").mockRejectedValue(new Error("this suite must not request a token"));
+
+  beforeEach(() => {
+    savedEnv = CREDENTIAL_ENV.map((key) => [key, process.env[key]]);
+    useSharedLogin();
+    delete process.env.MINDBODY_SOURCE_NAME;
+    delete process.env.MINDBODY_SOURCE_PASSWORD;
+    mindbodyAuth.resetTokenState();
+    tokenRequest = refuseTokenRequests();
+  });
+
+  afterEach(() => {
+    tokenRequest.mockRestore();
+    for (const [key, value] of savedEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
   const client = new MindbodyApiClient({ apiUrl: "http://127.0.0.1:1", retryDelayMs: 1 });
   const untypedGet = (c: { get: unknown }, url: string, config?: unknown) => (c.get as any).call(c, url, config);
 
@@ -128,10 +154,11 @@ describe("Gate 13: runtime net", () => {
     await expect(untypedGet(client, "/class/classes", { params: { Limit: 200 } })).rejects.toThrow(GUARD);
   });
 
-  countedCheck("MindbodyApiClient lets fetchAllPages and non-paged GETs through the net (with no server they fail at auth or the socket, never at the guard)", async () => {
+  countedCheck("MindbodyApiClient lets fetchAllPages and non-paged GETs through the net (with no source credentials they stop at auth, never at the guard, and send nothing)", async () => {
     const paged = await fetchAllPages(client, "/class/classes", {}, "Classes").catch((e: Error) => e);
     const single = await client.get("/class/classvisits").catch((e: Error) => e);
-    for (const outcome of [paged, single]) expect(String(outcome)).not.toMatch(GUARD);
+    for (const outcome of [paged, single]) expect(outcome).toBeInstanceOf(MindbodyAuthError);
+    expect(tokenRequest).not.toHaveBeenCalled();
   });
 
   countedCheck("SpecValidatingClient refuses the same GET, and serves fetchAllPages", async () => {

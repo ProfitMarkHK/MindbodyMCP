@@ -123,14 +123,19 @@ export async function saveRefreshToken(entry: StoredRefreshToken, ctx: TokenStor
   if (result.exitCode !== 0) throw new Error(`Unable to store the OAuth refresh token for site ${entry.siteId} in the OS store`);
 }
 
+const MACOS_ITEM_NOT_FOUND_EXIT_CODE = 44;
+
+async function deleteIfStored(slot: SecretSlot, ctx: TokenStoreContext): Promise<boolean> {
+  const { exitCode } = await ctx.runner.run(secretStoreCommand("delete", slot, ctx));
+  return exitCode === 0 || (ctx.platform === "darwin" && exitCode === MACOS_ITEM_NOT_FOUND_EXIT_CODE);
+}
+
 export async function forgetToken(siteId: string, ctx: TokenStoreContext): Promise<void> {
-  const result = await ctx.runner.run(secretStoreCommand("delete", oauthTokenSlot(siteId), ctx));
-  if (result.exitCode !== 0) throw new Error(`Unable to delete the OAuth token for site ${siteId} from the OS store`);
+  if (!(await deleteIfStored(oauthTokenSlot(siteId), ctx))) throw new Error(`Unable to delete the OAuth token for site ${siteId} from the OS store`);
 }
 
 export async function forgetRefreshToken(siteId: string, ctx: TokenStoreContext): Promise<void> {
-  const result = await ctx.runner.run(secretStoreCommand("delete", oauthRefreshTokenSlot(siteId), ctx));
-  if (result.exitCode !== 0) throw new Error(`Unable to delete the OAuth refresh token for site ${siteId} from the OS store`);
+  if (!(await deleteIfStored(oauthRefreshTokenSlot(siteId), ctx))) throw new Error(`Unable to delete the OAuth refresh token for site ${siteId} from the OS store`);
 }
 
 export async function loadToken(

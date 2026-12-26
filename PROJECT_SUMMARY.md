@@ -27,8 +27,7 @@ mindbody-mcp/
 │   └── README.md          # Example queries and patterns
 ├── tests/                  # Test files
 │   ├── test-tool.ts       # Tool testing script
-│   ├── benchmark.ts       # Performance benchmark
-│   └── test-bun-compat.ts # Bun compatibility test
+│   └── benchmark.ts       # Performance benchmark
 ├── .env.example           # Template; placeholders only, no values
 ├── .gitignore            # Git ignore rules
 ├── bunfig.toml          # Bun configuration

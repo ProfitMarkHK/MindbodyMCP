@@ -78,15 +78,27 @@ with `STOP_HOOK_ACTIVE=true`; with both set, the runner prints `SKIP` and exits
 0 instead of looping. The guard is off unless explicitly enabled, so the
 pre-commit hook is never affected, and it never reads stdin, so it cannot hang.
 
-**Documentation-only commits skip the hook.** When every staged file is a
+**Documentation-only commits run only the gates that read documentation.** When every staged file is a
 `*.md` file, `LICENSE`, or an image asset (`.png`, `.jpg`, `.jpeg`, `.gif`,
-`.svg`, `.webp`, `.ico`, `.avif`), the hook prints a notice and exits 0 without
-running the gates. No automated gate reads those files (the secret scan already
-excludes `*.md`, and no gate opens an image), so the gates would only re-test
-unchanged code. The rule is by extension, not by directory: Gates 13 and 16
+`.svg`, `.webp`, `.ico`, `.avif`), the hook prints a notice and runs
+[`scripts/docs-gates.sh`](../scripts/docs-gates.sh) instead of the full suite. It
+takes a few seconds and runs every automated gate that such a change can break:
+
+- all the review-blocker gates (`bun scripts/review-gates.ts`): links (G2), names
+  and flags (G1, G3), and G17, the only secret check on Markdown;
+- the test files that read Markdown: `tests/deployment-docs.test.ts`
+  (`docs/CONFIGURATION.md`, `docs/SSE_DEPLOYMENT.md`),
+  `tests/deviation-records.test.ts` (`docs/API.md`), `tests/documented-parameters.test.ts`
+  (`docs/TOOLS.md` and `docs/API.md` against the tool schemas) and `tests/oauth-sign-in.test.ts` (sentences pinned in
+  `README.md` and `docs/AUTH.md`). They run with coverage off
+  (`scripts/docs-gates.bunfig.toml`), because the per-file threshold is only
+  meaningful for the whole suite. A new test that reads Markdown must be added to
+  the script; `tests/docs-only-change.test.ts` fails otherwise.
+
+The other gates would only re-test unchanged code. The rule is by extension, not by directory: Gates 13 and 16
 read `docs/openapi.json`, so a commit that touches it runs the full suite,
 while `docs/logo.jpg` does not. A commit that mixes docs with any other file
-runs the full suite. The skip lives only in the hook and CI; `bun run check`
+runs the full suite. The shortcut lives only in the hook and CI; `bun run check`
 always runs everything, and Gate 5 (documentation review) still applies to a
 docs-only change.
 
@@ -95,7 +107,9 @@ starts. Its first job, `changes`, runs
 [`scripts/ci-code-changed.sh`](../scripts/ci-code-changed.sh), which diffs the
 PR against its base (or a push against its previous tip) and prints
 `code=false` only when every changed file is `*.md`, `LICENSE` or one of the
-image extensions above; `docs/openapi.json` stays code. Every other job has
+image extensions above; `docs/openapi.json` stays code. In that case it also prints
+`docs=true`, which starts the `Documentation gates` job
+(`scripts/docs-gates.sh`). Every other job has
 `needs: changes` and `if: needs.changes.outputs.code == 'true'`, so on a
 docs-only change they are skipped. The skip is deliberately a job-level `if`
 and not a trigger-level `paths-ignore`: a skipped job reports a result and
@@ -104,7 +118,8 @@ leaves a required check pending forever. The hook and CI source one
 dependency-free matcher,
 [`scripts/docs-only-change.sh`](../scripts/docs-only-change.sh), so the rule
 cannot drift; it is covered by `tests/docs-only-change.test.ts` against both
-directions and both consumers. The script errs toward running: a new branch
+directions and both consumers. Both list paths with `git diff --no-renames`, so a
+code file renamed to a `.md` or image path still counts as a code change. The script errs toward running: a new branch
 (all-zero previous sha), an unknown sha or a failed diff all print `code=true`.
 One caveat if you make checks required: a matrix job skipped this way
 (`Test with Node.js`) reports a single unexpanded check, not one per Node
@@ -265,7 +280,8 @@ are unchanged.
   [`scripts/review-gates-baseline.json`](../scripts/review-gates-baseline.json).
   Only a violation not in it fails. A baseline entry whose violation has gone also
   fails, so the file can only shrink. Each entry has `gate`, `key`, `finding` (the
-  proposal's finding id) and `reason`. Keep entries few: each one is a violation the
+  proposal's finding id) and `reason`. A name that only this file spells does not
+  count as being in the code for G1 and G3. Keep entries few: each one is a violation the
   gate tolerates.
 - **No secret is printed.** A finding is a file, a line, a rule and a key. The
   runner never reads a `.env` or `.env.*` file. `repo.read()` refuses it, so the
@@ -315,8 +331,8 @@ are unchanged.
   `scripts/*.ts`, three rules: a statement-level `spawnSync` (its result is
   discarded), a `spawnSync` result whose `status`, `signal`, `error` or `exitCode`
   is never read, and a PowerShell native command piped to `Out-Null` in a file with
-  no `$LASTEXITCODE`. Gaps: asynchronous `spawn` is not checked. The PowerShell rule is a
-  file-level heuristic. In `src/*.ts`, a statement-level call to
+  no `$LASTEXITCODE`. Gaps: asynchronous `spawn` is not checked. The PowerShell rule matches
+  one line at a time, quoted arguments included, and is a file-level heuristic. In `src/*.ts`, a statement-level call to
   `fetchAllPages(...)`, `mindbodyClient.<method>(...)` or `client.<method>(...)`
   with no `await`, `return`, assignment, explicit `void` or `.catch`/`.then` is a
   violation, because its rejection is unhandled. Gap: other promise-returning
@@ -766,16 +782,17 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     `.git` directory and is not skipped). Each excluded worktree scans itself when
     the script runs from its own root. Every exclusion is **printed** before the
     result, so a pass is auditable: the log names what was not scanned. If the
-    worktree list cannot be read, nothing is excluded. This exists because one
+    worktree list cannot be read, nothing is excluded. Paths are compared as the
+    running shell spells them, because on Windows git lists `C:/...` while Git Bash
+    says `/c/...`. This exists because one
     branch's in-flight edit to `ci.yml` or `deploy/k8s-deployment.yaml` must not
     turn another branch's gate red on a file that is not its own.
 
-    **Residual gap, stated plainly.** `grep --exclude-dir` matches on the
-    **basename** anywhere under the target. A directory elsewhere in the checkout
-    that shares a worktree's name is therefore skipped as well. The script finds
-    such directories and emits a `::warning::` naming them, so the gap is reported
-    rather than silent, but it is not closed: files inside one of them are not
-    scanned. This check is not gap-free.
+    **A shared name is scanned, not skipped.** `grep --exclude-dir` matches on the
+    **basename** anywhere under the target, so excluding a worktree would also skip
+    any directory in the checkout with the same name. When there is one, the script
+    prints a `::warning::` naming it and scans the worktree too. That can turn the
+    gate red on another branch's file; rename the worktree directory to clear it.
 
     What it does, so the guarantees can be checked by reading it rather than
     trusted: it runs under `set -uo pipefail` (deliberately **no** `set -e`,
@@ -812,7 +829,7 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
 
     ```bash
     bash scripts/secret-scan.sh .        # part 1 — the CI script, verbatim
-    git diff --cached --name-only        # part 2 — names only, never contents
+    git diff --cached --no-renames --diff-filter=d --name-only   # part 2 — names only, never contents
     ```
 
     Part 2 exists because of a gap part 1 has **by design**: the scan excludes
@@ -820,7 +837,9 @@ in [Review-blocker gates (Phase 1)](#review-blocker-gates-phase-1) above.
     prove it cannot contain one. That makes `.gitignore` the only thing keeping
     `.env.production` out of a commit, and `git add -f` defeats `.gitignore`
     silently. Part 2 refuses any staged path matching `.env` / `.env.*`, with
-    `.env.example` (the one tracked `.env*` file) allowed. It reads the index
+    `.env.example` (the one tracked `.env*` file) allowed. A staged deletion is not
+    refused, so a tracked `.env*` file can be removed without bypassing the hook;
+    adding, changing or renaming to one is. It reads the index
     only, prints names only, and passes on an empty list — with nothing staged,
     a bare `bun run check` has nothing to check.
 
