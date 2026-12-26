@@ -170,6 +170,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `addAppointment` and `updateAppointment` no longer list `executePayment`, which was deprecated and never sent to Mindbody. A caller that still sends it gets no error: it is ignored, as before.
 - The OAuth probe's formula note test (`--note-client` without `--contact-log`, and `--note-appointment`). Formula notes cannot prove who wrote them, and contact logs did (`docs/oauth-investigation.md`). `--note-client` now needs `--contact-log`. The server does not use the probe.
 - `getBookableItems` no longer looks for row fields Mindbody does not send (`ScheduledItemId`, `ScheduledId`, `StaffId`, `SessionTypeId`, `SessionTypeName`, `LocationId`, `LocationName`, `StartTime`, `EndTime`). Its output is unchanged.
+- A second staff, location and session type name catalogue (`src/utils/referenceData.ts`), most of it unused. `getSales` now takes staff names from the catalogue the other tools use: names are trimmed, and a failed staff read logs one warning to stderr. Sales figures are unchanged.
 
 ### Security
 - The SSE transport authenticates inbound clients with `MCP_AUTH_TOKEN` (constant-time compare). Every request except `GET /health` and `OPTIONS` without the token gets `401`, before a session is created and before the DNS-rebinding check. Previously anyone who could reach the port could open sessions with the server's Mindbody credentials (#40).

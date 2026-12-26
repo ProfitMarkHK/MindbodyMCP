@@ -1,8 +1,8 @@
 import { DEFAULT_PAGE_SIZE, LONG_READ_PAGES_AHEAD, fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { Sale } from '../types/mindbody.js';
-import { getStaffNames, nameFor } from '../utils/referenceData.js';
 import { resolveReadTimeZone, saleStampConverter, siteDateString } from '../utils/siteTime.js';
+import { staffNames } from './lookups.js';
 
 export interface GetSalesOptions {
   startDate?: string;
@@ -117,7 +117,7 @@ function summarise(
     for (const staffId of staffFor(sale)) {
       const row = byStaff.get(staffId) ?? {
         staffId,
-        staffName: nameFor(names, staffId),
+        staffName: names.get(staffId) ?? String(staffId),
         saleCount: 0,
         productItemCount: 0,
         productTotal: 0,
@@ -230,7 +230,7 @@ export async function getSalesTool(
   const saleTime = await saleStampConverter(rows.map((s) => s.SaleDateTime), client, cache);
   const sales = mappedSales(rows, saleTime, options);
 
-  const names = await getStaffNames({ client, cache });
+  const names = await staffNames(client, cache);
   const bySalesRep = summarise(
     sales,
     (s) => (s.salesRepId === undefined || s.salesRepId === null ? [] : [s.salesRepId]),

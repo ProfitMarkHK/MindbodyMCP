@@ -11,7 +11,7 @@ import {
 import { cacheScopeForAuthSetup, cacheScopeForCaller } from '../src/cache/callerScope.js';
 import { InMemoryTokenStore, type StoredMindbodyToken } from '../src/api/tokenStore.js';
 import type { IMindbodyClient } from '../src/api/client.js';
-import { getLocationNames, getStaffNames } from '../src/utils/referenceData.js';
+import { locationNames, staffNames } from '../src/tools/lookups.js';
 
 const ALICE = { siteId: '100', principal: 'staff-1' };
 const BOB = { siteId: '100', principal: 'staff-2' };
@@ -187,13 +187,13 @@ describe('reference data under two principals', () => {
     const alice = answeringClient({ '/staff/staff': 'Seen by Alice', '/site/locations': 'Main' });
     const bob = answeringClient({ '/staff/staff': 'Seen by Bob', '/site/locations': 'Main' });
 
-    const aliceStaff = await runWithCacheScope(ALICE, () => getStaffNames({ client: alice.client, cache }));
-    const bobStaff = await runWithCacheScope(BOB, () => getStaffNames({ client: bob.client, cache }));
+    const aliceStaff = await runWithCacheScope(ALICE, () => staffNames(alice.client, cache));
+    const bobStaff = await runWithCacheScope(BOB, () => staffNames(bob.client, cache));
     expect(aliceStaff.get(1)).toContain('Alice');
     expect(bobStaff.get(1)).toContain('Bob');
 
-    await runWithCacheScope(ALICE, () => getLocationNames({ client: alice.client, cache }));
-    const bobLocations = await runWithCacheScope(BOB, () => getLocationNames({ client: bob.client, cache }));
+    await runWithCacheScope(ALICE, () => locationNames(alice.client, cache));
+    const bobLocations = await runWithCacheScope(BOB, () => locationNames(bob.client, cache));
     expect(bobLocations.get(1)).toBe('Main');
     expect(bob.calls).toEqual(['/staff/staff']);
   });
