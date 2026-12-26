@@ -392,10 +392,6 @@ Deploying to Railway — including the cost model, the Access setup and the part
 # Run all tests
 bun run test
 
-# Test SSE connection (token resolved from 1Password refs, never typed)
-# Add MCP_AUTH_TOKEN=op://<vault>/<item>/<field> to .env.op-refs first
-op run --env-file .env.op-refs -- bun run test:sse
-
 # Test specific tool (add --env-file .env.op-refs if the references are in a file)
 op run -- bun run test:tool
 

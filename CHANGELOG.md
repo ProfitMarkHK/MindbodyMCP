@@ -120,9 +120,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Three credential requests now give up after 30 seconds instead of waiting for ever on a connection that is accepted but never answered: the shared-login token request, whose stall blocked every tool call; the login lookup behind `getSignedInStaff`; and the sign-in code exchange. The token refresh already had this limit.
 - `bun run test:tool` now marks classes taught by a substitute.
 - `bun run test:tool` now exits when it is done: 0 on success and 1 when the tool call fails. It used to print the result and keep running, because the server's cache timer held the process open.
-- `bun run test:sse` now fails its concurrent-connections check when a client receives an empty tool list.
-- `bun run test:sse` now prints the site it read, and fails its `getSites` check when the tool answers with an error instead of a site.
-- `bun run test:sse` and the client example in `docs/SSE_DEPLOYMENT.md` now call tools with the arguments the MCP SDK expects. The script's `getSites` check used to fail against a healthy server.
+- The client example in `docs/SSE_DEPLOYMENT.md` now calls tools with the arguments the MCP SDK expects.
 - `scripts/mcp-sidecar.sh` now asks `ps` for the full command line (`-ww`), so a narrow terminal on macOS does not stop it recognising its own sidecar.
 - `scripts/mcp-sidecar.sh --background` now refuses to start when `curl` is missing. It used to start a working server, wait 90 seconds for a health check that could not run, and kill it.
 - `scripts/mcp-sidecar.ps1 -Profile` now accepts `PROD` or `Sandbox` in any case. It used to pass the name on as typed, and the launcher refused it.
@@ -167,6 +165,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 - Dead code with no caller: unused request and response types, date helpers, the unused general cache, two unread error marker fields, an unused constant, the `rimraf` dev dependency, the root `.npmignore`, `docs/swagger-ui.html` and `tests/test-bun-compat.ts`. No tool changes behaviour.
+- `bun run test:sse` and its script `tests/test-sse-client.ts`. The automated tests `tests/sse-routing.test.ts` and `tests/sse-auth.test.ts` cover the SSE transport, against the real server too.
 
 ### Security
 - The SSE transport authenticates inbound clients with `MCP_AUTH_TOKEN` (constant-time compare). Every request except `GET /health` and `OPTIONS` without the token gets `401`, before a session is created and before the DNS-rebinding check. Previously anyone who could reach the port could open sessions with the server's Mindbody credentials (#40).
