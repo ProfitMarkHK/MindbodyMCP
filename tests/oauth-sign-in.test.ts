@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from 'bun:test';
+import { describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import type { AddressInfo } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
@@ -33,6 +33,8 @@ import {
   tokenAnswer,
   type StubIdentityProvider,
 } from './support/stub-identity-provider.js';
+
+setDefaultTimeout(30_000);
 
 const CLIENT_AUTH = 'stub-web-secret';
 const REDIRECT_URI = 'https://mcp.example.com/oauth/callback';

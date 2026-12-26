@@ -33,6 +33,8 @@ export function refFilePath(profile: Profile, env: NodeJS.ProcessEnv, home: stri
 
 export const DEV_RUN_REF_KEYS: ReadonlySet<string> = new Set(["MB_OAUTH_CLIENT_ID", "MB_OAUTH_CLIENT_SECRET"]);
 
+const SANDBOX_SITE_ID = "-99";
+
 export function devRunEnv(env: NodeJS.ProcessEnv, refs: Record<string, string>): Record<string, string> {
   const explicit = env.MB_OAUTH_CLIENT_TYPE?.trim();
   if (explicit) return { MB_OAUTH_CLIENT_TYPE: explicit };
@@ -115,7 +117,11 @@ export async function resolveRefs(
   }
 }
 
-export const DEV_SCRIPTS: ReadonlySet<string> = new Set(["scripts/oauth-probe.ts"]);
+export const DEV_SCRIPTS: ReadonlySet<string> = new Set([
+  "scripts/oauth-probe.ts",
+  "scripts/mb-auth-check.ts",
+  "scripts/mb-web-login.ts",
+]);
 
 export const PROD_DEV_SCRIPTS: ReadonlySet<string> = new Set(["scripts/oauth-probe.ts"]);
 
@@ -275,7 +281,8 @@ export async function launch(
   const refs = readRefFile(profile, ctx.env, ctx.home, run ? DEV_RUN_REF_KEYS : undefined);
   const values = await resolveRefs(refs, await readSat(profile, ctx), ctx.runner);
   const readOnlyValue = readOnlyEnvForLaunch(profile, ctx.env, modeOptions);
-  const runEnv = run ? devRunEnv(ctx.env, refs) : {};
+  const pinnedSite = profile === "sandbox" ? { MINDBODY_SITE_ID: SANDBOX_SITE_ID } : {};
+  const runEnv = run ? { ...devRunEnv(ctx.env, refs), ...pinnedSite } : {};
   return (
     await ctx.runner.run(
       buildLaunchPlan(profile, { ...values, ...runEnv }, ctx.home, run, readOnlyValue, serverArgs)

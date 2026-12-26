@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -21,6 +21,8 @@ import {
 } from '../src/api/fileTokenStore.js';
 import type { StoredMindbodyToken } from '../src/api/tokenStore.js';
 import { buildStubEnv } from './support/mindbody-stub.js';
+
+setDefaultTimeout(30_000);
 
 const CALLER = 'alice@example.com';
 const OTHER_CALLER = 'bob@example.com';

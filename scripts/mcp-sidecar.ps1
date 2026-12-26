@@ -108,7 +108,13 @@ function Test-Health {
   }
 }
 
+function Test-PortHasListener {
+  $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+  return ($listeners.Port -contains $Port)
+}
+
 function Get-PortOwners {
+  if (-not (Test-PortHasListener)) { return @() }
   $owners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty OwningProcess -Unique
   return @($owners)
@@ -255,8 +261,9 @@ Write-Host "Starting sidecar in the background. The launcher reads the $Profile 
 try {
   $env:MINDBODY_OP_REF_FILE = $refs
   $env:MCP_ALLOW_UNAUTHENTICATED = 'true'
-  $proc = Start-Process -FilePath 'bun' -ArgumentList $argLine -WorkingDirectory $root -PassThru `
-    -WindowStyle Hidden -RedirectStandardOutput $logOut -RedirectStandardError $logErr
+  $detachedCommand = '/d /s /c "bun {0} >"{1}" 2>"{2}""' -f $argLine, $logOut, $logErr
+  $proc = Start-Process -FilePath $env:ComSpec -ArgumentList $detachedCommand -WorkingDirectory $root -PassThru `
+    -WindowStyle Hidden
 } finally {
   $env:MINDBODY_OP_REF_FILE = $refsFileBeforeLaunch
   $env:MCP_ALLOW_UNAUTHENTICATED = $allowUnauthenticatedBeforeLaunch
