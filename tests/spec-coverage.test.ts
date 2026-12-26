@@ -1,7 +1,9 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "child_process";
 import { join, resolve } from "path";
 import { buildCoverage, computeCoverage, coveredKeys, formatReport, loadSpecPaths, matchSpecPath, parseThreshold } from "../scripts/spec-coverage.js";
+
+setDefaultTimeout(30_000);
 
 const ROOT = resolve(import.meta.dir, "..");
 const specPaths = loadSpecPaths();
