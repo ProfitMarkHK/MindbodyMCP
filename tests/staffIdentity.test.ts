@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from 'bun:test';
 import axios, { type AxiosRequestConfig } from 'axios';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -318,19 +318,27 @@ describe('getSignedInStaffTool', () => {
     }
   });
 
-  it('serves the staff list from the 60-minute cache on a second call', async () => {
+  it('serves the staff list from cache for 60 minutes, then reads it again', async () => {
+    const start = new Date('2026-06-15T12:00:00Z');
+    const minutesLater = (minutes: number) => new Date(start.getTime() + minutes * 60_000);
     const identity = await startIdentityServer();
     const post = withSharedTokenIssue();
     try {
       const { client, reads } = staffClient([ADA]);
       const cache = new SimpleCache(5);
 
+      setSystemTime(start);
       await getSignedInStaffTool(client, cache, identity.url);
+      setSystemTime(minutesLater(59));
       await getSignedInStaffTool(client, cache, identity.url);
-
       expect(reads).toHaveLength(1);
       expect(identity.requests).toHaveLength(2);
+
+      setSystemTime(minutesLater(61));
+      await getSignedInStaffTool(client, cache, identity.url);
+      expect(reads).toHaveLength(2);
     } finally {
+      setSystemTime();
       post.mockRestore();
       await identity.stop();
     }
