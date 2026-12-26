@@ -92,6 +92,9 @@ is a bug.
   cannot trip the port guard on the next attempt.
 - Foreground is the default so server errors are visible. `-Background` / `--background`
   needs no prompt: the launcher reads the SAT from the OS credential store.
+- On Windows, `-Background` starts the server through a hidden `cmd.exe` that owns the log
+  redirection, so the recorded pid is that shell's. `Start-Process` with redirected output
+  would hand the server the caller's pipe and keep a piped call open until the server stops.
 - Logs and pid files: `%LOCALAPPDATA%\mindbody-mcp\` on Windows,
   `${XDG_STATE_HOME:-~/.local/state}/mindbody-mcp/` elsewhere. Nothing runtime-ish lands
   in the repo.

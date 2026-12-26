@@ -1,7 +1,8 @@
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 setDefaultTimeout(30_000);
@@ -73,4 +74,64 @@ describe("mcp-sidecar port validation", () => {
       expect(r.stderr).toContain("Invalid --port '1@example.com' (expected a number)");
     });
   }, SIDECAR_TIMEOUT_MS);
+});
+
+const POWERSHELL_SIDECAR = join(REPO_ROOT, "scripts", "mcp-sidecar.ps1");
+const FAKE_BUN = join(REPO_ROOT, "tests", "support", "fake-sidecar-bun.ts");
+const CALL_LIMIT_MS = 60_000;
+
+function freeLoopbackPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as AddressInfo;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+const answersHealth = (port: number): Promise<boolean> =>
+  fetch(`http://127.0.0.1:${port}/health`).then((reply) => reply.ok, () => false);
+
+describe.skipIf(process.platform !== "win32")("mcp-sidecar.ps1 -Background", () => {
+  it("returns to a caller that pipes its output while the server keeps running, and -Stop ends that server", async () => {
+    const home = mkdtempSync(join(tmpdir(), "sidecar home-"));
+    const bin = join(home, "bin");
+    const refs = join(home, "refs.env");
+    mkdirSync(bin);
+    writeFileSync(refs, "");
+    writeFileSync(join(bin, "op.cmd"), "@exit /b 0\r\n");
+    writeFileSync(join(bin, "bun.cmd"), `@"${process.execPath}" "${FAKE_BUN}" %*\r\n`);
+    const port = await freeLoopbackPort();
+    const inheritedPath = Object.entries(process.env).find(([name]) => name.toLowerCase() === "path")?.[1] ?? "";
+    const env: Record<string, string | undefined> = Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "path")
+    );
+    env.PATH = `${bin}${delimiter}${inheritedPath}`;
+    env.LOCALAPPDATA = home;
+    env.MINDBODY_OP_REF_FILE = refs;
+    const sidecar = (action: string) => {
+      const startedAt = performance.now();
+      const result = Bun.spawnSync(
+        ["pwsh", "-NoProfile", "-File", POWERSHELL_SIDECAR, "-Port", String(port), action],
+        { env, stdout: "pipe", stderr: "pipe", timeout: CALL_LIMIT_MS }
+      );
+      return { code: result.exitCode, output: `${result.stdout}${result.stderr}`, tookMs: performance.now() - startedAt };
+    };
+
+    try {
+      const started = sidecar("-Background");
+      expect(started.output).toContain("Sidecar is up.");
+      expect(started.code).toBe(0);
+      expect(started.tookMs, "the caller's pipe closed before the time limit").toBeLessThan(CALL_LIMIT_MS);
+      expect(await answersHealth(port)).toBe(true);
+      expect(readFileSync(join(home, "mindbody-mcp", "sidecar-sandbox.err.log"), "utf8")).toContain(`listening on ${port}`);
+    } finally {
+      const stopped = sidecar("-Stop");
+      expect(stopped.output).toContain("Stopped sidecar");
+      expect(await answersHealth(port)).toBe(false);
+      rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  }, 3 * CALL_LIMIT_MS);
 });
