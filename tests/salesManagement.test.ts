@@ -329,6 +329,17 @@ describe("checkoutShoppingCartTool (C-22)", () => {
     expect(result.shoppingCart!.items[0].total).toBe(100);
   });
 
+  it("multiplies the line total by a quantity above 1", async () => {
+    const client = new PostBodyRecordingClient({
+      ShoppingCart: {
+        Id: "cart-2",
+        CartItems: [{ Id: 1, Quantity: 2, DiscountAmount: 0, Item: { Id: 701, Name: "Cork Yoga Mat", Price: 60 } }],
+      },
+    });
+    const result = await checkoutShoppingCartTool("c1", items, payments, true, undefined, false, 1, client);
+    expect(result.shoppingCart!.items[0]).toMatchObject({ price: 60, quantity: 2, total: 120 });
+  });
+
   it("does not let a zero line DiscountAmount hide a cart discount (the -99 shape: line 30, discount 5 -> line DiscountAmount 0, DiscountTotal 5, GrandTotal 25)", async () => {
     const client = new PostBodyRecordingClient({
       ShoppingCart: {

@@ -1,5 +1,6 @@
 import { mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { fetchClientsByIds } from '../utils/clientBatch.js';
+import { nonBooleanFlagRefusal } from '../utils/booleanFlags.js';
 import { errorMessage } from '../utils/errors.js';
 import {
   AddClientResponse,
@@ -114,6 +115,9 @@ export async function addClientTool(
   };
   message: string;
 }> {
+  const flagRefusal = nonBooleanFlagRefusal({ sendAccountEmails });
+  if (flagRefusal) return { success: false, message: flagRefusal };
+
   try {
     const payload: Record<string, unknown> = {
       FirstName: firstName,
@@ -209,6 +213,9 @@ export async function updateClientTool(
   };
   message: string;
 }> {
+  const flagRefusal = nonBooleanFlagRefusal({ sendAccountEmails: updates?.sendAccountEmails });
+  if (flagRefusal) return { success: false, message: flagRefusal };
+
   try {
     const updateData: Record<string, unknown> = {
       Id: clientId,

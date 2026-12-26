@@ -223,7 +223,7 @@ Pick the single-visit service that a staff member's title books for a session ty
 - `sessionTypeId` (required): Session type ID of the appointment
 - `locationId` (optional): Location ID
 
-**Returns:** `{ status: 'resolved', staffId, sessionTypeId, tier, serviceId, serviceName, price, mapVersion }`. Pass `serviceId` as the cart item's `metadata.id` in `checkoutShoppingCart`. Any other `status` (`map_absent`, `map_invalid`, `no_tier`, `no_service_mapping`, `service_not_in_catalogue`) comes with a `reason` and means stop and ask; never guess a title.
+**Returns:** `{ status: 'resolved', staffId, sessionTypeId, tier, serviceId, serviceName, price, mapVersion }`. Pass `serviceId` as the cart item's `metadata.id` in `checkoutShoppingCart`. Any other `status` (`map_absent`, `map_invalid`, `no_tier`, `no_service_mapping`, `service_not_in_catalogue`, `service_not_single_visit`) comes with a `reason` and means stop and ask; never guess a title.
 
 ### `getPricingMap`
 Read the local pricing map with live staff names. Takes no parameters.
@@ -306,7 +306,7 @@ Process a complete purchase transaction.
 - `promotionCode` (optional): Discount code
 - `sendEmail` (optional): Send receipt (default true)
 - `locationId` (optional): Location ID
-- `test` (optional, default false): Dry run, sent as `Test: true`. Mindbody validates the cart and returns its totals but records no sale; omitted or false, `Test` is never sent. Every guard above still runs and refuses before any request. Mindbody does **not** check payments in test mode (sandbox: Cash 107 against a total of 100 passed), so the tool compares the sum of `payments[].metadata.amount` with `GrandTotal` in whole cents and returns `success: false` with both figures on a mismatch. The result carries `dryRun: true` and never the response's `SaleId`, which names no recorded sale in test mode.
+- `test` (optional, default false): Dry run, sent as `Test: true`. Mindbody validates the cart and returns its totals but records no sale; omitted or false, `Test` is never sent. A non-boolean `test` or `sendEmail` refuses the checkout before any request (the same rule for every write tool: [`docs/API.md`](API.md#dry-run)). Every guard above still runs and refuses before any request. Mindbody does **not** check payments in test mode (sandbox: Cash 107 against a total of 100 passed), so the tool compares the sum of `payments[].metadata.amount` with `GrandTotal` in whole cents and returns `success: false` with both figures on a mismatch. The result carries `dryRun: true` and never the response's `SaleId`, which names no recorded sale in test mode.
 
 **No per-sale price override.** Each item sells at its catalogue price. The Mindbody REST API has no field that sets a different price for one sale (22 candidate keys were ignored on the sandbox), and `discountAmount` can only lower a price. Record a sale that needs another price, including any 0-priced, hourly-billed option, in the Mindbody web app; a client purchases read can then confirm it. Evidence: [`docs/API.md`](API.md#no-per-sale-price-override).
 

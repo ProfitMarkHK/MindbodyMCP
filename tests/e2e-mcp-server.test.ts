@@ -1215,6 +1215,99 @@ describe('domain — orders (read and write)', () => {
   });
 });
 
+describe('checkoutShoppingCart reconciling an appointment beside another item', () => {
+  const checkoutWithSecondItem = (id: number) => {
+    stub.resetLog();
+    return client.callTool({
+      name: 'checkoutShoppingCart',
+      arguments: {
+        clientId: CANCELLATION_FIXTURES.clientId,
+        items: [
+          { item: { type: 'Service', metadata: { id: 501 } }, quantity: 1, appointmentIds: [CANCELLATION_FIXTURES.futureBookedA] },
+          { item: { type: 'Product', metadata: { id } }, quantity: 2 },
+        ],
+        payments: [{ type: 'Cash', metadata: { amount: 340 } }],
+        sendEmail: false,
+      },
+    });
+  };
+
+  itE2E('returns the line for each item sold', async () => {
+    const payload = resultJson(await checkoutWithSecondItem(701));
+    expect(payload.shoppingCart.items).toMatchObject([
+      { id: 'ci-1', name: '10 Class Pack', quantity: 1, total: 220 },
+      { id: 'ci-2', name: 'Cork Yoga Mat', quantity: 2, total: 120 },
+    ]);
+  });
+
+  itE2E('fails when an item is not in the catalogue', async () => {
+    const payload = resultJson(await checkoutWithSecondItem(99999));
+    expect(payload.success).toBe(false);
+    expect(payload.message).toContain('Item 99999 not found');
+  });
+});
+
+describe('checkoutShoppingCart schema', () => {
+  itE2E('says that sendEmail defaults to true', async () => {
+    const { tools } = await client.listTools();
+    const checkout = tools.find((tool) => tool.name === 'checkoutShoppingCart');
+    const properties = checkout?.inputSchema.properties as Record<string, { description?: string }>;
+    expect(properties.sendEmail.description).toContain('default true');
+  });
+});
+
+describe('write tools refuse a non-boolean safety flag before any request', () => {
+  const checkout = {
+    clientId: STUB_FIXTURES.clientId,
+    items: [{ item: { type: 'Service', metadata: { id: 501 } }, quantity: 1 }],
+    payments: [{ type: 'Cash', metadata: { amount: 260 } }],
+  };
+  const booking = {
+    clientId: STUB_FIXTURES.clientId,
+    staffId: 42,
+    locationId: 1,
+    sessionTypeId: 9,
+    startDateTime: '2099-01-01T10:00:00',
+  };
+  const flagsByTool: Array<{ name: string; args: Record<string, unknown>; flags: string[] }> = [
+    { name: 'checkoutShoppingCart', args: checkout, flags: ['test', 'sendEmail'] },
+    { name: 'addClientToClass', args: { clientId: STUB_FIXTURES.clientId, classId: 1 }, flags: ['test'] },
+    { name: 'removeClientFromClass', args: { clientId: STUB_FIXTURES.clientId, classId: 1 }, flags: ['lateCancel', 'sendEmail'] },
+    { name: 'addClient', args: { firstName: 'Ada', lastName: 'Flag' }, flags: ['sendAccountEmails'] },
+    { name: 'addAppointment', args: booking, flags: ['test', 'sendEmail', 'applyPayment'] },
+    { name: 'updateAppointment', args: { clientId: STUB_FIXTURES.clientId, appointmentId: 1, notes: 'x' }, flags: ['test', 'sendEmail', 'applyPayment'] },
+    { name: 'cancelAppointments', args: { clientId: STUB_FIXTURES.clientId, appointmentIds: [1] }, flags: ['test', 'lateCancel', 'sendEmail'] },
+    { name: 'cancelClientBooking', args: { clientId: STUB_FIXTURES.clientId, appointmentId: 1 }, flags: ['lateCancel', 'sendEmail'] },
+    { name: 'addClientToEnrollment', args: { clientId: STUB_FIXTURES.clientId, classScheduleId: 1 }, flags: ['test', 'sendEmail'] },
+    { name: 'cancelEnrollmentVisits', args: { clientId: STUB_FIXTURES.clientId, visitIds: [1] }, flags: ['lateCancel', 'sendEmail'] },
+  ];
+
+  const expectRefusedWithoutRequest = async (name: string, args: Record<string, unknown>, flag: string, bad: unknown) => {
+    stub.resetLog();
+    const result = await client.callTool({ name, arguments: args });
+    expect(resultJson(result).success).toBe(false);
+    expect(JSON.stringify(resultJson(result))).toContain(JSON.stringify(`${flag} ${JSON.stringify(bad)} is not a boolean`).slice(1, -1));
+    expect(stub.requests).toHaveLength(0);
+  };
+
+  for (const { name, args, flags } of flagsByTool) {
+    for (const flag of flags) {
+      itE2E(`${name} refuses a non-boolean ${flag}`, async () => {
+        for (const bad of ['true', 'false', 1, 0, null]) {
+          await expectRefusedWithoutRequest(name, { ...args, [flag]: bad }, flag, bad);
+        }
+      });
+    }
+  }
+
+  itE2E('updateClient refuses a non-boolean updates.sendAccountEmails', async () => {
+    for (const bad of ['true', 'false', 1, 0, null]) {
+      const args = { clientId: STUB_FIXTURES.clientId, updates: { firstName: 'Ada', sendAccountEmails: bad } };
+      await expectRefusedWithoutRequest('updateClient', args, 'sendAccountEmails', bad);
+    }
+  });
+});
+
 describe('domain — checkout with a custom payment method', () => {
   itE2E('getCustomPaymentMethods lists every method with its id', async () => {
     stub.resetLog();

@@ -810,7 +810,7 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
             },
             inStore: { type: 'boolean', description: 'In-store purchase' },
             promotionCode: { type: 'string', description: 'Promotion code' },
-            sendEmail: { type: 'boolean', description: 'Send email receipt' },
+            sendEmail: { type: 'boolean', description: 'Send email receipt (default true)' },
             locationId: { type: 'number', description: 'Location ID' },
             test: {
               type: 'boolean',
@@ -1480,7 +1480,7 @@ const salesToolHandlers: Record<string, ToolHandler> = {
       args.locationId as number | undefined,
       undefined,
       undefined,
-      args.test === true
+      args.test as boolean | undefined
     );
     return jsonResult(checkoutResult);
   },

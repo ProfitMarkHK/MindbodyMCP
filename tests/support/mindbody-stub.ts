@@ -1168,9 +1168,11 @@ export class MindbodyStub {
       const cartItems: Array<Record<string, unknown>> = [];
       for (const item of items) {
         const id = item.Item?.Metadata?.Id;
-        const base =
-          STUB_FIXTURES.shoppingCart.ShoppingCart.CartItems.find((entry) => entry.Id === id) ??
-          STUB_FIXTURES.shoppingCart.ShoppingCart.CartItems[0];
+        const sold = STUB_FIXTURES.shoppingCart.ShoppingCart.CartItems.find((entry) => entry.Item.Id === id);
+        if (id !== undefined && !sold) {
+          return { status: 400, body: { Error: { Code: 'InvalidParameter', Message: `Item ${id} not found` } } };
+        }
+        const base = sold ?? STUB_FIXTURES.shoppingCart.ShoppingCart.CartItems[0];
         const cartItem: Record<string, unknown> = { ...base, Quantity: item.Quantity ?? base.Quantity };
         if (Array.isArray(item.AppointmentIds)) {
           const appointments: Array<Record<string, unknown>> = [];
