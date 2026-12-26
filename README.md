@@ -158,6 +158,9 @@ The server provides the tools below, grouped by category:
 - `getClientAccountBalances` - View account balances
 - `getClientContracts` - View contracts
 - `getClientFormulaNotes` - Read a client's formula notes, by client and/or appointment (read-only)
+- `getClientContactLogs` - Read a client's contact logs (read-only), every page fetched, each row with `createdBy` (staff ID and name)
+- `addContactLog` - Add one contact log to a client (`contactMethod`, `text`, `isComplete`); `test: true` is a dry run (result has `dryRun: true` and no `id`; Mindbody does not fill `CreatedBy` on a dry run)
+- `deleteContactLog` - Delete one contact log by ID for one client; the log must be found on that client first, otherwise the call is refused and no DELETE is sent
 - `getClientPurchases` - A client's purchase history with prices (read-only): price, amount paid, discount, tax, account-payment flag, and the sale's items and payments. Default window: the last 365 days through today in the site timezone; a lone `endDate` starts 365 days before it, and a lone `startDate` runs through today or its own day if later; `saleId` reads one sale back. Sale times are site-local; do not convert them
 - `getClientCompleteInfo` - A client's whole wallet in one call: account balance, services, contracts, memberships and arrivals. Optional sandbox-verified parameters: `requiredClientData` (subset of collections), `showActiveOnly` (services that can pay now), `startDate` (include expired purchase history)
 

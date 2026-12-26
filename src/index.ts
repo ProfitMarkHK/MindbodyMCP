@@ -74,6 +74,9 @@ import {
   getClientCompleteInfoTool,
   getClientScheduleTool,
   getClientPurchasesTool,
+  getClientContactLogsTool,
+  addContactLogTool,
+  deleteContactLogTool,
 } from './tools/clientManagement.js';
 import {
   getServicesTool,
@@ -575,6 +578,51 @@ export const listToolsHandler = async (): Promise<ListToolsResult> => {
             },
           },
           required: ['clientId'],
+        },
+      },
+      {
+        name: 'getClientContactLogs',
+        description:
+          'Get a client\'s contact logs (read-only), every page fetched. Each row carries createdBy: { id, name } of the staff member who created the log. Always sends a wide StartDate/EndDate, because the endpoint defaults to the current date only',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            clientId: { type: 'string', description: 'Client ID' },
+          },
+          required: ['clientId'],
+        },
+      },
+      {
+        name: 'addContactLog',
+        description:
+          'Add one contact log for a client. test: true is a dry run: sent as Test: true, Mindbody validates the log and saves nothing, and the result has dryRun: true and no id (CreatedBy is not filled on a dry run)',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            clientId: { type: 'string', description: 'Client ID' },
+            contactMethod: { type: 'string', description: 'How the client wants to be contacted' },
+            text: { type: 'string', description: 'The contact log body' },
+            isComplete: { type: 'boolean', description: 'Marks the contact log complete' },
+            test: {
+              type: 'boolean',
+              description:
+                'Dry run (default false): sent as Test. Mindbody validates the log, saves nothing and the result carries dryRun: true with no id. CreatedBy is not filled on a dry run.',
+            },
+          },
+          required: ['clientId', 'contactMethod'],
+        },
+      },
+      {
+        name: 'deleteContactLog',
+        description:
+          'Delete one contact log by ID for a client. The log is looked up on that client first; a log not found on the given client is refused and no delete request is sent',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            clientId: { type: 'string', description: 'Client ID' },
+            contactLogId: { type: 'number', description: 'The contact log ID' },
+          },
+          required: ['clientId', 'contactLogId'],
         },
       },
 
@@ -1376,6 +1424,27 @@ const clientToolHandlers: Record<string, ToolHandler> = {
       startDate: typeof args.startDate === 'string' ? args.startDate : undefined,
     });
     return jsonResult(completeInfoResult);
+  },
+  getClientContactLogs: async (args) => {
+    const contactLogsResult = await getClientContactLogsTool(args.clientId as string);
+    return jsonResult(contactLogsResult);
+  },
+  addContactLog: async (args) => {
+    const addResult = await addContactLogTool(
+      args.clientId as string,
+      args.contactMethod as string,
+      args.text as string | undefined,
+      args.isComplete as boolean | undefined,
+      args.test as boolean | undefined
+    );
+    return jsonResult(addResult);
+  },
+  deleteContactLog: async (args) => {
+    const deleteResult = await deleteContactLogTool(
+      args.clientId as string,
+      args.contactLogId as number
+    );
+    return jsonResult(deleteResult);
   },
 };
 

@@ -183,6 +183,41 @@ Read a client's formula notes (`GET /client/clientformulanotes`, every page fetc
 
 **Returns:** `{ formulaNotes: [{ id, clientId, appointmentId, entryDate, note, siteId, siteName, staffName }], totalFormulaNotes }`. Notes are cross-regional, so a note's `clientId` is the client's ID at the site the note came from and can differ from the requested one. `staffName` is set only for notes tied to an appointment.
 
+### `getClientContactLogs`
+Read a client's contact logs (`GET /client/contactlogs`, every page fetched through `fetchAllPages`, list key `ContactLogs`). Read-only. Adding and deleting are the write tools `addContactLog` and `deleteContactLog`.
+
+The endpoint's own defaults are `StartDate` = the current date and `EndDate` = the start date, so the tool always sends an explicit wide window (`StartDate: 2000-01-01`, `EndDate: 2100-12-31`, exported as `CONTACT_LOG_START_DATE` and `CONTACT_LOG_END_DATE` in `src/tools/clientContactLogs.ts`) to return the client's whole history. `deleteContactLog` looks a log up with the same window.
+
+**Parameters:**
+- `clientId` (required): Client ID. An empty or blank id is refused before any request.
+
+**Returns:** `{ contactLogs: [{ id, text, contactMethod, contactName, createdDateTime, followupByDate, createdBy }], totalContactLogs }`. `createdBy` is `{ id, name }` from each log's `CreatedBy`, the staff member who created the log: `id` is the staff ID and `name` is `Name`, else `DisplayName`, else `FirstName LastName`. `createdBy` is `undefined` when the log has no `CreatedBy` (a system-generated log or a dry run's echo). `createdDateTime` and `followupByDate` are the site-local strings Mindbody returns, unchanged. `AssignedTo`, `Comments` and `Types` are not mapped. The endpoint's `staffIds`, `typeIds`, `subtypeIds` and `showSystemGenerated` filters are not exposed.
+
+### `addContactLog`
+Add one contact log to one client (`POST /client/addcontactlog`). Write tool: hidden from `tools/list` and refused on `tools/call` in read-only mode, before any request.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `contactMethod` (required): How the client wants to be contacted (the spec's required `ContactMethod`)
+- `text` (optional): The body of the contact log
+- `isComplete` (optional): When true, the contact log is marked complete
+- `test` (optional, default false): Dry run, sent as `Test: true`. Mindbody validates the request and saves nothing; the result is `{ success: true, dryRun: true, message }` with no `id`. Mindbody never fills `CreatedBy` on a dry run (observed 2026-12-04), and the message says so. Repeat without `test` to add the log.
+
+**Body:** `ClientId` and `ContactMethod`; `Text` and `IsComplete` only when given; `Test: true` only on a dry run. `AssignedToStaffId`, `FollowupByDate`, `ContactName`, `Comments` and `Types` are not exposed. Missing, blank or wrongly typed arguments are refused before any request.
+
+**Returns:** `{ success: true, id, message }`, where `id` is the new contact log's `Id` from the response. `{ success: false, message }` when Mindbody refuses, when the response carries no positive `Id`, or when the POST fails (Mindbody's error text is in `message`). A failed write is never retried.
+
+### `deleteContactLog`
+Delete one contact log by ID for one client (`DELETE /client/deletecontactlog`, query `ClientId` and `ContactLogId`). Write tool: hidden from `tools/list` and refused on `tools/call` in read-only mode, before any request.
+
+**Parameters:**
+- `clientId` (required): Client ID
+- `contactLogId` (required): The contact log ID, a positive integer
+
+**Guards, before the DELETE:** reads the client's contact logs with the same wide window as `getClientContactLogs`, every page. If the log with that ID is not on that client (including a returned log whose `Client.Id` names another client), or the read fails, the call returns `{ success: false, message }` and sends no DELETE request. Missing, blank or wrongly typed arguments are refused before any request.
+
+**Returns:** `{ success: true, deleted: true, contactLogId, message }`, or `{ success: false, message }` when refused or when the DELETE fails. A failed write is never retried.
+
 ### `getClientPurchases`
 A client's purchase history with prices (`GET /client/clientpurchases`, every page fetched, list key `Purchases`). Read-only. Use it to value what a client bought, to check for an existing sale before a `checkoutShoppingCart` (a one-day window), or to read a sale back afterwards by `saleId`, including a web-app sale at an overridden price (it reads back as plain `price`/`unitPrice`; there is no override flag).
 

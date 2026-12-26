@@ -149,9 +149,22 @@ export const POST_PATHS = [
   '/usertoken/renew',
 ] as const;
 
+/** DELETEs the spec defines. */
+export const DELETE_PATHS = [
+  '/appointment/appointmentfromwaitlist',
+  '/appointment/availability',
+  '/appointment/deleteappointmentaddon',
+  '/client/clientdirectdebitinfo',
+  '/client/clientformulanote',
+  '/client/deletecontactlog',
+  '/pickaspot/v1/reservation/{pathinfo}',
+  '/usertoken/revoke',
+] as const;
+
 /** A `{param}` segment of a spec path accepts any string. */
 type Fill<P extends string> = P extends `${infer A}{${string}}${infer B}` ? `${A}${string}${Fill<B>}` : P;
 
 export type PagedGetPath = Fill<(typeof PAGED_GET_PATHS)[number]>;
 export type SingleGetPath = Fill<(typeof SINGLE_GET_PATHS)[number]>;
 export type PostPath = Fill<(typeof POST_PATHS)[number]>;
+export type DeletePath = Fill<(typeof DELETE_PATHS)[number]>;
