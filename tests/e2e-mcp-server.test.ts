@@ -1602,6 +1602,30 @@ describe('domain — appointments (read and write)', () => {
     });
   });
 
+  itE2E('a client that still sends the removed executePayment gets no error, and Mindbody never sees it', async () => {
+    const calls = [
+      {
+        name: 'addAppointment',
+        path: '/public/v6/appointment/addappointment',
+        args: { clientId: STUB_FIXTURES.clientId, staffId: 42, locationId: 1, sessionTypeId: 9, startDateTime: '2026-03-06T09:00:00' },
+      },
+      {
+        name: 'updateAppointment',
+        path: '/public/v6/appointment/updateappointment',
+        args: { clientId: CANCELLATION_FIXTURES.clientId, appointmentId: CANCELLATION_FIXTURES.futureBookedA, notes: 'n' },
+      },
+    ];
+    for (const { name, path, args } of calls) {
+      stub.resetLog();
+      const result = await client.callTool({ name, arguments: { ...args, executePayment: true } });
+      expect(result.isError, name).toBeFalsy();
+      expect(resultJson(result).success, name).toBe(true);
+      const posts = stub.requestsTo(path, 'POST');
+      expect(posts, name).toHaveLength(1);
+      expect(JSON.stringify(posts[0].body), name).not.toMatch(/executePayment/i);
+    }
+  });
+
   itE2E('addAppointment sends Test and returns no appointment on a dry run', async () => {
     stub.resetLog();
 
