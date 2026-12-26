@@ -66,9 +66,8 @@ export async function getTeacherScheduleTool(
     throw new Error(`Teacher "${teacherName}" not found. Please check the spelling and try again.`);
   }
 
-  const dateRange = startDate
-    ? { start: startDate, end: endDate || getWeekFromDate(startDate).end }
-    : getWeekFromDate(siteDateString(new Date(), await resolveReadTimeZone(client, cCache)));
+  const start = startDate || siteDateString(new Date(), await resolveReadTimeZone(client, cCache));
+  const dateRange = { start, end: endDate || getWeekFromDate(start).end };
 
   const cacheKey = `classes:${teacher.Id}:${dateRange.start}:${dateRange.end}`;
   let classes = cCache.get<Class[]>(cacheKey);

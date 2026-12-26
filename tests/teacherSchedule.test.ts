@@ -4,6 +4,8 @@ import { resolve } from "path";
 import { SpecValidatingClient } from "./spec-validating-client.js";
 import { findTeacherByName, getTeacherScheduleTool } from "../src/tools/teacherSchedule.js";
 import { SimpleCache } from "../src/cache/index.js";
+import { addDays } from "../src/utils/dates.js";
+import { siteDateString } from "../src/utils/siteTime.js";
 
 const spec = JSON.parse(
   readFileSync(resolve(__dirname, "../docs/openapi.json"), "utf-8")
@@ -86,5 +88,22 @@ describe("findTeacherByName (issue #4)", () => {
     expect((await matchWithFreshCache("Maria Garcia", similar))?.Id).toBe(3);
     expect((await matchWithFreshCache("Mariah Garcia", similar))?.Id).toBe(1);
     expect((await matchWithFreshCache("Maria Garcia-Lopez", similar))?.Id).toBe(2);
+  });
+});
+
+describe("getTeacherScheduleTool date range", () => {
+  it("B106: keeps endDate when startDate is omitted, starting today at the site", async () => {
+    const client = new SpecValidatingClient(spec, {
+      StaffMembers: [staff(1, "Maria", "Garcia")],
+      Classes: [],
+      Sites: [{ Id: -99, Name: "Stub", TimeZone: "America/Los_Angeles" }],
+    });
+    const rangeFor = async (startDate?: string, endDate?: string) =>
+      (await getTeacherScheduleTool("Maria Garcia", startDate, endDate, client, new SimpleCache(5), new SimpleCache(5))).dateRange;
+    const today = siteDateString(new Date(), "America/Los_Angeles");
+
+    expect(await rangeFor(undefined, "2099-01-31")).toEqual({ start: today, end: "2099-01-31" });
+    expect(await rangeFor()).toEqual({ start: today, end: addDays(today, 7) });
+    expect(await rangeFor("2026-12-01")).toEqual({ start: "2026-12-01", end: "2026-12-08" });
   });
 });
