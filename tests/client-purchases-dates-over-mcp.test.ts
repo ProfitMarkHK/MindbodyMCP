@@ -63,4 +63,10 @@ describe("tools/call getClientPurchases: supplied and omitted dates", () => {
     await callGetClientPurchases({ clientId: "c-1", ...dates });
     expect(stub.countTo(PURCHASES_ROUTE, "GET")).toBe(1);
   });
+
+  it("the schema advertises null for both dates, as the handler accepts it", async () => {
+    const { tools } = await client.listTools();
+    const properties = tools.find((tool) => tool.name === "getClientPurchases")?.inputSchema.properties;
+    expect(properties).toMatchObject({ startDate: { type: ["string", "null"] }, endDate: { type: ["string", "null"] } });
+  });
 });

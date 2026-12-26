@@ -1,7 +1,7 @@
 import { fetchAllPages, mindbodyClient, type IMindbodyClient } from '../api/client.js';
 import { classCache, SimpleCache } from '../cache/index.js';
 import { ClientPurchaseRecord } from '../types/mindbody.js';
-import { addDays, getDateOnly, wallClockMsIgnoringHostZone } from '../utils/dates.js';
+import { addDays, getDateOnly } from '../utils/dates.js';
 import { isCalendarDate } from '../utils/siteLocalDateTime.js';
 import { defaultDateRange, saleStampConverter } from '../utils/siteTime.js';
 
@@ -64,7 +64,7 @@ function suppliedDate(field: DateField, value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'string' || value.trim() === '') {
     throw new Error(
-      `getClientPurchases ${field} must be YYYY-MM-DD or a timestamp that starts with one; got ${JSON.stringify(value)}. Leave it out to use the default`
+      `getClientPurchases ${field} must be YYYY-MM-DD or a timestamp that starts with one; got ${typeof value === 'string' ? 'an empty string' : `a value of type ${typeof value}`}. Leave it out to use the default`
     );
   }
   return value;
@@ -113,10 +113,24 @@ function inferredEnd(startDate: string, startDay: string, today: string): string
   return dayStart(nextDay);
 }
 
+const OFFSET_FREE_TIME = /T((?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(?:\.(?=\d)(\d*?)0*)?$/;
+
+function sortableTimeOf(value: string): string | undefined {
+  const match = OFFSET_FREE_TIME.exec(value);
+  return match ? `${match[1]}.${match[2] ?? ''}` : undefined;
+}
+
+function isCertainlyInverted(startDate: string, endDate: string): boolean {
+  const startDay = calendarDayOf('startDate', startDate);
+  const endDay = calendarDayOf('endDate', endDate);
+  if (startDay !== endDay) return startDay > endDay;
+  const startTime = sortableTimeOf(startDate);
+  const endTime = sortableTimeOf(endDate);
+  return startTime !== undefined && endTime !== undefined && startTime > endTime;
+}
+
 function explicitPurchaseRange(startDate: string, endDate: string): { start: string; end: string } {
-  calendarDayOf('startDate', startDate);
-  calendarDayOf('endDate', endDate);
-  if (wallClockMsIgnoringHostZone(dayStart(startDate)) > wallClockMsIgnoringHostZone(dayEnd(endDate))) {
+  if (isCertainlyInverted(startDate, endDate)) {
     throw new Error(`getClientPurchases startDate must not be after endDate; got "${startDate}" and "${endDate}"`);
   }
   return { start: startDate, end: endDate };
