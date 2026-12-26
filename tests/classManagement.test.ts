@@ -16,7 +16,10 @@ import {
 } from "../src/tools/classManagement.js";
 import { SimpleCache } from "../src/cache/index.js";
 import { LATE_CANCEL_RULES_ENV, LATE_CANCEL_WINDOW_ENV } from "../src/utils/lateCancel.js";
-import { epochMsToSiteLocal, resetSiteTimeWarningForTests } from "../src/utils/siteTime.js";
+import { SITE_ID_ENV, SITE_TIMEZONE_ENV, epochMsToSiteLocal, resetSiteTimeWarningForTests } from "../src/utils/siteTime.js";
+import { clearEnvForEachTest } from "./support/without-env.js";
+
+clearEnvForEachTest([SITE_ID_ENV, SITE_TIMEZONE_ENV, LATE_CANCEL_RULES_ENV, LATE_CANCEL_WINDOW_ENV]);
 
 const spec = JSON.parse(
   readFileSync(resolve(__dirname, "../docs/openapi.json"), "utf-8")
