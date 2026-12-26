@@ -112,7 +112,7 @@ kill_tree() {
 # reused, so a stale file can name an unrelated process.
 is_this_profiles_sidecar_by_command_line() {
   local args
-  args="$(ps -o args= -p "$1" 2>/dev/null)" || args=""
+  args="$(ps -ww -o args= -p "$1" 2>/dev/null)" || args=""
   case "$args" in
     *"--transport http"*"--port $PORT "*)
       # The launcher is invoked by absolute path; the server child gets the repo-relative

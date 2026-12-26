@@ -119,6 +119,28 @@ describe("mcp-sidecar --background without curl", () => {
   }, SIDECAR_TIMEOUT_MS);
 });
 
+describe("mcp-sidecar process check with a ps that cuts lines to the terminal width, as on macOS", () => {
+  it("recognises its own sidecar by asking ps for the full command line", () => {
+    withHome((home) => {
+      const bin = join(home, "bin");
+      mkdirSync(bin);
+      linkSystemCommands(bin, ["dirname", "mkdir", "cat"]);
+      writeCommand(bin, "curl", "exit 0");
+      writeCommand(bin, "lsof", "echo 4242");
+      writeCommand(
+        bin,
+        "ps",
+        `line="/opt/homebrew/Cellar/bun/1.4.0/bin/bun run scripts/dev-sandbox.ts --transport http --port ${UNLISTENED_PORT} --host 127.0.0.1"
+case " $* " in *" -ww "*) printf '%s\\n' "$line" ;; *) printf '%.79s\\n' "$line" ;; esac`
+      );
+      const r = runSidecarWithOnlyTheseCommands(home, bin, []);
+      expect(r.stderr).toBe("");
+      expect(r.stdout).toContain("Already running and healthy.");
+      expect(r.code).toBe(0);
+    });
+  }, SIDECAR_TIMEOUT_MS);
+});
+
 const POWERSHELL_SIDECAR = join(REPO_ROOT, "scripts", "mcp-sidecar.ps1");
 const FAKE_BUN = join(REPO_ROOT, "tests", "support", "fake-sidecar-bun.ts");
 const CALL_LIMIT_MS = 60_000;
