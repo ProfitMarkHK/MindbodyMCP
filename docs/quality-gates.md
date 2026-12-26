@@ -278,7 +278,8 @@ are unchanged.
   [`scripts/review-gates-baseline.json`](../scripts/review-gates-baseline.json).
   Only a violation not in it fails. A baseline entry whose violation has gone also
   fails, so the file can only shrink. Each entry has `gate`, `key`, `finding` (the
-  proposal's finding id) and `reason`. Keep entries few: each one is a violation the
+  proposal's finding id) and `reason`. A name that only this file spells does not
+  count as being in the code for G1 and G3. Keep entries few: each one is a violation the
   gate tolerates.
 - **No secret is printed.** A finding is a file, a line, a rule and a key. The
   runner never reads a `.env` or `.env.*` file. `repo.read()` refuses it, so the

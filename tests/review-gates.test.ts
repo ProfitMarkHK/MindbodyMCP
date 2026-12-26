@@ -395,6 +395,30 @@ describe("baseline", () => {
     expect(r.stale.map((e) => e.key)).toEqual(["gone"]);
   });
 
+  test("suppresses a removed name, a documented name and a documented flag that only the baseline file still spells", () => {
+    const dir = sandbox({
+      "src/x.ts": "export const v = process.env.MCP_GONE_TEST_NAME;\n",
+      "package.json": "{}\n",
+      "README.md": "Set `MCP_GONE_TEST_NAME`.\n\n```bash\nbun scripts/x.ts --gone-flag\n```\n",
+    });
+    commitAll(dir, "add");
+    writeFileSync(join(dir, "src/x.ts"), "export const v = 1;\n");
+    commitAll(dir, "remove the read");
+    const entries = [
+      { gate: "G1", key: "removed-name|MCP_GONE_TEST_NAME" },
+      { gate: "G3", key: "doc-name|MCP_GONE_TEST_NAME" },
+      { gate: "G3", key: "doc-flag|--gone-flag" },
+    ].map((entry) => ({ ...entry, finding: "1", reason: "known" }));
+    mkdirSync(join(dir, "scripts"), { recursive: true });
+    writeFileSync(join(dir, BASELINE_PATH), JSON.stringify({ entries }));
+    for (const gate of ["G1", "G3"]) {
+      const r = applyBaseline(gate, run(dir, gate), entries);
+      expect(r.fresh).toEqual([]);
+      expect(r.stale).toEqual([]);
+      expect(r.baselined.map((b) => b.entry.key)).toEqual(entries.filter((e) => e.gate === gate).map((e) => e.key));
+    }
+  });
+
   test("rejects a baseline entry with no reason, or for an unknown gate", () => {
     const checked = validateBaseline([
       { gate: "G99", key: "k", finding: "1", reason: "r" },
