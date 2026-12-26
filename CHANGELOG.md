@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed the client domain against the OpenAPI spec: `fetchAllPages<any>` and ad-hoc `(row: any)` mappers are now spec-derived types (`Client`, `Visit`, `ClientMembership`, `ClientContract`, and the POST response wrappers).
 
 ### Fixed
+- With an `oauth` sign-in, a sign-out or a new sign-in made while a token refresh is running now stands. The refresh used to store the old sign-in again, or delete the new one. A call that started under another staff login stops and asks for a retry.
 - Signing out (`bun run signout`, `signOutOfMindbody`) and `scripts/token-store-admin.ts` now fail with the error code when the stored record cannot be deleted. They used to say it was removed while the token stayed on disk and was used again.
 - With an `oauth` sign-in, a stored record whose file cannot be read for a moment (an I/O error, a permission fault, too many open files) is no longer deleted. It used to be treated as corrupt, which signed out everyone sharing it. The server sends no token from it until it can be read, and a sign-in or sign-out that depends on it fails and changes nothing.
 - The SSE server now sends `Access-Control-Allow-Origin` on its `401`, `403` and `404` answers too, as `docs/SSE_DEPLOYMENT.md` says, so a browser client can read why it was refused. The value is still `MCP_CORS_ORIGIN`, and nothing that was refused is now allowed.

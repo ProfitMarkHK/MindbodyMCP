@@ -4,6 +4,7 @@ import { signInInstruction } from './authMode.js';
 import { AUTH_REQUEST_TIMEOUT_MS } from './authRequest.js';
 import { checkStaffToken, decodeTokenClaims, IDENTITY_BASE_URL } from './oauthSignIn.js';
 import type { StoredMindbodyToken, TokenStore } from './tokenStore.js';
+import { errorMessage } from '../utils/errors.js';
 
 export const EXPIRY_MARGIN_MS = 60_000;
 const FALLBACK_TOKEN_LIFETIME_SECONDS = 3600;
@@ -109,6 +110,8 @@ export class CallerTokenRenewal {
     if (staleAccessToken && current.accessToken !== staleAccessToken) return current;
 
     const outcome = await this.requestRefresh(current.refreshToken);
+    const latest = this.storedToken(caller);
+    if (latest.accessToken !== current.accessToken) return this.newerSignIn(caller, current, latest);
     if ('transient' in outcome) {
       throw new MindbodyAuthError(
         `Mindbody token refresh failed for ${caller}; the stored sign-in is kept. ` +
@@ -116,14 +119,12 @@ export class CallerTokenRenewal {
       );
     }
     if ('permanent' in outcome) {
-      this.settings.tokens.delete(caller);
-      throw signInRequired(caller);
+      throw this.endSignIn(caller);
     }
 
     const check = checkStaffToken(decodeTokenClaims(outcome.grant.accessToken), this.settings.siteId);
     if ('failures' in check || check.subject !== current.subject) {
-      this.settings.tokens.delete(caller);
-      throw signInRequired(caller);
+      throw this.endSignIn(caller);
     }
 
     const renewed: StoredMindbodyToken = {
@@ -136,6 +137,22 @@ export class CallerTokenRenewal {
     };
     this.settings.tokens.set(caller, renewed);
     return renewed;
+  }
+
+  private newerSignIn(caller: string, refreshed: StoredMindbodyToken, latest: StoredMindbodyToken): StoredMindbodyToken {
+    if (latest.subject === refreshed.subject) return latest;
+    throw new MindbodyAuthError(
+      `${caller} signed in to Mindbody with another staff login while this call was running, so the call was stopped. Try again`
+    );
+  }
+
+  private endSignIn(caller: string): MindbodyAuthError {
+    try {
+      this.settings.tokens.delete(caller);
+    } catch (error) {
+      return new MindbodyAuthError(`Mindbody no longer accepts the sign-in stored for ${caller}. ${errorMessage(error)}`);
+    }
+    return signInRequired(caller);
   }
 
   private async requestRefresh(refreshToken: string): Promise<RefreshOutcome> {
