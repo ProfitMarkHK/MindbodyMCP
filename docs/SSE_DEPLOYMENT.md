@@ -167,7 +167,6 @@ kubectl logs -f deployment/mindbody-mcp-sse -n mindbody-mcp
 | `/sse?sessionId=<uuid>` | POST | One JSON-RPC message for that session (token required). `202` when accepted; the response arrives on that session's stream |
 | `/health` | GET | Health check endpoint (no token) |
 | `/info` | GET | Server information and capabilities (token required) |
-| `/metrics` | GET | Prometheus metrics (optional) |
 
 ### How messages are routed
 
@@ -328,7 +327,7 @@ kubectl logs -f deployment/mindbody-mcp-sse -n mindbody-mcp
 
 ### Metrics
 
-The server exposes Prometheus-compatible metrics at `/metrics` endpoint (when enabled).
+The server has no metrics endpoint. Monitor `/health` and the logs.
 
 ## Troubleshooting
 
