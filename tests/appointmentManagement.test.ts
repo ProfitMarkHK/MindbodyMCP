@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import type { AxiosRequestConfig } from "axios";
@@ -30,6 +30,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const CLIENT = "C-100";
 const SANDBOX_SITE_ZONE = "America/Los_Angeles";
+const FROZEN_NOW = new Date("2026-06-15T19:00:00Z");
+
+beforeEach(() => {
+  setSystemTime(FROZEN_NOW);
+});
+afterEach(() => {
+  setSystemTime();
+});
 
 function siteLocal(offsetMs: number, timeZone: string = SANDBOX_SITE_ZONE): string {
   return epochMsToSiteLocal(Date.now() + offsetMs, timeZone);
